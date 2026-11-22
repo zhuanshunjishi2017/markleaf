@@ -267,7 +267,7 @@ pub struct AppWindow {
     /// 界面语言(设置显式值或 glib locale 解析)。
     lang: String,
     /// 工作区根(供 watcher 重扫)。
-    workspace_root: RefCell<Option<PathBuf>>,
+    workspace_root: Rc<RefCell<Option<PathBuf>>>,
     /// 工作区监视器(保持存活维持 inotify 订阅)。
     watcher: RefCell<Option<crate::workspace::watcher::WorkspaceWatcher>>,
     /// 监视器回调(notify 线程)置位,主循环 500ms 轮询消费——Rc 非 Send 的桥接。
@@ -3166,8 +3166,10 @@ fn popover_from_box(child: &gtk::Box) -> gtk::Popover {
         dialog.open(Some(&self.window), None::<&gio::Cancellable>, move |result| {
             if let Ok(file) = result {
                 if let Some(path) = file.path() {
-                    let window = this.create_window();
-                    window.open_document_in_tab(&path);
+                    this.create_window();
+                    if let Some(window) = this.windows.borrow().last().cloned() {
+                        window.open_document_in_tab(&path);
+                    }
                 }
             }
         });
@@ -3212,7 +3214,7 @@ fn popover_from_box(child: &gtk::Box) -> gtk::Popover {
         };
         self.window
             .clipboard()
-            .set_text(path.to_string_lossy().as_str());
+            .set_text(&path.to_string_lossy());
         self.set_status("文件路径已复制");
     }
 
@@ -3237,8 +3239,9 @@ fn popover_from_box(child: &gtk::Box) -> gtk::Popover {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
+        let current_name_for_check = current_name.clone();
         self.prompt_text_input("重命名", &current_name, move |name| {
-            if name.is_empty() || name == current_name {
+            if name.is_empty() || name == current_name_for_check {
                 return;
             }
             let Some(parent) = path.parent().map(|p| p.to_path_buf()) else {
