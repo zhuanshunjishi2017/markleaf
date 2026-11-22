@@ -64,6 +64,8 @@ pub struct Sidebar {
     on_context_command: RefCell<ContextCommandHandler>,
     /// 树内拖拽移动回调(旧相对路径, 目标目录相对路径)。
     on_move_entry: RefCell<Box<dyn Fn(&str, &str)>>,
+    /// 当前打开的工作区右键 Popover(防手势重复触发叠加)。
+    active_workspace_popover: RefCell<Option<gtk::Popover>>,
 }
 
 use std::cell::RefCell;
@@ -199,6 +201,7 @@ impl Sidebar {
             sort_ascending: std::cell::Cell::new(true),
             on_context_command: RefCell::new(Box::new(|_, _, _| {})),
             on_move_entry: RefCell::new(Box::new(|_, _| {})),
+            active_workspace_popover: RefCell::new(None),
         });
 
         this.wire_outline_filter(&outline_filter_entry);
@@ -353,6 +356,15 @@ impl Sidebar {
                     }
                     None => ContextTarget::Root,
                 };
+                // 弹新前关闭旧工作区右键菜单(手势可能重复触发,防叠加)。
+                let old_popover = this_for_menu
+                    .active_workspace_popover
+                    .borrow_mut()
+                    .take();
+                if let Some(old) = old_popover {
+                    old.popdown();
+                    old.unparent();
+                }
                 let menu_box = this_for_menu.build_context_menu(&target);
                 let popover = gtk::Popover::new();
                 popover.set_has_arrow(false);
@@ -364,8 +376,11 @@ impl Sidebar {
                 )));
                 popover.set_child(Some(&menu_box));
                 popover.set_parent(&view);
+                *this_for_menu.active_workspace_popover.borrow_mut() = Some(popover.clone());
+                let this_for_closed = this_for_menu.clone();
                 popover.connect_closed(move |popover| {
                     popover.unparent();
+                    this_for_closed.active_workspace_popover.take();
                 });
                 popover.popup();
             });
