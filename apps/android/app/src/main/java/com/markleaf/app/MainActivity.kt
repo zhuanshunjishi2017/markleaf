@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
+import java.util.UUID
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
@@ -2460,11 +2461,11 @@ SafDocumentSource.takePersistablePermission(this, uri)
             it.setNewline(editorPrefs.value.defaultNewline)
             controller = it
         }
-        // 重置会话基线：当前文档（如欢迎页输入）已把 confirmedRevision 推进到
-        // N，而前端 loadDocument 会把自身 revision 归 0——不重置的话新文档的
-        // 所有消息（rev<N）都被会话守卫当作过期消息拒收，编辑器表现为冻结。
-        session.startDocument(session.documentId, revision = 0)
-        active.startNewDocument()
+        // 新文档使用新的会话 ID。仅重置 revision 会让前端和宿主在同一文档
+        // 上交错处理旧回执，表现为新建后空白或失焦。
+        val documentId = "doc-" + UUID.randomUUID().toString().take(8)
+        session.startDocument(documentId, revision = 0)
+        active.startNewDocument(documentId)
         androidReadOnly.value = false
         if (documentType == "plainText") {
             bridge.post(
@@ -2501,9 +2502,10 @@ SafDocumentSource.takePersistablePermission(this, uri)
                     }
                 }
             }
-            // 重置会话基线（同 newDocument：欢迎文档消息在新基线之下才会被接受）
-            session.startDocument(session.documentId, revision = 0)
-            controller?.startNewDocument()
+            // 回到欢迎文档也采用新的会话 ID，避免旧文档回执污染新基线。
+            val documentId = "doc-" + UUID.randomUUID().toString().take(8)
+            session.startDocument(documentId, revision = 0)
+            controller?.startNewDocument(documentId)
             androidReadOnly.value = false
             bridge.post(welcomeDocumentMessage())
             activeTitle.value = L10n.t("未命名")

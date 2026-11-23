@@ -121,12 +121,13 @@ class DocumentController(
         OpenResult.Failed(exception.message ?: exception.javaClass.simpleName)
     }
 
-    /** 新建文档：清引用与探测状态，会话沿用当前 documentId，内容由宿主下发。 */
-    fun startNewDocument() {
+    /** 新建文档：清引用与探测状态，并采用新的会话 documentId。 */
+    fun startNewDocument(documentId: String) {
         currentRef = null
         baselineBytes = null
         currentEncoding = null
         currentReadOnly = false
+        currentDocumentId = documentId
     }
 
     /** 另存为/重命名后收养新引用（基线清空：下次保存全量写入新文件）。
