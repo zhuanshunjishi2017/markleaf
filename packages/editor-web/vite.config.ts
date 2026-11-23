@@ -1,12 +1,30 @@
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vitest/config'
+import type { Plugin } from 'vite'
 import { katexWoff2Only, katexSelfContainedCss, sharedRendererDistribution } from '@markleaf/editor-core/build'
+
+// dev-fakehost.js 只服务浏览器开发页（?fakehost）。宿主环境既不提供 /src/
+// 路径，发布产物却一直带着这条 <script>：macOS/Windows/Linux/Android 每次启动
+// 都先对它发一次必然失败的请求。构建时移除该标签，开发服务器保持不变。
+function stripDevFakehost(): Plugin {
+  const tag = /\s*<script src="\/src\/dev-fakehost\.js"><\/script>/
+  return {
+    name: 'markleaf-strip-dev-fakehost',
+    apply: 'build',
+    transformIndexHtml(html) {
+      return html.replace(tag, '')
+    },
+  }
+}
 
 // macOS 与 Windows 宿主消费本包产物；VS Code 扩展的 webview 由
 // apps/vscode/webview 独立构建，二者共享 @markleaf/editor-core。
 export default defineConfig(({ mode }) => ({
   base: './',
-  plugins: mode === 'test' ? [katexWoff2Only(), katexSelfContainedCss()] : [sharedRendererDistribution()],
+  plugins: [
+    stripDevFakehost(),
+    mode === 'test' ? [katexWoff2Only(), katexSelfContainedCss()] : [sharedRendererDistribution()],
+  ],
   build: {
     outDir: 'dist',
     emptyOutDir: true,
