@@ -100,7 +100,9 @@ internal sealed partial class MainForm : Form
     private Rectangle _sidebarAnimationStartBounds;
     private Rectangle _sidebarAnimationTargetBounds;
     private int _sidebarExpandedWidth;
+    private int _sidebarExpandedWidthDip;
     private int _sidebarMinimumWidth;
+    private int _sidebarMinimumWidthDip;
     private int _detachedOutlineWidth;
     private int _detachedOutlineMinimumWidth;
     private bool _outlineDetached;
@@ -146,7 +148,9 @@ internal sealed partial class MainForm : Form
     private SolidBrush _menuSeparatorBrush = new(Color.FromArgb(0xE0, 0xE0, 0xE0));
     private SolidBrush _menuTextBrush = new(Color.Black);
     private SolidBrush _menuDisabledBrush = new(Color.FromArgb(0x6D, 0x6D, 0x6D));
-    private readonly Font _statusBarTextFont = new(
+    private Font? _menuBarTextFont;
+    private int _menuBarItemHeight;
+    private Font _statusBarTextFont = new(
         SystemFonts.MessageBoxFont?.FontFamily ?? FontFamily.GenericSansSerif,
         8F,
         FontStyle.Bold,
@@ -278,6 +282,7 @@ internal sealed partial class MainForm : Form
         _workspaceDocumentList.ConfigureTypography(_effectiveDpi);
         _workspaceTree.ConfigureTypography(_effectiveDpi);
         _documentTabBar.ConfigureTypography(_effectiveDpi);
+        _openFolderPrompt.ConfigureTypography(_effectiveDpi);
         _documentTabBar.TabSelected += async (_, index) => await SwitchDocumentTabAsync(index);
         _documentTabBar.TabCloseRequested += async (_, index) => await CloseDocumentTabAsync(index);
         _documentTabBar.TabContextRequested += (_, request) => ShowDocumentTabContextMenu(request.Index, request.ScreenLocation);
@@ -408,11 +413,18 @@ internal sealed partial class MainForm : Form
                 _detachedOutlineTabBar.ConfigureTypography(_effectiveDpi);
                 _detachedOutlineSearchBar.ConfigureTypography(_effectiveDpi);
                 UpdateSidebarHeaderRowHeights();
+                SidebarGdi.SyncAbsoluteRowHeights(_sidebarLayout, _sidebarTabBar, _sidebarSearchBar);
                 _workspaceTree.ConfigureTypography(_effectiveDpi);
                 _workspaceDocumentList.ConfigureTypography(_effectiveDpi);
                 _outlineTree.ConfigureTypography(_effectiveDpi);
                 _documentTabBar.ConfigureTypography(_effectiveDpi);
+                _openFolderPrompt.ConfigureTypography(_effectiveDpi);
                 _searchResultsView.ConfigureTypography(_effectiveDpi);
+                ConfigureStatusBarTypography(_effectiveDpi);
+                ApplyDpiScaledChrome(_effectiveDpi);
+                // 项高缓存失效,等下一次绘制按新项高重建菜单栏字号。
+                _menuBarItemHeight = 0;
+                ConfigureMenuBarTypography(_effectiveDpi);
             });
         };
 
@@ -468,7 +480,7 @@ internal sealed partial class MainForm : Form
                     DrawDarkMenuItem(ref message);
                     return;
                 case MenuBarDarkMode.WmUahMeasureMenuItem:
-                    base.WndProc(ref message);
+                    MeasureDarkMenuItem(ref message);
                     return;
                 case MenuBarDarkMode.WmNcPaint:
                 case 0x0086: // WM_NCACTIVATE
@@ -551,6 +563,8 @@ internal sealed partial class MainForm : Form
             _menuSeparatorBrush.Dispose();
             _menuTextBrush.Dispose();
             _menuDisabledBrush.Dispose();
+            _menuBarTextFont?.Dispose();
+            _menuBarTextFont = null;
             _statusBarTextFont.Dispose();
         }
 

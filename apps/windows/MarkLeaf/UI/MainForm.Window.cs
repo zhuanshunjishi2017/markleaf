@@ -69,11 +69,33 @@ internal sealed partial class MainForm
         int desiredPanelWidth,
         FixedPanel fixedPanel)
     {
+        // 窗口宽度在缩放瞬间可能还是旧值,最小宽度之和可能超过可用宽度,
+        // 此时 SplitterDistance 无合法解。直接赋值会抛 InvalidOperationException,
+        // 因此先判断是否存在可行区间;无解时保持当前距离。
         var minimum = split.Panel1MinSize;
-        var maximum = Math.Max(minimum, split.Width - split.Panel2MinSize - split.SplitterWidth);
+        var available = split.Width - split.Panel2MinSize - split.SplitterWidth;
+        if (available < minimum)
+        {
+            return;
+        }
+
+        var maximum = Math.Max(minimum, available);
         var distance = fixedPanel == FixedPanel.Panel1
             ? desiredPanelWidth
             : split.Width - desiredPanelWidth - split.SplitterWidth;
-        split.SplitterDistance = Math.Clamp(distance, minimum, maximum);
+        var clamped = Math.Clamp(distance, minimum, maximum);
+        if (clamped == split.SplitterDistance)
+        {
+            return;
+        }
+
+        try
+        {
+            split.SplitterDistance = clamped;
+        }
+        catch (InvalidOperationException)
+        {
+            // 布局尚未稳定时框架仍可能拒绝该值,保持原值等待下一次布局。
+        }
     }
 }

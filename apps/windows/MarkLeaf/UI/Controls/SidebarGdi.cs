@@ -62,6 +62,42 @@ internal static class SidebarGdi
     /// </summary>
     public static int ScaleForDpi(int value, int dpi) => (int)Math.Round(value * dpi / 96d);
 
+    /// <summary>把物理像素换算为设备无关像素(96 DPI 基准),用于跨缩放保存尺寸。</summary>
+    public static int ToDip(int pixels, int dpi) => (int)Math.Round(pixels * 96d / Math.Max(96, dpi));
+
+    /// <summary>
+    /// 自绘控件与同窗口标准控件共用的字体基准。字体族取系统界面字体,磅值固定为
+    /// 9 磅而不跟随系统菜单/界面字体的磅值: 部分机器的系统字体被调到 11 磅以上,
+    /// 按它换算会让自绘的菜单栏与状态栏明显偏大。固定 9 磅使应用内各处比例一致,
+    /// 且接近 Windows 默认观感。
+    /// </summary>
+    public static string UiFontFamily => SystemFonts.MessageBoxFont?.FontFamily.Name ?? "Segoe UI";
+
+    public const float UiFontPoints = 9F;
+
+    /// <summary>按显式 DPI 以统一字体基准重建字体,单位取像素。</summary>
+    public static Font UiFont(int dpi, float pointScale = 1F, FontStyle style = FontStyle.Regular)
+        => new(UiFontFamily, FontPixels(UiFontPoints * pointScale, dpi), style, GraphicsUnit.Pixel);
+
+    /// <summary>
+    /// 让表格布局中按绝对像素设定行高的行跟随控件当前高度。
+    /// 缩放变化后控件按新 DPI 重建了高度,但行高是创建时的绝对像素,
+    /// 不同步会让内容被旧行高裁切。
+    /// </summary>
+    public static void SyncAbsoluteRowHeights(TableLayoutPanel layout, params Control[] rows)
+    {
+        if (layout is null) return;
+        for (var index = 0; index < rows.Length && index < layout.RowStyles.Count; index++)
+        {
+            var style = layout.RowStyles[index];
+            if (style.SizeType == SizeType.Absolute && rows[index] is not null)
+            {
+                style.Height = rows[index].Height;
+            }
+        }
+        layout.PerformLayout();
+    }
+
     public static int ScaleGapForDpi(this Control control)
         => control.DeviceDpi switch
         {

@@ -18,6 +18,7 @@ internal sealed partial class MainForm
     private LiveSplitContainer CreateSidebarSplit(int sidebarWidth, int outlineWidth)
     {
         _sidebarExpandedWidth = sidebarWidth;
+        _sidebarExpandedWidthDip = SidebarGdi.ToDip(sidebarWidth, _effectiveDpi);
         var split = new LiveSplitContainer
         {
             Dock = DockStyle.Fill,
@@ -25,10 +26,11 @@ internal sealed partial class MainForm
             Orientation = Orientation.Vertical,
             FixedPanel = FixedPanel.Panel1,
             SplitterWidth = 1,
-            Panel1MinSize = 160,
-            Panel2MinSize = 500,
+            Panel1MinSize = SidebarGdi.ScaleForDpi(160, _effectiveDpi),
+            Panel2MinSize = SidebarGdi.ScaleForDpi(500, _effectiveDpi),
         };
         _sidebarMinimumWidth = split.Panel1MinSize;
+        _sidebarMinimumWidthDip = 160;
         split.Panel1.Controls.Add(CreateSidebarPanel());
         split.Panel2.Controls.Add(CreateOutlineSplit(outlineWidth));
         split.HandleCreated += (_, _) => SetSplitterDistanceSafely(split, sidebarWidth, FixedPanel.Panel1);
@@ -134,6 +136,7 @@ internal sealed partial class MainForm
         if (sender is SplitContainer split && !split.Panel1Collapsed)
         {
             _sidebarExpandedWidth = split.SplitterDistance;
+            _sidebarExpandedWidthDip = SidebarGdi.ToDip(split.SplitterDistance, _effectiveDpi);
         }
     }
 
@@ -322,9 +325,55 @@ internal sealed partial class MainForm
         _zoomLabel.Text = $"{_zoomPercent}%";
         _zoomLabel.Click += (_, _) => ShowZoomMenu();
         strip.Items.Add(_zoomLabel);
-        ApplyStatusBarTextStyle();
+        ConfigureStatusBarTypography(_effectiveDpi);
         ApplyStatusBarItemVisibility();
         return strip;
+    }
+
+    /// <summary>
+    /// 按显式 DPI 重算主窗口里按像素固定的尺寸:状态栏高度、两项固定宽按钮、
+    /// 侧栏与大纲分栏的最小宽度,以及侧栏展开宽度(按 DIP 换算,不随缩放漂移)。
+    /// 这些值创建时按当时 DPI 算一次,缩放变化后必须重算,否则一侧跟随新比例、
+    /// 另一侧停留在旧比例。
+    /// </summary>
+    private void ApplyDpiScaledChrome(int dpi)
+    {
+        if (_statusStrip is not null)
+        {
+            _statusStrip.MinimumSize = new Size(0, SidebarGdi.ScaleForDpi(26, dpi) + 5);
+        }
+
+        var toggleWidth = SidebarGdi.ScaleForDpi(26, dpi);
+        _viewToggleButton.Width = toggleWidth;
+        _viewToggleButton.Margin = new Padding(
+            SidebarGdi.ScaleForDpi(1, dpi), 0, SidebarGdi.ScaleForDpi(2, dpi), 0);
+        _modeButton.Width = toggleWidth;
+        _modeButton.Margin = new Padding(0, 0, SidebarGdi.ScaleForDpi(2, dpi), 0);
+
+        // 先按新 DPI 更新最小宽度,再设置分隔位置: 否则会用旧的最小宽度
+        // 算出范围,缩放瞬间窗口宽度尚未更新时可能无解。
+        _sidebarMinimumWidth = SidebarGdi.ScaleForDpi(160, dpi);
+        _sidebarSplit.Panel1MinSize = _sidebarSplit.Panel1Collapsed ? 0 : _sidebarMinimumWidth;
+        _sidebarSplit.Panel2MinSize = SidebarGdi.ScaleForDpi(500, dpi);
+
+        _detachedOutlineMinimumWidth = SidebarGdi.ScaleForDpi(160, dpi);
+        if (!_outlineSplit.Panel2Collapsed)
+        {
+            _outlineSplit.Panel2MinSize = _detachedOutlineMinimumWidth;
+        }
+
+        // 侧栏展开宽度按 DIP 保存,换算到当前 DPI,避免 200% 时的物理像素
+        // 在回到 100% 后变成双倍宽度。
+        if (_sidebarExpandedWidthDip > 0)
+        {
+            _sidebarExpandedWidth = Math.Max(
+                _sidebarMinimumWidthDip,
+                SidebarGdi.ScaleForDpi(_sidebarExpandedWidthDip, dpi));
+            if (!_sidebarSplit.Panel1Collapsed)
+            {
+                SetSplitterDistanceSafely(_sidebarSplit, _sidebarExpandedWidth, FixedPanel.Panel1);
+            }
+        }
     }
 
     private void ApplyStatusBarTextStyle()
@@ -343,6 +392,28 @@ internal sealed partial class MainForm
         {
             item.Font = _statusBarTextFont;
         }
+    }
+
+    /// <summary>
+    /// 按显式 DPI 以统一字体基准重建状态栏字体,并让标签与按钮用同一套上下边距。
+    /// 两者边距不同时,同一行里的文字会错开一两个像素,缩放越大越明显。
+    /// 状态栏比正文更紧凑,取 9 磅基准的 0.9 倍。
+    /// </summary>
+    private void ConfigureStatusBarTypography(int dpi)
+    {
+        _statusBarTextFont.Dispose();
+        _statusBarTextFont = SidebarGdi.UiFont(dpi, pointScale: 0.9F, style: FontStyle.Bold);
+        var labelMargin = new Padding(0, SidebarGdi.ScaleForDpi(3, dpi), 0, SidebarGdi.ScaleForDpi(3, dpi));
+        var buttonMargin = new Padding(0, SidebarGdi.ScaleForDpi(2, dpi), 0, SidebarGdi.ScaleForDpi(2, dpi));
+        _statusLabel.Margin = labelMargin;
+        _blockTypeLabel.Margin = labelMargin;
+        _positionLabel.Margin = labelMargin;
+        _characterCountButton.Margin = buttonMargin;
+        _encodingLabel.Margin = buttonMargin;
+        _newLineLabel.Margin = buttonMargin;
+        _zoomLabel.Margin = buttonMargin;
+        ApplyStatusBarTextStyle();
+        _statusStrip?.Invalidate();
     }
 
     private bool AppendStatusBarMenuItem(nint menu, uint flags, nuint command, string text)
@@ -612,6 +683,7 @@ internal sealed partial class MainForm
             _sidebarExpandedWidth = Math.Max(
                 _sidebarExpandedWidth,
                 Math.Max(startVisibleWidth, _sidebarMinimumWidth));
+            _sidebarExpandedWidthDip = SidebarGdi.ToDip(_sidebarExpandedWidth, _effectiveDpi);
             var sidebarExpandedExtent = startVisibleWidth + _sidebarSplit.SplitterWidth;
             MinimumSize = new Size(
                 Math.Max(1, _expandedWindowMinimumSize.Width - sidebarExpandedExtent),
@@ -620,6 +692,7 @@ internal sealed partial class MainForm
         else if (_sidebarExpandedWidth <= 0)
         {
             _sidebarExpandedWidth = Math.Max(_settings.MainWindow.WorkspaceWidth, _sidebarMinimumWidth);
+            _sidebarExpandedWidthDip = SidebarGdi.ToDip(_sidebarExpandedWidth, _effectiveDpi);
         }
 
         _sidebarAnimationTargetCollapsed = collapsed;

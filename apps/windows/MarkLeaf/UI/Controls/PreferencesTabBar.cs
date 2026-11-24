@@ -64,6 +64,19 @@ internal sealed class PreferencesTabBar : Control
 
     public event EventHandler<int>? TabChanged;
 
+    /// <summary>
+    /// 按显式 DPI 重建图标与文字字体和高度,避免与同屏标准控件形成两套比例。
+    /// </summary>
+    public void ConfigureTypography(int dpi)
+    {
+        _iconFont.Dispose();
+        _textFont.Dispose();
+        _iconFont = new Font(SystemIconProvider.IconFontName, SidebarGdi.FontPixels(16F, dpi), FontStyle.Regular, GraphicsUnit.Pixel);
+        _textFont = SidebarGdi.UiFont(dpi);
+        Height = SidebarGdi.ScaleForDpi(68, dpi);
+        Invalidate();
+    }
+
     [Browsable(false)]
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public int SelectedIndex

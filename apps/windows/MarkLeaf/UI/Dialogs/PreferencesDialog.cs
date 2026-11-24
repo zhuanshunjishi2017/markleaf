@@ -467,9 +467,87 @@ internal sealed class PreferencesDialog : Form
         DarkModeService.SetWindowDarkTitleBar(this);
     }
 
+    private int _pagesDpi;
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        // 窗口尺寸、页边距、固定列宽与控件尺寸都是构造时按当时 DPI 算的绝对值;
+        // 缩放变化后必须重算,否则只有字体被框架按新比例缩放,出现标签偏大、
+        // 间距异常。推迟到消息处理结束后重建,避免被框架再乘一次比例。
+        BeginInvoke(() =>
+        {
+            if (IsDisposed) return;
+            Size = new Size(this.ScaleForDpi(500), this.ScaleForDpi(630));
+            _contentPanel.Padding = new Padding(0, this.ScaleForDpi(10), 0, 0);
+            ApplyDpiSizes();
+            RescaleTabPages();
+            _contentPanel.PerformLayout();
+            PerformLayout();
+        });
+    }
+
+    /// <summary>
+    /// 按新旧 DPI 之比重算现有页内所有绝对像素布局值: 页边距、固定列宽与行高、
+    /// 标签内边距。按比例换算而非按目标 DPI 重算绝对值,连续多次缩放也不会累积
+    /// 误差。页面里引用的是同一批字段控件,不能重建页面(会把同一控件挂到两个
+    /// 父容器并让选项容器累积),因此就地更新。
+    /// </summary>
+    private void RescaleTabPages()
+    {
+        var target = DeviceDpi;
+        if (_pagesDpi == target) return;
+        var ratio = _pagesDpi > 0 ? (double)target / _pagesDpi : 1D;
+        _pagesDpi = target;
+        if (Math.Abs(ratio - 1D) < 0.001D) return;
+        foreach (var page in _tabContents)
+        {
+            RescalePage(page, ratio);
+        }
+    }
+
+    private static int ScaleBy(int value, double ratio) => (int)Math.Round(value * ratio);
+
+    private static void RescalePage(Control control, double ratio)
+    {
+        switch (control)
+        {
+            case TableLayoutPanel table:
+                table.Padding = ScalePadding(table.Padding, ratio);
+                foreach (ColumnStyle column in table.ColumnStyles)
+                {
+                    if (column.SizeType == SizeType.Absolute) column.Width = Math.Max(1, ScaleBy((int)column.Width, ratio));
+                }
+                foreach (RowStyle row in table.RowStyles)
+                {
+                    if (row.SizeType == SizeType.Absolute) row.Height = Math.Max(1, ScaleBy((int)row.Height, ratio));
+                }
+                break;
+            case Label label:
+                label.Padding = ScalePadding(label.Padding, ratio);
+                if (label.MaximumSize.Width > 0)
+                    label.MaximumSize = new Size(Math.Max(1, ScaleBy(label.MaximumSize.Width, ratio)), label.MaximumSize.Height);
+                break;
+            default:
+                control.Padding = ScalePadding(control.Padding, ratio);
+                break;
+        }
+
+        foreach (Control child in control.Controls) RescalePage(child, ratio);
+    }
+
+    private static Padding ScalePadding(Padding padding, double ratio)
+        => new(ScaleBy(padding.Left, ratio), ScaleBy(padding.Top, ratio), ScaleBy(padding.Right, ratio), ScaleBy(padding.Bottom, ratio));
+
     protected override void OnLoad(EventArgs e)
     {
         base.OnLoad(e);
+        // WinForms 完成自身缩放后再按本窗口的实际 DPI 重建自绘控件的字体,
+        // 使顶部图标与分段标签和下方标准控件处于同一比例。字体变化会改变
+        // 各页的自动尺寸,因此重建后让当前页重新测量并填满内容区。
+        ApplyDpiSizes();
+        _contentPanel.Controls.Clear();
+        _contentPanel.Controls.Add(_tabContents[_tabBar.SelectedIndex]);
         if (ColorThemeService.IsActiveThemeDark())
         {
             // Recreate initial combo handles before the first visible frame.
@@ -1640,6 +1718,9 @@ internal sealed class PreferencesDialog : Form
         _okButton.Size = new Size(buttonWidth, buttonHeight);
         _cancelButton.Size = new Size(buttonWidth, buttonHeight);
 
+        // 自绘的分段标签按显式 DPI 重建字体与高度,与同屏标准控件保持同一比例。
+        _tabBar.ConfigureTypography(this.DeviceDpi);
+        _pagesDpi = this.DeviceDpi;
     }
 
     private Label NewLabel(string text)

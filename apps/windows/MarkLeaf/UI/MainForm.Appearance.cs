@@ -265,6 +265,7 @@ internal sealed partial class MainForm
             Services.Settings.MenuBarStyle.System => false,
             _ => ColorThemeService.IsActiveThemeDark(),
         };
+        ConfigureMenuBarTypography(_effectiveDpi);
     }
 
     private void UpdateEditorAreaBackground(IReadOnlyDictionary<string, Color>? colors = null)

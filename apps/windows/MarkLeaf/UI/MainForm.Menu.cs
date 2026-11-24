@@ -1,10 +1,51 @@
 using System.Runtime.InteropServices;
 using MarkLeaf.Native;
+using MarkLeaf.UI.Controls;
 
 namespace MarkLeaf.UI;
 
 internal sealed partial class MainForm
 {
+    /// <summary>
+    /// 深色模式下菜单栏由本应用自绘。系统菜单项高度按系统菜单字体随缩放线性放大,
+    /// 若文字跟着项高走,100% 偏小、200% 偏大。这里改为项高与文字都按应用自己的
+    /// 固定基准乘以缩放比例:项高取 9 磅文字加固定留白,文字取 9 磅,二者比例在
+    /// 任何缩放下一致。
+    /// </summary>
+    private void ConfigureMenuBarTypography(int dpi, int itemHeight = 0)
+    {
+        _menuBarTextFont?.Dispose();
+        _menuBarTextFont = SidebarGdi.UiFont(dpi);
+        if (_menuDarkMode && IsHandleCreated && !IsDisposed)
+        {
+            NativeMethods.DrawMenuBar(Handle);
+        }
+    }
+
+    /// <summary>菜单栏项高(像素): 9 磅文字 + 上下各 4 DIP 留白。</summary>
+    private static int MenuBarItemHeight(int dpi)
+        => (int)Math.Round(SidebarGdi.FontPixels(SidebarGdi.UiFontPoints, dpi))
+           + SidebarGdi.ScaleForDpi(8, dpi);
+
+    /// <summary>
+    /// 拦截菜单项测量,把项高固定为应用自己的基准。不拦截时系统按系统菜单字体
+    /// 给出项高,它会随缩放线性放大,导致 100% 偏小、200% 偏大。
+    /// </summary>
+    private void MeasureDarkMenuItem(ref Message m)
+    {
+        try
+        {
+            var info = Marshal.PtrToStructure<MenuBarDarkMode.UahMeasureMenuItem>(m.LParam);
+            info.Mis.ItemHeight = MenuBarItemHeight(DeviceDpi);
+            Marshal.StructureToPtr(info, m.LParam, false);
+            m.Result = 1;
+        }
+        catch (ArgumentException)
+        {
+            base.WndProc(ref m);
+        }
+    }
+
     private void OverpaintMenuSeparator()
     {
         try
@@ -83,6 +124,13 @@ internal sealed partial class MainForm
                 return;
             }
 
+            // 首次绘制时按实际项高确定字号;缩放变化后由 ConfigureMenuBarTypography 重建。
+            if (_menuBarItemHeight != rc.Bottom - rc.Top)
+            {
+                _menuBarItemHeight = rc.Bottom - rc.Top;
+                ConfigureMenuBarTypography(DeviceDpi, _menuBarItemHeight);
+            }
+
             var color = isDisabled ? ((SolidBrush)_menuDisabledBrush).Color
                                    : ((SolidBrush)_menuTextBrush).Color;
             var textRect = new Rectangle(rc.Left, rc.Top, rc.Right - rc.Left, rc.Bottom - rc.Top);
@@ -90,7 +138,7 @@ internal sealed partial class MainForm
                 ? TextFormatFlags.HidePrefix
                 : TextFormatFlags.Default;
 
-            TextRenderer.DrawText(g, itemText, SystemFonts.MenuFont!, textRect, color,
+            TextRenderer.DrawText(g, itemText, _menuBarTextFont ?? SystemFonts.MenuFont!, textRect, color,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter
                 | TextFormatFlags.SingleLine | prefixFlags);
             m.Result = 0;

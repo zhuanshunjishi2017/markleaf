@@ -32,6 +32,19 @@ internal sealed class OpenFolderPrompt : Control
 
     public event EventHandler? FolderOpenRequested;
 
+    /// <summary>
+    /// 按显式 DPI 重建字体与高度,避免与同屏标准控件形成两套比例。
+    /// </summary>
+    public void ConfigureTypography(int dpi)
+    {
+        _textFont.Dispose();
+        _labelFont.Dispose();
+        _textFont = new Font("Microsoft YaHei", SidebarGdi.FontPixels(9F, dpi), FontStyle.Bold, GraphicsUnit.Pixel);
+        _labelFont = new Font("Microsoft YaHei", SidebarGdi.FontPixels(9F, dpi), FontStyle.Regular, GraphicsUnit.Pixel);
+        Height = SidebarGdi.ScaleForDpi(44, dpi);
+        Invalidate();
+    }
+
     public void ApplyThemeColors(IReadOnlyDictionary<string, Color> colors)
     {
         if (colors.TryGetValue("bg-primary", out var c)) _bgPrimary = c;

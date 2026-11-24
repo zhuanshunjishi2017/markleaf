@@ -41,6 +41,18 @@ internal sealed class PreferenceSegmentedTab : Control
 
     public event EventHandler<int>? TabChanged;
 
+    /// <summary>
+    /// 按显式 DPI 重建字体与高度。磅值字体在部分宿主上下文里不随显示器缩放
+    /// 更新,与同屏的标准控件会形成两套比例,因此与侧栏控件一样按像素重建。
+    /// </summary>
+    public void ConfigureTypography(int dpi)
+    {
+        _textFont.Dispose();
+        _textFont = SidebarGdi.UiFont(dpi, style: FontStyle.Bold);
+        Height = SidebarGdi.ScaleForDpi(34, dpi);
+        Invalidate();
+    }
+
     public int PreferredTabWidth
     {
         get
@@ -353,7 +365,41 @@ internal sealed class PreferenceOptionsContainer : Control
         var sectionWidth = page is TableLayoutPanel table && table.ColumnStyles.Count > 1
             && table.ColumnStyles[0].SizeType == SizeType.Absolute
             ? (int)table.ColumnStyles[0].Width : 0;
-        ConstrainOptions(page, available - page.Padding.Horizontal - sectionWidth);
+        var optionsWidth = available - page.Padding.Horizontal - sectionWidth;
+        ConstrainOptions(page, optionsWidth);
+        // 内层表格若按自动宽度排布,内容超出可用宽度时标签会被迫换行。这里把
+        // 各表格的自动列按剩余宽度封顶,让控件保持单行(超出时由外层滚动承接)。
+        ConstrainAutoSizeTables(page, optionsWidth, sectionWidth);
+    }
+
+    private static void ConstrainAutoSizeTables(Control parent, int available, int sectionWidth)
+    {
+        foreach (Control child in parent.Controls)
+        {
+            if (child is TableLayoutPanel table && table.ColumnStyles.Count > 0)
+            {
+                var autoColumns = new List<int>();
+                for (var index = 0; index < table.ColumnStyles.Count; index++)
+                {
+                    if (table.ColumnStyles[index].SizeType == SizeType.AutoSize) autoColumns.Add(index);
+                }
+                if (autoColumns.Count == 1)
+                {
+                    // 单列自动宽度: 整列封顶为可用宽度。
+                    table.ColumnStyles[autoColumns[0]].Width = Math.Max(1, available);
+                }
+                else if (autoColumns.Count > 1)
+                {
+                    // 多列自动宽度: 首列(标签)保留自然宽度上限,其余列平分剩余宽度。
+                    table.ColumnStyles[autoColumns[0]].Width = Math.Max(1, sectionWidth > 0 ? sectionWidth : available / 3);
+                    var rest = Math.Max(1, available - table.ColumnStyles[autoColumns[0]].Width);
+                    var share = Math.Max(1, rest / (autoColumns.Count - 1));
+                    for (var position = 1; position < autoColumns.Count; position++)
+                        table.ColumnStyles[autoColumns[position]].Width = share;
+                }
+            }
+            ConstrainAutoSizeTables(child, available, sectionWidth);
+        }
     }
 
     private static void ConstrainOptions(Control parent, int available)
@@ -393,6 +439,12 @@ internal sealed class PreferenceOptionsContainer : Control
                 colors.GetValueOrDefault("text-primary", SystemColors.ControlText));
         _tab?.ApplyThemeColors(colors);
         Invalidate();
+    }
+
+    /// <summary>把显式 DPI 传给分段标签,使其字体与高度与同屏标准控件一致。</summary>
+    public void ConfigureTypography(int dpi)
+    {
+        _tab?.ConfigureTypography(dpi);
     }
 
     protected override void OnPaint(PaintEventArgs e)
