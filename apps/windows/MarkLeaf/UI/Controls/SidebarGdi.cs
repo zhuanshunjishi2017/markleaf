@@ -79,25 +79,6 @@ internal static class SidebarGdi
     public static Font UiFont(int dpi, float pointScale = 1F, FontStyle style = FontStyle.Regular)
         => new(UiFontFamily, FontPixels(UiFontPoints * pointScale, dpi), style, GraphicsUnit.Pixel);
 
-    /// <summary>
-    /// 让表格布局中按绝对像素设定行高的行跟随控件当前高度。
-    /// 缩放变化后控件按新 DPI 重建了高度,但行高是创建时的绝对像素,
-    /// 不同步会让内容被旧行高裁切。
-    /// </summary>
-    public static void SyncAbsoluteRowHeights(TableLayoutPanel layout, params Control[] rows)
-    {
-        if (layout is null) return;
-        for (var index = 0; index < rows.Length && index < layout.RowStyles.Count; index++)
-        {
-            var style = layout.RowStyles[index];
-            if (style.SizeType == SizeType.Absolute && rows[index] is not null)
-            {
-                style.Height = rows[index].Height;
-            }
-        }
-        layout.PerformLayout();
-    }
-
     public static int ScaleGapForDpi(this Control control)
         => control.DeviceDpi switch
         {

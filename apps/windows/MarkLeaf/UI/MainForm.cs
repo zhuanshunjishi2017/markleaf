@@ -413,7 +413,6 @@ internal sealed partial class MainForm : Form
                 _detachedOutlineTabBar.ConfigureTypography(_effectiveDpi);
                 _detachedOutlineSearchBar.ConfigureTypography(_effectiveDpi);
                 UpdateSidebarHeaderRowHeights();
-                SidebarGdi.SyncAbsoluteRowHeights(_sidebarLayout, _sidebarTabBar, _sidebarSearchBar);
                 _workspaceTree.ConfigureTypography(_effectiveDpi);
                 _workspaceDocumentList.ConfigureTypography(_effectiveDpi);
                 _outlineTree.ConfigureTypography(_effectiveDpi);
