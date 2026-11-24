@@ -125,9 +125,9 @@ internal sealed class EditorHostController : IDisposable
         _session = session;
         _menuCommands = new EditorMenuCommandScope(() => _session.DocumentId);
         _logger = logger;
-        _editorWebPath = editorWebPath;
+        _editorWebPath = ResolveEditorWebRoot(editorWebPath, AppContext.BaseDirectory, logger);
         _webView2UserDataDirectory = webView2UserDataDirectory;
-        _editorUri = CreateVersionedEditorUri(editorWebPath);
+        _editorUri = CreateVersionedEditorUri(_editorWebPath);
         _stateChanged = stateChanged;
         _hostMessageTransport = hostMessageTransport;
         _loadingView.RetryRequested += (_, _) => _ = RetryAsync();
@@ -188,33 +188,17 @@ internal sealed class EditorHostController : IDisposable
             return;
         }
 
+        // 回退探测已在构造函数里完成;到这里仍找不到,给出带路径的详细指引。
         if (!File.Exists(Path.Combine(_editorWebPath, "index.html")))
         {
-            // 开发/便携运行常见错位:资源在 exe 上级目录的 EditorWeb 里。
-            // 探测到即自愈切换;找不到则给出带路径的详细指引。
-            var fallback = Path.GetFullPath(Path.Combine(_editorWebPath, "..", "EditorWeb"));
-            if (!File.Exists(Path.Combine(fallback, "index.html")))
-            {
-                fallback = Path.GetFullPath(Path.Combine(
-                    AppContext.BaseDirectory, "..", "..", "..", "EditorWeb"));
-            }
-            if (File.Exists(Path.Combine(fallback, "index.html")))
-            {
-                _editorWebPath = fallback;
-                _editorUri = CreateVersionedEditorUri(_editorWebPath);
-                _logger.Info($"EditorWeb found at fallback path: {fallback}");
-            }
-            else
-            {
-                Fail(
-                    Loc.Get("editor.resourceMissing")
-                    + Environment.NewLine
-                    + Loc.Get("editor.resourceMissingDetail")
-                    + Environment.NewLine
-                    + $"Searched: {_editorWebPath}",
-                    null);
-                return;
-            }
+            Fail(
+                Loc.Get("editor.resourceMissing")
+                + Environment.NewLine
+                + Loc.Get("editor.resourceMissingDetail")
+                + Environment.NewLine
+                + $"Searched: {_editorWebPath}",
+                null);
+            return;
         }
 
         _initializationTimer.Restart();
@@ -1346,6 +1330,35 @@ internal sealed class EditorHostController : IDisposable
         core.WebResourceRequested += OnAssetResourceRequested;
         core.ProcessFailed += OnProcessFailed;
         _eventsAttached = true;
+    }
+
+    /// <summary>
+    /// 开发/便携运行常见错位:配置目录没有 index.html。依次探测配置目录同级的
+    /// EditorWeb(即 exe 上级目录的 EditorWeb)与 exe 上三级目录的 EditorWeb
+    /// (仓库布局),探测到即采用;都没有则原样返回配置目录,由 InitializeAsync
+    /// 报出带路径的指引。目录只在这里决定一次,所以 _editorWebPath 与
+    /// _editorUri 可以保持 readonly。
+    /// </summary>
+    internal static string ResolveEditorWebRoot(string editorWebPath, string appBaseDirectory, IAppLogger logger)
+    {
+        if (File.Exists(Path.Combine(editorWebPath, "index.html")))
+        {
+            return editorWebPath;
+        }
+        foreach (var candidate in new[]
+        {
+            // 配置目录本身名为 EditorWeb,它的同级目录要上两级才够得到。
+            Path.GetFullPath(Path.Combine(editorWebPath, "..", "..", "EditorWeb")),
+            Path.GetFullPath(Path.Combine(appBaseDirectory, "..", "..", "..", "EditorWeb")),
+        })
+        {
+            if (File.Exists(Path.Combine(candidate, "index.html")))
+            {
+                logger.Info($"EditorWeb found at fallback path: {candidate}");
+                return candidate;
+            }
+        }
+        return editorWebPath;
     }
 
     private static Uri CreateVersionedEditorUri(string editorWebPath)
