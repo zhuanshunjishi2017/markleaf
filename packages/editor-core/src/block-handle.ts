@@ -48,7 +48,12 @@ export function createBlockHandle(
     button.style.left = `${Math.max(2, editor.view.dom.getBoundingClientRect().left - rect.left - 36)}px`
     button.style.top = `${info.viewportTop - rect.top}px`
   }
-  button.addEventListener('pointerdown', event => {
+  // Mouse keeps the click behavior: the menu opens on mousedown. This must not
+  // move to pointerdown. The native menu swallows the mouse-up of the press
+  // that opened it, and WebKit then fires no pointerdown for the next press
+  // (it still fires mousedown), so a pointerdown-based menu would open only on
+  // every other click.
+  button.addEventListener('mousedown', event => {
     event.preventDefault()
     event.stopPropagation()
     update()
@@ -56,7 +61,22 @@ export function createBlockHandle(
     setBlockHighlight(getEditor(), position)
     update()
     onSelect?.()
-    if (event.pointerType === 'mouse' && event.button !== 0) return
+    if (event.button !== 0) return
+    onMenu(position, button.getBoundingClientRect())
+  })
+  // Touch follows the mobile convention: a short press selects the block and a
+  // long press opens the menu. Mouse presses are handled on mousedown, and
+  // cancelling pointerdown keeps a touch press from emitting mouse events.
+  button.addEventListener('pointerdown', event => {
+    if (event.pointerType === 'mouse') return
+    event.preventDefault()
+    event.stopPropagation()
+    update()
+    if (position === null || !enabled()) return
+    setBlockHighlight(getEditor(), position)
+    update()
+    onSelect?.()
+    if (event.button !== 0) return
     longPressTimer = window.setTimeout(() => {
       longPressTimer = undefined
       if (position === null || !enabled()) return

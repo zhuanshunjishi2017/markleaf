@@ -128,7 +128,7 @@ describe('shared editing interactions', () => {
     mount.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
   })
 
-  it('selects a block on a short handle press and opens its menu on long press', async () => {
+  it('opens the block menu on every mouse press, including after a swallowed mouse-up', async () => {
     const { editor, mount } = setup('paragraph')
     const menu = vi.fn()
     const interactions = createEditorInteractions({ mount, getEditor: () => editor, enabled: () => editor.isEditable, onMenu: menu, label: 'Block menu' })
@@ -137,27 +137,52 @@ describe('shared editing interactions', () => {
     const handle = mount.querySelector<HTMLButtonElement>('.ml-block-handle')!
     expect(handle.hidden).toBe(false)
     expect(editor.view.dom.contains(handle)).toBe(false)
-    vi.useFakeTimers()
+    // Browsers report a mouse press as pointerdown followed by mousedown.
     handle.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', button: 0 }))
-    handle.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse', button: 0 }))
-    expect(menu).not.toHaveBeenCalled()
+    handle.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))
+    expect(menu).toHaveBeenCalledTimes(1)
     expect(mount.querySelector('.markleaf-block-active')).not.toBeNull()
 
-    handle.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', button: 0 }))
-    vi.advanceTimersByTime(450)
-    expect(menu).toHaveBeenCalledTimes(1)
-    handle.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch', button: 0 }))
-    vi.useRealTimers()
+    // The native menu swallows the mouse-up of the press that opened it. WebKit
+    // then omits pointerdown for the next press, so the menu cannot depend on it.
+    handle.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))
+    expect(menu).toHaveBeenCalledTimes(2)
+    handle.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 2 }))
+    expect(menu).toHaveBeenCalledTimes(2)
+
     editor.setEditable(false, false)
     interactions.update()
     expect(handle.hidden).toBe(true)
-    handle.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', button: 0 }))
-    expect(menu).toHaveBeenCalledTimes(1)
+    handle.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))
+    expect(menu).toHaveBeenCalledTimes(2)
     editor.setEditable(true, false)
     setBlockHandleVisible(editor, false)
     interactions.update()
     expect(handle.hidden).toBe(true)
     setBlockHandleVisible(editor, true)
+  })
+
+  it('selects a block on a short touch press and opens its menu on long press', async () => {
+    const { editor, mount } = setup('paragraph')
+    const menu = vi.fn()
+    const interactions = createEditorInteractions({ mount, getEditor: () => editor, enabled: () => editor.isEditable, onMenu: menu, label: 'Block menu' })
+    cleanup.push(interactions.dispose)
+    interactions.update()
+    const handle = mount.querySelector<HTMLButtonElement>('.ml-block-handle')!
+    vi.useFakeTimers()
+    handle.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', button: 0 }))
+    handle.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch', button: 0 }))
+    vi.advanceTimersByTime(450)
+    expect(menu).not.toHaveBeenCalled()
+    expect(mount.querySelector('.markleaf-block-active')).not.toBeNull()
+
+    handle.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', button: 0 }))
+    vi.advanceTimersByTime(449)
+    expect(menu).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
+    expect(menu).toHaveBeenCalledTimes(1)
+    handle.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch', button: 0 }))
+    vi.useRealTimers()
   })
 
   it('clears the selected block shadow after Enter creates a new paragraph', async () => {
@@ -166,8 +191,8 @@ describe('shared editing interactions', () => {
     cleanup.push(interactions.dispose)
     interactions.update()
     const handle = mount.querySelector<HTMLButtonElement>('.ml-block-handle')!
-    handle.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', button: 0 }))
-    handle.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse', button: 0 }))
+    handle.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))
+    handle.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }))
     expect(mount.querySelector('.markleaf-block-active')).not.toBeNull()
     editor.commands.splitBlock()
     expect(mount.querySelector('.markleaf-block-active')).toBeNull()
