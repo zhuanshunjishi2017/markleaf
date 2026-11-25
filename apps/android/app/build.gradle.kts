@@ -7,6 +7,25 @@ plugins {
 
 apply(from = "sync-editor-assets.gradle.kts")
 
+// 版本号与构建号: 与 macOS/Windows 一致,versionCode 取 git 提交数(单调递增,
+// 保证覆盖安装可升级),允许 MARKLEAF_BUILD 覆盖(CI 浅克隆时可能取不到)。
+// versionName 与桌面端产品版本保持一致。
+fun markleafBuildNumber(): Int {
+    val fromEnv = System.getenv("MARKLEAF_BUILD")?.trim()?.toIntOrNull()
+    if (fromEnv != null && fromEnv > 0) return fromEnv
+    val root = rootProject.projectDir.parentFile.parentFile // apps/android -> 仓库根
+    return try {
+        val process = ProcessBuilder("git", "-C", root.absolutePath, "rev-list", "--count", "HEAD")
+            .redirectErrorStream(true)
+            .start()
+        val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
+        process.waitFor()
+        output.toIntOrNull()?.takeIf { it > 0 } ?: 1
+    } catch (_: Exception) {
+        1
+    }
+}
+
 android {
     namespace = "com.markleaf.app"
     compileSdk = 36
@@ -15,8 +34,8 @@ android {
         applicationId = "com.markleaf.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = markleafBuildNumber()
+        versionName = "1.7.9"
     }
 
     buildTypes {
