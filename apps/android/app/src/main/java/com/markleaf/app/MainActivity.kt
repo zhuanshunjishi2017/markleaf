@@ -229,6 +229,8 @@ class MainActivity : ComponentActivity() {
     private val editorPrefs = mutableStateOf(com.markleaf.app.ui.EditorPrefs())
     private val selectionToolbarRect = mutableStateOf<androidx.compose.ui.geometry.Rect?>(null)
     private val selectionToolbarVisible = mutableStateOf(false)
+    /** 选区位于展开的公式/图表源码区内: 工具条只显示基础编辑命令。 */
+    private val sourceSelectionActive = mutableStateOf(false)
     private val blockMenuVisible = mutableStateOf(false)
     private val editorSemanticContext = mutableStateOf<String?>(null)
     private val showToolbarLanguageDialog = mutableStateOf(false)
@@ -642,6 +644,7 @@ SafDocumentSource.takePersistablePermission(this, uri)
                 rect = selectionToolbarRect.value,
                 visible = selectionToolbarVisible.value,
                 semanticContext = editorSemanticContext.value,
+                sourceSelection = sourceSelectionActive.value,
                 requestSelection = { requestSelectionText() },
                 actions = editorActions.value,
                 onCommand = { cmd, text -> bridge.post(command(cmd, text)) },
@@ -1831,6 +1834,12 @@ SafDocumentSource.takePersistablePermission(this, uri)
                 // 仅长按/双击手势产生的选择显示工具条（单点节点选中/caret 不弹）
                 val fromGesture = (payload?.get("selectionFromGesture") as? kotlinx.serialization.json.JsonPrimitive)
                     ?.content == "true"
+                // 公式/图表源码区内的选区：纯文本编辑，只给剪切/拷贝/粘贴/全选，
+                // 不附带公式、表格等结构化命令。仅在消息携带该字段时更新，
+                // 否则其他路径发出的状态会把它重置掉。
+                (payload?.get("sourceSelection") as? kotlinx.serialization.json.JsonPrimitive)?.let {
+                    sourceSelectionActive.value = it.content == "true"
+                }
                 selectionToolbarRect.value = if (fromGesture) rect else null
                 selectionToolbarVisible.value = false
                 toolbarHandler.removeCallbacks(showSelectionToolbarRunnable)
@@ -3415,6 +3424,7 @@ SafDocumentSource.takePersistablePermission(this, uri)
         rect: androidx.compose.ui.geometry.Rect?,
         visible: Boolean,
         semanticContext: String?,
+        sourceSelection: Boolean,
         requestSelection: suspend () -> String,
         actions: Map<String, Pair<Boolean, Boolean>>,
         onCommand: (String, String) -> Unit,
@@ -3446,7 +3456,8 @@ SafDocumentSource.takePersistablePermission(this, uri)
         // 更改脚注标识——Android 尚无对应 UI，暂不列出）
         fun item(title: String, command: String, text: String = "", separator: Boolean = false): SelectionToolbarItem =
             SelectionToolbarItem(title, actions[command]?.first == true, { onCommand(command, text) }, separator)
-        val contextItems = when (semanticContext) {
+        // 源码区选区是纯文本编辑, 不附带公式/表格等结构化命令。
+        val contextItems = if (sourceSelection) emptyList() else when (semanticContext) {
             // 桌面 math：编辑公式源码 / 公式编号…（块级）/ 转为行内·块级 ─ 删除
             "math" -> listOf(
                 item(L10n.t("编辑公式源码"), "editMath"),
@@ -3521,6 +3532,8 @@ SafDocumentSource.takePersistablePermission(this, uri)
         val marginPx = px(12)
         // 工具条固定横贯屏宽（两侧 12dp 边距），条目超出由内部横向滚动承载；
         // 垂直位置 = 选区上方 56dp
+        // 工具条按内容自适应宽度（不横贯屏宽），水平居中于选区；
+        // 条目超出可用宽度时由内部横向滚动承载。
         val offsetYpx = (rect.top.roundToInt() - px(56)).coerceAtLeast(marginPx)
         val offsetYdp = with(density) { offsetYpx.toDp() }
         val horizontalMarginDp = with(density) { marginPx.toDp() }
@@ -3528,7 +3541,8 @@ SafDocumentSource.takePersistablePermission(this, uri)
             modifier = Modifier
                 .offset(y = offsetYdp)
                 .fillMaxWidth()
-                .padding(horizontal = horizontalMarginDp)
+                .padding(horizontal = horizontalMarginDp),
+            contentAlignment = androidx.compose.ui.Alignment.TopCenter,
         ) {
             // visibleState 首组 false→true：每次弹出都播放入场动画
             val appearState = androidx.compose.runtime.remember {
@@ -3543,7 +3557,7 @@ SafDocumentSource.takePersistablePermission(this, uri)
                     ),
             ) {
                 androidx.compose.material3.Surface(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.widthIn(max = 320.dp),
                     shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp),
                     shadowElevation = 6.dp,
                     color = MaterialTheme.colorScheme.surfaceContainer,

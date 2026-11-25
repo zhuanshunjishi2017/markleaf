@@ -186,6 +186,19 @@ const editorCreationOptions = {
       menuSessionId: beginContextMenuSession(),
       canStartFormatPainter: false, formatPainterArmed: false })
   },
+  sourceSelectionChange: ({ rect, hasSelection }: { rect: { x: number; y: number; w: number; h: number } | null; hasSelection: boolean }) => {
+    // Android 宿主的自绘选择工具条读 editorStatusChanged 的 selectionRect;
+    // 源码区选区不经过 ProseMirror,这里直接把 DOM 矩形报上去。
+    // sourceSelection 让工具条只显示剪切/拷贝/粘贴/全选:源码区是纯文本编辑,
+    // 公式/表格等结构化命令不适用。
+    if (!isAndroidHost) return
+    send('editorStatusChanged', {
+      ...getEditorStatus(editor),
+      selectionRect: hasSelection ? rect : null,
+      selectionFromGesture: hasSelection,
+      sourceSelection: hasSelection,
+    })
+  },
 }
 let editor = createEditor(editorMount, '', false, editorCreationOptions)
 // dev fakehost 页面暴露编辑器实例，供隔离实验检查文档与选区状态。

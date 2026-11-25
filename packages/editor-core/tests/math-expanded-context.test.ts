@@ -46,4 +46,67 @@ describe('formula expanded source context menu', () => {
     expect(after?.type.name).toBe('mathInline')
     expect(after?.textContent).toBe('T(n) = T(2n)')
   })
+
+  it('opens the source menu on a double tap and leaves long-press to the system on Android', () => {
+    document.documentElement.classList.add('markleaf-host-android')
+    try {
+      const { editor, contextMenu } = setup('before $T(n) = T(2n)$ after')
+      const position = 1 + 'before '.length
+      editor.commands.setNodeSelection(position)
+      expect(expandSourceEditor(editor, position, 'mathInline')).toBe(true)
+      const source = document.querySelector<HTMLElement>('.markleaf-expanded-source-editor')!
+
+      // 触屏长按: 系统接管文本选择,源码区不拦截 contextmenu。
+      const longPress = new MouseEvent('contextmenu', { button: 2, bubbles: true, cancelable: true })
+      source.dispatchEvent(longPress)
+      expect(longPress.defaultPrevented).toBe(false)
+      expect(contextMenu).not.toHaveBeenCalled()
+
+      // 双击: 打开菜单。
+      source.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))
+      expect(contextMenu).toHaveBeenCalledTimes(1)
+    } finally {
+      document.documentElement.classList.remove('markleaf-host-android')
+    }
+  })
+
+  it('reports the DOM selection inside the source editor for the touch toolbar', () => {
+    const selectionChanges = vi.fn()
+    document.body.innerHTML = '<main id="editor"></main><footer><span id="count"></span></footer>'
+    const mount = document.querySelector<HTMLElement>('#editor')!
+    const editor = createEditor(mount, 'before $T(n) = T(2n)$ after', false, {
+      externalHistory: true,
+      sourceContextMenu: vi.fn(),
+      sourceSelectionChange: selectionChanges,
+    })
+    editor.view.setProps({ handleScrollToSelection: () => true })
+    cleanup.push(() => editor.destroy())
+
+    const position = 1 + 'before '.length
+    editor.commands.setNodeSelection(position)
+    expect(expandSourceEditor(editor, position, 'mathInline')).toBe(true)
+    const source = document.querySelector<HTMLElement>('.markleaf-expanded-source-editor')!
+    const text = source.firstChild as Text
+    expect(text.textContent).toBe('T(n) = T(2n)')
+
+    // 选中源码区里的片段: 回调应带上选区矩形。
+    const range = document.createRange()
+    range.setStart(text, 1)
+    range.setEnd(text, 4)
+    const selection = window.getSelection()!
+    selection.removeAllRanges()
+    selection.addRange(range)
+    document.dispatchEvent(new Event('selectionchange'))
+
+    expect(selectionChanges).toHaveBeenCalled()
+    const last = selectionChanges.mock.calls.at(-1)![0]
+    expect(last.hasSelection).toBe(true)
+    expect(last.rect).toMatchObject({ x: expect.any(Number), y: expect.any(Number) })
+    expect(last.rect.w).toBeGreaterThan(0)
+
+    // 选区塌缩后不再上报矩形。
+    selection.removeAllRanges()
+    document.dispatchEvent(new Event('selectionchange'))
+    expect(selectionChanges.mock.calls.at(-1)![0]).toMatchObject({ rect: null, hasSelection: false })
+  })
 })

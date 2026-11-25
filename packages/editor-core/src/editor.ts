@@ -3622,12 +3622,18 @@ function createFormulaSymbolToolbar(
   return toolbar
 }
 
+/// Android 触屏宿主: 由 editor-web 在启动时按 chrome.webview.hostPlatform 打标记。
+function isAndroidTouchHost(): boolean {
+  return typeof document !== 'undefined'
+    && document.documentElement.classList.contains('markleaf-host-android')
+}
+
 function createExpandedSourceEditor(
   editor: Editor,
   position: number,
   kind: ExpandedSourceEditor['kind'],
   preventScroll = false,
-): { dom: HTMLElement; code: HTMLElement } {
+): { dom: HTMLElement; code: HTMLElement; dispose: () => void } {
   const wrapper = document.createElement('div')
   wrapper.className = `editor-tooltip markleaf-expanded-source markleaf-expanded-source-${kind} markleaf-expanded-source-enter`
   wrapper.contentEditable = 'false'
@@ -3668,10 +3674,49 @@ function createExpandedSourceEditor(
   code.addEventListener('contextmenu', (event) => {
     const contextMenu = sourceContextMenus.get(editor)
     if (!contextMenu) return
+    // Android 触屏: 与正文一致,把 contextmenu 让给系统(长按选字后由系统弹出
+    // 选择工具条),改由双击打开编辑器菜单。源码区是纯文本 contenteditable,
+    // 选中文字后长按不会派发到这里的 contextmenu,菜单因此打不开。
+    if (isAndroidTouchHost()) return
     event.preventDefault()
     event.stopPropagation()
     contextMenu({ clientX: event.clientX, clientY: event.clientY })
   })
+  // Android 触屏: 双击打开源码区菜单,与正文的双击语义一致。
+  code.addEventListener('dblclick', (event) => {
+    if (!isAndroidTouchHost()) return
+    const contextMenu = sourceContextMenus.get(editor)
+    if (!contextMenu) return
+    event.preventDefault()
+    event.stopPropagation()
+    contextMenu({ clientX: event.clientX, clientY: event.clientY })
+  })
+  // 源码区 DOM 选区变化: 触屏宿主据此显示选择工具条。选区不属于 ProseMirror,
+  // 只能从 DOM 取矩形; 选区不在源码区内时视为无选区。
+  const reportSourceSelection = () => {
+    const handler = sourceSelectionHandlers.get(editor)
+    if (!handler) return
+    const domSelection = code.ownerDocument.getSelection()
+    if (!domSelection || domSelection.isCollapsed || domSelection.rangeCount === 0) {
+      handler({ rect: null, hasSelection: false })
+      return
+    }
+    const range = domSelection.getRangeAt(0)
+    if (!code.contains(range.startContainer) || !code.contains(range.endContainer)) {
+      handler({ rect: null, hasSelection: false })
+      return
+    }
+    const bounds = range.getBoundingClientRect()
+    handler({
+      rect: { x: bounds.left, y: bounds.top, w: Math.max(4, bounds.width), h: Math.max(8, bounds.height) },
+      hasSelection: !domSelection.isCollapsed,
+    })
+  }
+  code.ownerDocument.addEventListener('selectionchange', reportSourceSelection)
+  // Android WebView 对 contenteditable 的选区变化不一定派发 selectionchange,
+  // 长按/拖动手柄结束时补一次上报。
+  code.addEventListener('pointerup', reportSourceSelection)
+  code.addEventListener('keyup', reportSourceSelection)
   code.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' || (kind !== 'mermaid' && event.key === 'Enter'
       && event.ctrlKey && !event.altKey)) {
@@ -3771,7 +3816,7 @@ function createExpandedSourceEditor(
       setCaretOffset(code, initialSource.length)
     }
   })
-  return { dom: wrapper, code }
+  return { dom: wrapper, code, dispose: () => code.ownerDocument.removeEventListener('selectionchange', reportSourceSelection) }
 }
 
 function positionExpandedSourceEditor(editor: Editor, position: number, overlay: HTMLElement): void {
@@ -3816,12 +3861,15 @@ const ExpandedSourceEditor = Extension.create({
       view: () => {
         let overlay: HTMLElement | null = null
         let current: ExpandedSourceEditor | null = null
+        let disposeExpandedSource: (() => void) | null = null
         let closing = false
         const collapse = () => {
           if (expandedSourceEditorKey.getState(editor.state) === null) return
           editor.view.dispatch(editor.state.tr.setMeta(expandedSourceEditorKey, null).setMeta('skipTrailingNode', true))
         }
         const removeOverlay = () => {
+          disposeExpandedSource?.()
+          disposeExpandedSource = null
           overlay?.remove()
           overlay = null
           current = null
@@ -3910,6 +3958,7 @@ const ExpandedSourceEditor = Extension.create({
             overlay.hidden = true
             document.body.append(overlay)
             positionExpandedSourceEditor(editor, expanded.position, overlay)
+            disposeExpandedSource = created.dispose
           },
           destroy: () => {
             document.removeEventListener('pointerdown', handleOutsidePointer)
@@ -4395,11 +4444,17 @@ export type EditorCreationOptions = {
   // Text-document hosts own undo/redo; native hosts retain Tiptap history.
   externalHistory?: boolean
   sourceContextMenu?: (point: { clientX: number; clientY: number }) => void
+  /**
+   * 展开的公式/图表源码区内发生 DOM 选区变化时回调。源码区是纯 contenteditable,
+   * 选区不经过 ProseMirror,触屏宿主据此上报选区矩形以显示选择工具条。
+   */
+  sourceSelectionChange?: (selection: { rect: { x: number; y: number; w: number; h: number } | null; hasSelection: boolean }) => void
   /** 可视化模式拼写检查（默认开启；Android WebView 红线干扰编辑，宿主可关）。 */
   spellCheck?: boolean
 }
 
 const sourceContextMenus = new WeakMap<Editor, NonNullable<EditorCreationOptions['sourceContextMenu']>>()
+const sourceSelectionHandlers = new WeakMap<Editor, NonNullable<EditorCreationOptions['sourceSelectionChange']>>()
 
 export function createEditor(
   element: HTMLElement,
@@ -4538,6 +4593,7 @@ export function createEditor(
   if (options.allowTableColumnResize === false) setTableLayoutEnabled(editor, false)
   normalizeTableCaptions(editor)
   if (options.sourceContextMenu) sourceContextMenus.set(editor, options.sourceContextMenu)
+  if (options.sourceSelectionChange) sourceSelectionHandlers.set(editor, options.sourceSelectionChange)
   if (hasListFormattingThatNeedsPreservation(content)) {
     originalListMarkdown.set(editor, { doc: editor.state.doc, markdown: content })
   }
