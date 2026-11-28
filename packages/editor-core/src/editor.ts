@@ -1138,6 +1138,12 @@ function selectionHighlightSupport(targetWindow: Window | null): {
   return registry && constructor ? { registry, ctor: constructor } : null
 }
 
+// 只读文档拖动期间用真实 DOM 包裹（decoration span）绘制选区：本应用的
+// WKWebView 在只读文档拖动期间不渲染 ::highlight（诊断证实注册成功但屏幕
+// 空白），而 span 是真实 DOM，必定绘制。拖动开始置位、松手后复位，选区
+// 外观回到 Highlight。
+let readOnlyDragDecoration = false
+
 const ThemedSelection = Extension.create({
   name: 'markleafThemedSelection',
   addProseMirrorPlugins() {
@@ -1184,6 +1190,8 @@ const ThemedSelection = Extension.create({
           // highlight 立即失效，重绘时不会出现中间帧。
           highlightRegistry?.delete(selectionHighlightName)
           highlightRange = null
+          // 没有 Highlight 时原生选区要重新可见，因此撤掉遮挡类。
+          mount.classList.remove('markleaf-highlight-selection')
         }
         const clearNativeNodeSelection = () => {
           clearDomSelection(view.dom.ownerDocument)
@@ -1334,6 +1342,8 @@ const ThemedSelection = Extension.create({
             highlightRegistry.set(selectionHighlightName, candidate)
             previous?.clear()
             highlightRange = nextRange
+            // Highlight 已在画：把原生选区涂成背景色，保证外观只有一层。
+            mount.classList.add('markleaf-highlight-selection')
           } catch {
             // Keep the previous valid highlight. A transient invalid DOM
             // endpoint must not turn a visible selection into no selection.
@@ -1380,25 +1390,42 @@ const ThemedSelection = Extension.create({
               // A new drag may have started before this deferred cleanup. In
               // that case its shield belongs to the new gesture and must stay.
               if (managedDragActive) return
+              const wasReadOnlyDrag = readOnlyDragDecoration
+              readOnlyDragDecoration = false
               if (highlightRegistry && highlightCtor) {
-                // CSS Custom Highlight is the drag-time layer on WebKit.
-                // Remove it before revealing the native range so syntax
-                // colors cannot remain as a second surface.
-                clearSelectionHighlight()
+                // Keep the CSS Highlight after mouseup: it is the same single,
+                // text-range layer used while dragging, so the selection does
+                // not change color or shape on release. focus() above let
+                // WebKit rebuild the native range, so clear it again before
+                // painting; the shield class then keeps the engine from
+                // painting a second, block-wide surface under the Highlight.
+                clearDomSelection(view.dom.ownerDocument)
+                paintSelectionHighlight()
+                mount.classList.remove('markleaf-managed-selection-active')
               } else {
                 // Environments without CSS Custom Highlight use the
                 // ProseMirror inline decoration below. Keep the DOM range
                 // empty there; otherwise the fallback decoration and the
                 // native selection are painted on top of each other.
                 clearDomSelection(view.dom.ownerDocument)
+                mount.classList.remove('markleaf-managed-selection-active')
               }
-              mount.classList.remove('markleaf-managed-selection-active')
+              // 复位后没有新事务的话，span 包裹会滞留在 DOM 里。补一次空
+              // 事务让 decorations() 重新求值，只读文档的外观交还 Highlight。
+              if (wasReadOnlyDrag) {
+                view.dispatch(view.state.tr.setMeta('addToHistory', false))
+              }
             })
           }, 0)
         }
 
         const handleManagedDragStart = (event: MouseEvent) => {
-          if (!view.editable || event.button !== 0 || event.shiftKey || event.metaKey || event.ctrlKey || event.detail > 1) return
+          // Read-only visual documents still need the same managed drag path.
+          // Falling back to WebKit's native range there paints a block-wide
+          // surface while dragging, then switches to a text-range highlight
+          // on mouseup. The managed path only changes the ProseMirror
+          // selection, so it is safe for read-only editors.
+          if (event.button !== 0 || event.shiftKey || event.metaKey || event.ctrlKey || event.detail > 1) return
           // macOS 上按住拖动不会打断组字；拖选引擎的 dispatch 会与 marked
           // text 提交竞争，把拼音串写进正文。组字期间不接管拖选。
           if (composing || view.composing) return
@@ -1410,7 +1437,11 @@ const ThemedSelection = Extension.create({
           // Links, controls and rendered atoms have their own click/selection
           // semantics. Every editable text surface—including table cells and
           // the whitespace around the document—uses this one drag engine.
-          if (target?.closest('a,button,input,select,textarea,img,.markleaf-math,.markleaf-mermaid,[contenteditable="false"],.markleaf-code-block-controls,.markleaf-expanded-source')) return
+          // 只读文档的 .ProseMirror 根自身也是 contenteditable="false"，
+          // 若把根算进排除，只读时任何拖选都会在这里被跳过，WebKit 原生
+          // 拖选就会画出整块行框。只排除文档内部嵌套的不可编辑元素。
+          const excluded = target?.closest('a,button,input,select,textarea,img,.markleaf-math,.markleaf-mermaid,[contenteditable="false"],.markleaf-code-block-controls,.markleaf-expanded-source')
+          if (excluded && !excluded.contains(view.dom)) return
           const resolved = resolveDragPosition(event)
           if (!resolved) return
 
@@ -1419,6 +1450,8 @@ const ThemedSelection = Extension.create({
           const selection = TextSelection.near(view.state.doc.resolve(resolved.pos), 1)
           managedDragAnchor = selection.anchor
           managedDragActive = true
+          // 置位必须在任何 dispatch 之前：decorations() 只在事务里重新求值。
+          readOnlyDragDecoration = !view.editable
           managedDragPointer = { clientX: event.clientX, clientY: event.clientY }
           mount.classList.add('markleaf-managed-selection-active')
           clearSelectionHighlight()
@@ -1711,7 +1744,10 @@ const ThemedSelection = Extension.create({
           decorations(state) {
             // CSS Custom Highlight is O(1) DOM state for a giant selection and
           // avoids wrapping thousands of nodes while the user drags.
-          if (selectionHighlightSupport(typeof window === 'undefined' ? null : window)) {
+          // 只读拖选例外：::highlight 在只读拖动期间不渲染（见
+          // readOnlyDragDecoration 注释），放行到下方的 span 包裹路径。
+          if (selectionHighlightSupport(typeof window === 'undefined' ? null : window)
+            && !readOnlyDragDecoration) {
             return DecorationSet.empty
           }
           if (composing) {

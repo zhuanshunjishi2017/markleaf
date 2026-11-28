@@ -50,8 +50,12 @@ it('keeps the native drag selection on the shared color while the editor-owned h
   // WebKit falls back to its system white selection when a managed drag uses
   // a fully transparent native range. Keep that range on the document surface
   // while the editor-owned CSS Highlight is the only visible selection layer.
-  expect(css).toMatch(/:root\.markleaf-themed-visual-selection \.markleaf-managed-selection-active \.markleaf-document::selection,[\s\S]*?background:\s*var\(--bg-primary\)\s*!important/s)
-  expect(css).toMatch(/:root\.markleaf-themed-visual-selection \.markleaf-managed-selection-active \.markleaf-document \*::selection,[\s\S]*?background:\s*var\(--bg-primary\)\s*!important/s)
+  // Both classes are added to #editor (the mount), not <html>, so the
+  // selectors must not carry a :root prefix — a prefixed rule never matched.
+  expect(css).toMatch(/\.markleaf-managed-selection-active \.markleaf-document::selection,[\s\S]*?background:\s*var\(--bg-primary\)\s*!important/s)
+  expect(css).toMatch(/\.markleaf-managed-selection-active \.markleaf-document \*::selection[\s\S]*?background:\s*var\(--bg-primary\)\s*!important/s)
+  expect(css).toMatch(/\.markleaf-highlight-selection \.markleaf-document::selection,[\s\S]*?background:\s*var\(--bg-primary\)\s*!important/s)
+  expect(css).toMatch(/\.markleaf-highlight-selection \.markleaf-document \*::selection[\s\S]*?background:\s*var\(--bg-primary\)\s*!important/s)
   expect(css).not.toMatch(/\.markleaf-managed-selection-active \.markleaf-document::selection[\s\S]{0,220}background:\s*transparent\s*!important/s)
   expect(css).toMatch(/\.markleaf-managed-selection-active \.markleaf-document \*::selection[\s\S]*?color:\s*var\(--text-primary\)\s*!important[\s\S]*?-webkit-text-fill-color:\s*var\(--text-primary\)\s*!important/s)
   expect(css).toMatch(/\.markleaf-managed-selection-active \.markleaf-document,\s*\n\.markleaf-managed-selection-active \.markleaf-document \*\s*\{[\s\S]*?user-select:\s*none\s*!important/s)

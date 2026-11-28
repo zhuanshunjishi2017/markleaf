@@ -278,8 +278,14 @@ body.markleaf-theme-dark {
    the document surface instead avoids that fallback without stacking a second
    colored layer under the editor-owned highlight. The native range is cleared
    once more after focus restoration before this shield is removed. */
-:root.markleaf-themed-visual-selection .markleaf-managed-selection-active .markleaf-document::selection,
-:root.markleaf-themed-visual-selection .markleaf-managed-selection-active .markleaf-document *::selection,
+/* 只要 ::highlight(markleaf-selection) 在画，原生选区就一直涂成文档背景色
+   （隐形），避免引擎自己再画一层。与 .markleaf-managed-selection-active 分开：
+   后者还带 user-select: none（拖动期间禁止引擎接管），松手后移除它恢复可选，
+   但本类保留，让选区外观始终只有 Highlight 一层。
+   注意：两个类都加在 #editor（mount）上，不是 <html>，因此选择器不能带
+   :root 前缀——带前缀的写法从未匹配过。 */
+.markleaf-highlight-selection .markleaf-document::selection,
+.markleaf-highlight-selection .markleaf-document *::selection,
 .markleaf-managed-selection-active .markleaf-document::selection,
 .markleaf-managed-selection-active .markleaf-document *::selection {
   background: var(--bg-primary) !important;

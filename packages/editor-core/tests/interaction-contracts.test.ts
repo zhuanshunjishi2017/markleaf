@@ -75,6 +75,55 @@ describe('shared editing interactions', () => {
     await new Promise(resolve => setTimeout(resolve, 60))
   })
 
+  it('uses the themed drag selection for read-only visual documents', async () => {
+    const previousCSS = Object.getOwnPropertyDescriptor(window, 'CSS')
+    const previousHighlight = Object.getOwnPropertyDescriptor(window, 'Highlight')
+    const highlights = new Map<string, { ranges: Range[] }>()
+    class TestHighlight {
+      ranges: Range[] = []
+      constructor(...ranges: Range[]) { this.ranges.push(...ranges) }
+      add(range: Range) { this.ranges.push(range) }
+      clear() { this.ranges = [] }
+    }
+    Object.defineProperty(window, 'CSS', { configurable: true, value: { highlights } })
+    Object.defineProperty(window, 'Highlight', { configurable: true, value: TestHighlight })
+    cleanup.push(() => {
+      if (previousCSS) Object.defineProperty(window, 'CSS', previousCSS)
+      else delete (window as unknown as { CSS?: unknown }).CSS
+      if (previousHighlight) Object.defineProperty(window, 'Highlight', previousHighlight)
+      else delete (window as unknown as { Highlight?: unknown }).Highlight
+    })
+
+    document.body.innerHTML = '<main id="editor"></main>'
+    const mount = document.querySelector<HTMLElement>('#editor')!
+    const editor = createEditor(mount, 'read only document', true, { themedVisualSelection: true })
+    cleanup.push(() => editor.destroy())
+    const paragraph = editor.view.dom.querySelector('p')!
+    vi.spyOn(editor.view, 'posAtCoords')
+      .mockReturnValueOnce({ pos: 1, inside: -1 })
+      .mockReturnValue({ pos: 10, inside: -1 })
+
+    const down = new MouseEvent('mousedown', {
+      bubbles: true, cancelable: true, button: 0, buttons: 1, clientX: 10, clientY: 10,
+    })
+    paragraph.dispatchEvent(down)
+    expect(down.defaultPrevented).toBe(true)
+    expect(mount.classList.contains('markleaf-managed-selection-active')).toBe(true)
+
+    const move = new MouseEvent('mousemove', {
+      bubbles: true, cancelable: true, button: 0, buttons: 1, clientX: 50, clientY: 10,
+    })
+    paragraph.dispatchEvent(move)
+    expect(move.defaultPrevented).toBe(true)
+    expect(editor.state.selection.empty).toBe(false)
+    expect(mount.querySelectorAll('.markleaf-themed-selection').length).toBeGreaterThan(0)
+
+    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }))
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(mount.classList.contains('markleaf-managed-selection-active')).toBe(false)
+    expect(highlights.get('markleaf-selection')?.ranges).toHaveLength(1)
+  })
+
   it('inserts and removes the visual indent inside code blocks with Tab', () => {
     const { editor } = setup('```js\nconst value = 1\n```')
     const codeBlock = editor.state.doc.firstChild!
