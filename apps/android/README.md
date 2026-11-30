@@ -42,8 +42,10 @@ cd apps/android
 
 ## 发布
 
-- `./gradlew assembleRelease`（当前 debug 签名占位；正式分发前替换签名配置）
-- CI（`.github/workflows/android.yml`）：push 时构建 + 单测，release tag 上传 APK artifact
+- `./gradlew assembleRelease` 产出未签名的 release 包，位于 `app/build/outputs/apk/release/`
+- 正式发布由 `.github/workflows/release-android.yml` 完成：release tag 触发，用仓库 Actions 机密中的发布密钥签名，产物以 `MarkLeaf-<版本>-android.apk` 附到 Release
+- 签名机密：`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`
+- CI（`.github/workflows/android.yml`）：push 时构建 debug 包并运行单测
 
 ## 已知限制（第一版）
 

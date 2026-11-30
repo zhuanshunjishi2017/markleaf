@@ -95,52 +95,6 @@ jobs:
             apps/macos/dist/release/MarkLeaf-*.zip
             apps/macos/dist/release/MarkLeaf-build-*.txt
 
-  build-android:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - uses: pnpm/action-setup@v4
-        with:
-          version: '11.9.0'
-      - name: Resolve release metadata
-        run: |
-          set -euo pipefail
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            version='${{ inputs.version }}'
-          else
-            version="$GITHUB_REF_NAME"
-          fi
-          echo "VERSION=$version" >> "$GITHUB_ENV"
-      - name: Build editor web bundle
-        run: |
-          set -euo pipefail
-          pnpm --dir packages/editor-core install --frozen-lockfile
-          pnpm --dir packages/editor-web install --frozen-lockfile
-          pnpm --dir packages/editor-core build:renderer
-          pnpm --dir packages/editor-web build
-      - uses: gradle/actions/setup-gradle@v4
-      - name: Build and test Android package
-        working-directory: apps/android
-        run: ./gradlew assembleDebug testDebugUnitTest --no-daemon
-      - name: Rename release APK
-        run: |
-          set -euo pipefail
-          mkdir -p release-assets
-          cp apps/android/app/build/outputs/apk/debug/app-debug.apk \
-            "release-assets/MarkLeaf-$VERSION-android-debug.apk"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: MarkLeaf-android
-          path: release-assets/MarkLeaf-*-android-debug.apk
 
   build-vscode:
     runs-on: ubuntu-latest
@@ -171,7 +125,7 @@ jobs:
 
   release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-    needs: [build, build-android, build-vscode]
+    needs: [build, build-vscode]
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -186,10 +140,6 @@ jobs:
           path: release-assets
       - uses: actions/download-artifact@v4
         with:
-          name: MarkLeaf-android
-          path: release-assets
-      - uses: actions/download-artifact@v4
-        with:
           name: MarkLeaf-vscode
           path: release-assets
       - name: Write build marker
@@ -199,32 +149,40 @@ jobs:
           printf 'version=%s\nbuild=%s\ncommit=%s\n' "$VERSION" "$build" "$(git rev-parse HEAD)" \
             > "release-assets/MarkLeaf-build-$build.txt"
           cat "release-assets/MarkLeaf-build-$build.txt"
-      - name: Collect Windows assets and write checksums
+      - name: Wait for the Windows and Android release workflows
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse HEAD)
+          # Windows 与 Android 安装包由各自的发布工作流在同一次 tag push 中上传。必须先等它们
+          # 跑完，否则汇总时读到的会是上一轮构建的同名资产（校验和对应不到新安装包）。
+          # 等待有上限，超时按当前资产生成，避免发布卡死。
+          wait_for_workflow() {
+            local workflow="$1" deadline runs pending
+            deadline=$(( SECONDS + 300 ))
+            while [ "$SECONDS" -lt "$deadline" ]; do
+              runs=$(gh run list --workflow "$workflow" --commit "$sha" --limit 20 \
+                --json status --jq 'length' 2>/dev/null || echo 0)
+              if [ "${runs:-0}" -gt 0 ]; then
+                break
+              fi
+              sleep 10
+            done
+            deadline=$(( SECONDS + 1800 ))
+            while [ "$SECONDS" -lt "$deadline" ]; do
+              pending=$(gh run list --workflow "$workflow" --commit "$sha" --limit 20 \
+                --json status --jq '[.[] | select(.status != "completed")] | length' 2>/dev/null || echo 0)
+              if [ "${pending:-0}" -eq 0 ]; then
+                break
+              fi
+              sleep 20
+            done
+          }
+          wait_for_workflow release-windows.yml
+          wait_for_workflow release-android.yml
+      - name: Collect published assets and write checksums
         run: |
           set -euo pipefail
           build=$(git rev-list --count HEAD)
-          sha=$(git rev-parse HEAD)
-          # Windows 安装包由 release-windows.yml 在同一次 tag push 构建。必须先等它跑完，
-          # 否则这里读到的会是上一轮构建的同名资产（校验和对应不到新安装包）。等待有上限，
-          # 超时按当前资产生成，避免发布卡死。
-          deadline=$(( SECONDS + 300 ))
-          while [ "$SECONDS" -lt "$deadline" ]; do
-            runs=$(gh run list --workflow release-windows.yml --commit "$sha" --limit 20 \
-              --json status --jq 'length' 2>/dev/null || echo 0)
-            if [ "${runs:-0}" -gt 0 ]; then
-              break
-            fi
-            sleep 10
-          done
-          deadline=$(( SECONDS + 1800 ))
-          while [ "$SECONDS" -lt "$deadline" ]; do
-            pending=$(gh run list --workflow release-windows.yml --commit "$sha" --limit 20 \
-              --json status --jq '[.[] | select(.status != "completed")] | length' 2>/dev/null || echo 0)
-            if [ "${pending:-0}" -eq 0 ]; then
-              break
-            fi
-            sleep 20
-          done
           # 清掉上一轮构建残留的标记文件，发布页只保留本次 build 的标记。
           markers=$(gh release view "$VERSION" --json assets 2>/dev/null \
             | jq -r '.assets[].name | select(test("^MarkLeaf-build-[0-9]+[.]txt$"))' 2>/dev/null || true)
@@ -233,13 +191,18 @@ jobs:
               gh release delete-asset "$VERSION" "$name" --yes
             fi
           done
-          # 合并两端资产：Windows 安装包取自当前 Release，macOS 包来自本 job 的构建产物。
-          pattern='^MarkLeaf-[0-9.]+-win-(x64|arm64)(-with-runtime)?[.](exe|zip)$'
-          for name in $(gh release view "$VERSION" --json assets 2>/dev/null \
-              | jq -r --arg p "$pattern" '.assets[].name | select(test($p))' 2>/dev/null \
-              || true); do
-            gh release download "$VERSION" --pattern "$name" --output "release-assets/$name" --clobber
-          done
+          # 汇总各端资产：Windows 与 Android 安装包取自当前 Release，
+          # macOS 包与 VS Code 扩展来自本工作流的构建产物。
+          download_matching() {
+            local pattern="$1" name
+            for name in $(gh release view "$VERSION" --json assets 2>/dev/null \
+                | jq -r --arg p "$pattern" '.assets[].name | select(test($p))' 2>/dev/null \
+                || true); do
+              gh release download "$VERSION" --pattern "$name" --output "release-assets/$name" --clobber
+            done
+          }
+          download_matching '^MarkLeaf-[0-9.]+-win-(x64|arm64)(-with-runtime)?[.](exe|zip)$'
+          download_matching '^MarkLeaf-[0-9.]+-android[.]apk$'
           cd release-assets
           rm -f SHA256SUMS.txt
           find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -print0 \
