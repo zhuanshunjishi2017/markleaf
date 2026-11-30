@@ -78,14 +78,12 @@ jobs:
           VERSION: ${{ steps.meta.outputs.version }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           # 未签名的 release 包无法安装，debug 包不对外发布：缺少签名机密时直接失败。
           : "${ANDROID_KEYSTORE_BASE64:?Android signing secrets are not configured}"
           : "${ANDROID_KEYSTORE_PASSWORD:?Android signing secrets are not configured}"
-          : "${ANDROID_KEY_ALIAS:?Android signing secrets are not configured}"
           : "${ANDROID_KEY_PASSWORD:?Android signing secrets are not configured}"
           build_tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
           unsigned="apps/android/app/build/outputs/apk/release/app-release-unsigned.apk"
@@ -98,7 +96,7 @@ jobs:
           "$build_tools/zipalign" -f -p 4 "$unsigned" "$aligned"
           "$build_tools/apksigner" sign \
             --ks "$keystore" \
-            --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-key-alias markleaf \
             --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
             --key-pass env:ANDROID_KEY_PASSWORD \
             --out "$apk" "$aligned"
