@@ -2,7 +2,7 @@
 
 All notable changes to the MarkLeaf VS Code extension are documented here.
 
-## [0.3.1] - 2026-11-19
+## [0.3.1] - 2026-11-30
 
 - Require VS Code 1.120 or newer for independent text diff associations.
 - Open Markdown aliases visually, keep other readable files in the text editor and preserve the active source diff.

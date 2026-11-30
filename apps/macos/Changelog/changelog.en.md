@@ -1,6 +1,6 @@
 # MarkLeaf Changelog
 
-## 1.7.9 — 2026-11-8
+## 1.7.9 — 2026-11-30
 
 ### Changed
 
