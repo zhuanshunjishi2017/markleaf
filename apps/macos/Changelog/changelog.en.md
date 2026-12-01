@@ -1,5 +1,12 @@
 # MarkLeaf Changelog
 
+## 1.7.10 — 2026-12-01
+
+### Fixed
+
+- Fixed the list in the “Theme Settings” window jumping to a different scroll position after selecting a color theme or typography style, or when the window regained focus.
+- Fixed editor scrollbars turning into wide legacy scrollers that no longer auto-hide on some macOS versions.
+
 ## 1.7.9 — 2026-11-30
 
 ### Changed
