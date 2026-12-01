@@ -16,6 +16,8 @@ install -m644 "$REPO_DIR/apps/linux/markleaf/data/com.markleaf.MarkLeaf.desktop"
 install -m644 "$REPO_DIR/apps/linux/markleaf/data/com.markleaf.MarkLeaf.svg" "$APPDIR/usr/share/icons/hicolor/scalable/apps/"
 install -m644 "$REPO_DIR/apps/linux/markleaf/data/com.markleaf.MarkLeaf.appdata.xml" "$APPDIR/usr/share/metainfo/"
 cp -R "$REPO_DIR/apps/linux/markleaf/resources/editor" "$APPDIR/usr/share/markleaf/editor"
+# 共享样式目录(base.css / 排版样式 / 配色主题;编辑器与导出共用)
+cp -R "$REPO_DIR/apps/linux/markleaf/resources/styles" "$APPDIR/usr/share/markleaf/styles"
 install -m644 "$REPO_DIR/apps/linux/markleaf/data/com.markleaf.MarkLeaf.desktop" "$APPDIR/"
 
 echo "[appimage] 运行 linuxdeploy 捆绑运行时(需在 Linux 容器内执行):"

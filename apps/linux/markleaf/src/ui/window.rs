@@ -255,7 +255,6 @@ pub struct AppWindow {
     newline_button: RefCell<gtk::MenuButton>,
     mode_button: RefCell<gtk::Button>,
     zoom_button: RefCell<gtk::MenuButton>,
-    #[allow(dead_code)] // M4 主题接线时消费(深浅/主题 id 下发 applyStyles)
     settings: Rc<RefCell<AppSettings>>,
     /// 上下文菜单浮层(每次请求重建内容后弹出)。
     context_popover: RefCell<Option<PopoverMenu>>,
@@ -884,6 +883,7 @@ impl AppWindow {
         let webview = state.webview.clone();
         let state_for_ready = state.clone();
         let pending_for_ready = pending.clone();
+        let this = self.clone();
         state.webview.connect_on_message_type(EditorMessageType::Ready, move || {
             let mut flag = pending_for_ready.borrow_mut();
             if !*flag {
@@ -902,10 +902,8 @@ impl AppWindow {
             }
             state_for_ready.document.borrow_mut().document_id = frontend_id.clone();
             log::debug!("[create_tab] 采纳页面占位 document_id={frontend_id}");
-            let apply = HostMessage::apply_styles(
-                &frontend_id,
-                serde_json::json!({ "frontendFormatMenu": false }),
-            );
+            // 样式目录随首拍下发(内核只在 applyStyles 里拿到 base.css、排版样式与配色)。
+            let apply = HostMessage::apply_styles(&frontend_id, this.apply_styles_payload());
             webview.post_to_editor(&apply);
         });
         // stylesApplied → loadDocument(时序链第二拍)。
@@ -3614,18 +3612,40 @@ fn popover_from_box(child: &gtk::Box) -> gtk::Popover {
     fn follow_dark_mode(self: &Rc<Self>) {
         let style = adw::StyleManager::default();
         let this = self.clone();
-        let style_for_cb = style.clone();
         style.connect_color_scheme_notify(move |_style| {
-            // 深浅切换:向活动标签推送 applyStyles(theme 字段由内核主题机制消费)。
-            let dark = style_for_cb.is_dark();
-            if let Some(state) = this.active_tab() {
-                let document_id = state.document.borrow().document_id.clone();
-                state.webview.post_to_editor(&HostMessage::apply_styles(
-                    &document_id,
-                    serde_json::json!({ "themeMode": if dark { "dark" } else { "light" } }),
-                ));
-            }
+            // 深浅切换:重新下发样式(跟随系统时配色主题随外观变化)。
+            this.reapply_styles();
         });
+    }
+
+    /// 下发给内核的 applyStyles 载荷:整个样式目录 + 当前排版样式与配色主题。
+    fn apply_styles_payload(self: &Rc<Self>) -> serde_json::Value {
+        let settings = self.settings.borrow();
+        let dark = adw::StyleManager::default().is_dark();
+        let catalog = crate::export::styles::global();
+        let theme_id = crate::export::styles::resolve_theme_id(
+            catalog,
+            settings.follow_system_theme,
+            dark,
+            &settings.color_theme,
+            &settings.default_light_theme_id,
+            &settings.default_dark_theme_id,
+        );
+        let theme_css = theme_id
+            .as_deref()
+            .and_then(|id| catalog.theme(id))
+            .map(|theme| theme.css.as_str())
+            .unwrap_or("");
+        catalog.apply_styles_payload(&settings.markdown_style, theme_css, false)
+    }
+
+    /// 把当前样式目录与主题重新下发给所有标签(深浅切换时)。
+    fn reapply_styles(self: &Rc<Self>) {
+        let payload = self.apply_styles_payload();
+        for state in self.tab_states.borrow().iter() {
+            let document_id = state.document.borrow().document_id.clone();
+            state.webview.post_to_editor(&HostMessage::apply_styles(&document_id, payload.clone()));
+        }
     }
 }
 

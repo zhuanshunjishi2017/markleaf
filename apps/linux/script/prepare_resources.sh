@@ -3,7 +3,9 @@
 #   1) 构建 EditorWeb 前端(dist);MARKLEAF_USE_BUILT_EDITOR_WEB=1 时复用已有构建
 #   2) 复制 dist 到 markleaf/resources/editor,注入 Linux 版 native-shim.js
 #      (无需改 CSP:内核 index.html 已含 markleaf-asset:)
-#   3) 生成 asset-manifest.json(相对路径 → SHA-256),供冒烟与发布校验
+#   3) 复制共享样式目录到 markleaf/resources/styles(base.css / 排版样式 / 配色主题,
+#      与各平台共用同一份;编辑器 applyStyles 与导出都从这里取)
+#   4) 生成 asset-manifest.json(相对路径 → SHA-256),供冒烟与发布校验
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -11,6 +13,7 @@ REPO_DIR="$(cd "$ROOT_DIR/../.." && pwd)"
 EDITOR_WEB_DIR="$REPO_DIR/packages/editor-web"
 EDITOR_CORE_DIR="$REPO_DIR/packages/editor-core"
 RESOURCES_EDITOR="$ROOT_DIR/markleaf/resources/editor"
+RESOURCES_STYLES="$ROOT_DIR/markleaf/resources/styles"
 
 if [ "${MARKLEAF_USE_BUILT_EDITOR_WEB:-0}" != "1" ]; then
   if [ ! -d "$EDITOR_CORE_DIR/node_modules" ]; then
@@ -35,6 +38,12 @@ fi
 rm -rf "$RESOURCES_EDITOR"
 mkdir -p "$RESOURCES_EDITOR"
 cp -R "$EDITOR_WEB_DIR/dist/." "$RESOURCES_EDITOR/"
+
+# 共享样式目录(逐字节复制;Flatpak / AppImage 再装到 share/markleaf/styles)
+rm -rf "$RESOURCES_STYLES"
+mkdir -p "$RESOURCES_STYLES"
+cp -R "$REPO_DIR/packages/styles/." "$RESOURCES_STYLES/"
+echo "[prepare] 样式目录: $(find "$RESOURCES_STYLES" -name '*.css' | wc -l) 个 css"
 
 # 注入 Linux 桥(shim 模板由仓库检出,便于评审与测试)
 cp "$ROOT_DIR/markleaf/resources/native-shim.js" "$RESOURCES_EDITOR/native-shim.js"

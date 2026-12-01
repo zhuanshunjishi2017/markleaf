@@ -70,6 +70,15 @@ pub fn run() -> glib::ExitCode {
             *settings.borrow_mut() = load_settings(&settings_path());
             let resources = editor_resources_root();
             *context.borrow_mut() = Some(build_context(&resources));
+            // 样式目录(base.css / 排版样式 / 配色主题)全局装配一次;
+            // 编辑器 ready 时的 applyStyles 与导出对话框都从这里取。
+            let styles = crate::export::styles::init(&[styles_root()]);
+            log::info!(
+                "[styles] 样式加载完成: {} 个排版样式, {} 个配色主题 ({})",
+                styles.styles.len(),
+                styles.color_themes.len(),
+                styles_root().display()
+            );
         });
     }
 
@@ -233,6 +242,39 @@ pub fn editor_resources_root() -> PathBuf {
         }
     }
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/editor")
+}
+
+/// 样式目录查找链(与 editor_resources_root 同构;判定依据:base.css 存在):
+/// 1. MARKLEAF_STYLES_ROOT 环境变量
+/// 2. 可执行文件相对安装布局(AppImage / Flatpak 的 share/markleaf/styles)
+/// 3. prepare_resources.sh 装配的 resources/styles;未装配时直接回退到仓库的
+///    packages/styles(开发目录从检出即可运行)
+pub fn styles_root() -> PathBuf {
+    fn has_base(path: &std::path::Path) -> bool {
+        path.join("base.css").is_file()
+    }
+    if let Ok(root) = std::env::var("MARKLEAF_STYLES_ROOT") {
+        let root = PathBuf::from(&root);
+        if has_base(&root) {
+            return root;
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(bin_dir) = exe.parent() {
+            for relative in ["../../share/markleaf/styles", "../share/markleaf/styles"] {
+                let candidate = bin_dir.join(relative);
+                if has_base(&candidate) {
+                    return candidate;
+                }
+            }
+        }
+    }
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let prepared = manifest_dir.join("resources/styles");
+    if has_base(&prepared) {
+        return prepared;
+    }
+    manifest_dir.join("../../../packages/styles")
 }
 
 /// 桌面集成(开发跑法免安装):把 resources/icon 的多尺寸图标装进用户

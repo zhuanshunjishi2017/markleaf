@@ -24,6 +24,8 @@ modules:
       # 编辑器资源(markleaf:// 与 markleaf-asset:// scheme 服务的数据源)
       - mkdir -p /app/share/markleaf
       - cp -R apps/linux/markleaf/resources/editor /app/share/markleaf/editor
+      # 共享样式目录(base.css / 排版样式 / 配色主题;编辑器与导出共用)
+      - cp -R apps/linux/markleaf/resources/styles /app/share/markleaf/styles
     sources:
       - type: dir
         path: ../../..
