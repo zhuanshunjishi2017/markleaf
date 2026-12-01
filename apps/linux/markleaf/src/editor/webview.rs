@@ -85,6 +85,20 @@ impl EditorWebView {
         &self.webview
     }
 
+    /// 在页面任何脚本之前执行的 JS(每次页面加载都注入)。供诊断和宿主级开关使用:
+    /// 有些内核开关(如排版引擎的 trace)在页面脚本启动时读取,事后注入已太晚。
+    pub fn inject_at_document_start(&self, script: &str) {
+        use webkit::{UserContentInjectedFrames, UserScript, UserScriptInjectionTime};
+        let user_script = UserScript::new(
+            script,
+            UserContentInjectedFrames::AllFrames,
+            UserScriptInjectionTime::Start,
+            &[],
+            &[],
+        );
+        self._content_manager.add_script(&user_script);
+    }
+
     pub fn load_editor_page(&self) {
         self.webview.load_uri(Self::PAGE_URI);
     }
