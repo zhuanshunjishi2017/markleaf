@@ -16,9 +16,20 @@ export const typographyGeometryProperties = [
 ] as const
 
 export function typographyRunStyle(element: Element): Readonly<Record<string, string>> {
-  const computed = element.ownerDocument.defaultView!.getComputedStyle(element)
+  // The projection wraps text in spans of its own to shape lines. Their inline
+  // styles (a zero font size on a consumed space, a padding on a justified
+  // piece) say how the engine draws that text, not what style the text has:
+  // read through them to the container, or a re-extracted snapshot would differ
+  // from the one taken before the projection and restart layout for good.
+  let source: Element = element
+  while (source.hasAttribute('data-markleaf-typography-line-id') || source.classList.contains('markleaf-typography-consumed')) {
+    const parent = source.parentElement
+    if (!parent || parent === element) break
+    source = parent
+  }
+  const computed = source.ownerDocument.defaultView!.getComputedStyle(source)
   const css = Object.fromEntries(typographyGeometryProperties.map(p => {
-    let value = computed.getPropertyValue(p), ancestor = element.parentElement
+    let value = computed.getPropertyValue(p), ancestor = source.parentElement
     // CSSOM in non-layout consumers may omit inherited values. Never treat an
     // empty inherited font as an independent font run.
     while (!value && ancestor) { value = ancestor.ownerDocument.defaultView!.getComputedStyle(ancestor).getPropertyValue(p); ancestor = ancestor.parentElement }
