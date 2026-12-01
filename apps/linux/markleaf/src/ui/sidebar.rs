@@ -7,8 +7,6 @@ use std::rc::Rc;
 use gtk::glib;
 use gtk::prelude::*;
 use gtk::{Orientation, ScrolledWindow, SearchEntry, Stack};
-#[allow(deprecated)]
-use gtk::prelude::TreeModelExtManual;
 
 use crate::workspace::model::{scan_workspace, WorkspaceEntry, WorkspaceKind};
 use crate::workspace::search::{search_workspace, SearchMode, SearchHit};
@@ -767,28 +765,23 @@ impl Sidebar {
     /// 就近选中标题,并把该行滚动到可视区。
     pub fn highlight_outline_position(&self, position: i64) {
         let store = &self.outline_store;
-        let mut best: Option<gtk::TreeIter> = None;
-        let mut best_position: i64 = i64::MIN;
-        let mut iter = store.iter_first();
-        while let Some(mut current) = iter {
-            let row_position = store
-                .get_value(&current, 1)
-                .get::<String>()
-                .ok()
-                .and_then(|s| s.parse::<i64>().ok())
-                .unwrap_or(0);
-            if row_position <= position && row_position >= best_position {
-                best_position = row_position;
-                best = Some(current.clone());
-            }
-            if !store.iter_next(&mut current) {
-                break;
-            }
-        }
-        if let Some(target) = best {
+        // 按行号遍历:iter_next 就地推进的是副本,用 while let 重新取首行会死循环
+        // (大纲两行及以上时主线程卡死)。
+        let positions: Vec<i64> = (0..store.iter_n_children(None))
+            .filter_map(|index| store.iter_nth_child(None, index))
+            .map(|iter| {
+                store
+                    .get_value(&iter, 1)
+                    .get::<String>()
+                    .ok()
+                    .and_then(|s| s.parse::<i64>().ok())
+                    .unwrap_or(0)
+            })
+            .collect();
+        if let Some(index) = nearest_outline_row(&positions, position) {
             let selection = self.outline_view.selection();
             selection.unselect_all();
-            let path = store.path(&target);
+            let path = gtk::TreePath::from_indices(&[index as i32]);
             self.outline_view
                 .scroll_to_cell(Some(&path), None, false, 0.0, 0.0);
             selection.select_path(&path);
@@ -1039,4 +1032,18 @@ fn install_sidebar_css() {
             gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
         );
     });
+}
+
+/// 大纲各行的标题位置里,光标所在 position 向上就近的那一行(同位置取后者);
+/// 光标在第一个标题之前时没有可选中的行,返回 None。
+pub fn nearest_outline_row(positions: &[i64], position: i64) -> Option<usize> {
+    let mut best: Option<usize> = None;
+    let mut best_position = i64::MIN;
+    for (index, row_position) in positions.iter().enumerate() {
+        if *row_position <= position && *row_position >= best_position {
+            best_position = *row_position;
+            best = Some(index);
+        }
+    }
+    best
 }
