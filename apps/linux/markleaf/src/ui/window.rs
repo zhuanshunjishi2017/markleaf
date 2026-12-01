@@ -314,6 +314,31 @@ impl ExportSource {
 /// 恢复快照防抖间隔(对齐 settings.snapshot_interval_seconds 的下限用法:脏即定时落)。
 const RECOVERY_DEBOUNCE_MS: u64 = 3_000;
 
+/// 侧栏宽度下限的保底值:侧栏内容的最小宽度通常更小,但比这更窄时文案已经开始挤。
+pub const SIDEBAR_MIN_WIDTH: i32 = 232;
+
+/// 编辑器的最小宽度:侧栏再宽也不能把编辑器挤到比这更窄(对齐 macOS SidebarLayout)。
+pub const EDITOR_MIN_WIDTH: i32 = 420;
+
+/// 窗口还没布局(总宽未知)时恢复保存的侧栏宽度用的假定总宽。
+const DEFAULT_WINDOW_WIDTH: i32 = 1100;
+
+/// 侧栏允许的宽度范围:下限为侧栏内容最小宽度与保底值取大;上限为总宽减去编辑器
+/// 最小宽度(对齐 macOS `SidebarLayout.maximumSidebarWidth`),窗口很窄时至少等于下限。
+pub fn sidebar_width_range(sidebar_min_width: i32, total_width: i32) -> (i32, i32) {
+    let min_width = sidebar_min_width.max(SIDEBAR_MIN_WIDTH);
+    let max_width = (total_width - EDITOR_MIN_WIDTH).max(min_width);
+    (min_width, max_width)
+}
+
+/// 恢复到窗口里的侧栏宽度:窗口总宽未知时(刚构建)按默认窗口宽度钳制,
+/// 保存值比上限大时(老版本存下的大值、或窗口后来变窄了)收到上限。
+pub fn sidebar_width_for_window(saved_width: i32, sidebar_min_width: i32, total_width: i32) -> i32 {
+    let total_width = if total_width > 0 { total_width } else { DEFAULT_WINDOW_WIDTH };
+    let (min_width, max_width) = sidebar_width_range(sidebar_min_width, total_width);
+    saved_width.clamp(min_width, max_width)
+}
+
 /// 按界面语言查文案(缺键回退原文)。
 fn tr_text(lang: &str, key: &str) -> String {
     crate::l10n::tr(lang, key).unwrap_or_else(|| key.to_string())
@@ -470,7 +495,10 @@ impl AppWindow {
         let paned = gtk::Paned::new(gtk::Orientation::Horizontal);
         paned.set_start_child(Some(&sidebar.root));
         paned.set_end_child(Some(&tab_box));
-        paned.set_position(settings.borrow().sidebar_width.clamp(232, 800));
+        // 不许把侧栏压扁:GTK 自己守住侧栏的最小宽度,拖到头分隔条停在最小值上。
+        // (允许收缩时拖到最左会得到 position=0 而侧栏并没变窄,等于把侧栏关掉。)
+        paned.set_shrink_start_child(false);
+        paned.set_position(sidebar_width_for_window(settings.borrow().sidebar_width, sidebar.min_width(), 0));
 
         let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
         content.append(&header);
@@ -486,7 +514,7 @@ impl AppWindow {
 
         let sidebar_for_handler = sidebar.clone();
 
-        let initial_sidebar_width = settings.borrow().sidebar_width.clamp(232, 800);
+        let initial_sidebar_width = sidebar_width_for_window(settings.borrow().sidebar_width, sidebar.min_width(), 0);
         let this = Rc::new(Self {
             window,
             context: context.clone(),
@@ -2151,21 +2179,18 @@ impl AppWindow {
         });
         self.refresh_status_bar_selection();
 
-        // 拖拽分隔条 → 钳制最小宽度 + 记忆宽度到设置(关闭时统一写盘)。
-        // GTK 对 Paned 拖拽不强制 child minimum(分配小于内容最小宽度时
-        // 内容居中裁切、文案溢出窗口外),这里按内容实测最小宽度动态钳制。
+        // 拖拽分隔条 → 钳制最大宽度 + 记忆宽度到设置(关闭时统一写盘)。
+        // 最小宽度由 Paned 自己守住(见 set_shrink_start_child);这里只管上限:
+        // 侧栏再宽也不能把编辑器挤到最小宽度以下。
         {
             let window = Rc::downgrade(self);
             self.paned.connect_position_notify(move |paned| {
                 let Some(window) = window.upgrade() else { return };
-                // 中间帧允许低于最小宽度，也不应保存为用户设置。
-                if window.sidebar_animation.borrow().is_some() {
+                // 折叠/展开动画的中间帧、以及已收起的隐藏态,不钳制也不保存。
+                if window.sidebar_animation.borrow().is_some() || paned.position() == 0 {
                     return;
                 }
                 let position = paned.position();
-                if position == 0 {
-                    return; // 隐藏态(宽度记忆切换)不干预。
-                }
                 let clamped = window.clamp_sidebar_width(position);
                 if position != clamped {
                     paned.set_position(clamped);
@@ -2708,9 +2733,14 @@ impl AppWindow {
         }
     }
 
+    /// 侧栏宽度上下限。下限取侧栏内容的最小宽度(由 Paned 守住);上限对齐 macOS
+    /// `SidebarLayout.maximumSidebarWidth`:总宽减去编辑器的最小宽度。
+    fn sidebar_width_range(&self) -> (i32, i32) {
+        sidebar_width_range(self.sidebar.min_width(), self.paned.width())
+    }
+
     fn clamp_sidebar_width(&self, width: i32) -> i32 {
-        let min_width = self.sidebar.min_width();
-        let max_width = (self.paned.width() - 320).min(520).max(min_width);
+        let (min_width, max_width) = self.sidebar_width_range();
         width.clamp(min_width, max_width)
     }
 
@@ -2734,8 +2764,17 @@ impl AppWindow {
         if current == target {
             return;
         }
+        // 收起后和动画过程中允许收缩到 0;展开完成后恢复由 Paned 守住最小宽度。
+        self.paned.set_shrink_start_child(true);
+        let finish = move |window: &Rc<Self>| {
+            window.sidebar_animation.borrow_mut().take();
+            if window.paned.position() > 0 {
+                window.paned.set_shrink_start_child(false);
+            }
+        };
         if !self.paned.settings().is_gtk_enable_animations() {
             self.paned.set_position(target);
+            finish(self);
             return;
         }
 
@@ -2751,7 +2790,7 @@ impl AppWindow {
             let position = current as f64 + (target - current) as f64 * eased;
             window.paned.set_position(position.round() as i32);
             if progress >= 1.0 {
-                window.sidebar_animation.borrow_mut().take();
+                finish(&window);
                 glib::ControlFlow::Break
             } else {
                 glib::ControlFlow::Continue
