@@ -35,13 +35,12 @@ final class StyleManager {
     .markleaf-document code {
       font-family: "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
     }
-    /* 滚动条跟随主题：::-webkit-scrollbar 是 Chromium 专用，WKWebView(WebKit) 不支持，
-       改用 WebKit 支持的 scrollbar-color（滑块/轨道取主题变量）。 */
-    html, body {
-      scrollbar-color: var(--scrollbar-idle, #888888) var(--bg-primary, transparent);
-    }
+    /* 滚动条不要在这里用 scrollbar-color 定制。WKWebView 支持共享样式表的
+       ::-webkit-scrollbar（6px 滑块 + 自动隐藏）；而标准属性 scrollbar-color 一旦
+       出现就会压过它：滚动条按系统传统宽度绘制，自动隐藏也随之失效（实测：两者
+       并存时根滚动条占位 17pt，仅 ::-webkit-scrollbar 时 6pt）。macOS 与
+       Windows/Android 共用同一套滚动条样式即可。 */
     .cm-scroller {
-      scrollbar-color: var(--scrollbar-idle, #888888) var(--bg-primary, transparent);
       font-size: var(--ml-source-font-size, 14px);
     }
     """

@@ -1111,6 +1111,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               resources: performance.getEntriesByType('resource').map(function (r) { return r.name; }).slice(0, 12),
               editorHTML: document.getElementById('editor') ? document.getElementById('editor').innerHTML.slice(0, 120) : 'none',
               scrollbarColor: getComputedStyle(document.documentElement).scrollbarColor,
+              // 根滚动条占位宽度：0 = overlay，6 = 共享样式 6px，≥15 = 系统传统宽度。
+              scrollbarGutter: window.innerWidth - document.documentElement.clientWidth,
               colorScheme: getComputedStyle(document.documentElement).colorScheme,
               probe: window.__probe || 'pending'
             })
