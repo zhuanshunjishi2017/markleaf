@@ -208,6 +208,8 @@ struct TabDocument {
     pending_save: bool,
     /// 恢复载入的内容(stylesApplied 后作为 loadDocument 正文,置脏)。
     recovered_markdown: Option<String>,
+    /// 未命名文档的序号:标签显示「未命名 N」(对齐 macOS);文档有路径后不再使用。
+    untitled_sequence: Option<u32>,
 }
 
 impl Default for TabDocument {
@@ -225,6 +227,7 @@ impl Default for TabDocument {
             dirty: false,
             pending_save: false,
             recovered_markdown: None,
+            untitled_sequence: None,
         }
     }
 }
@@ -275,6 +278,8 @@ pub struct AppWindow {
     find_bar: gtk::SearchBar,
     find_entry: gtk::SearchEntry,
     windows: Rc<RefCell<Vec<Rc<AppWindow>>>>,
+    /// 未命名文档计数(每个窗口独立、单调递增;对齐 macOS TabStore.untitledCounter)。
+    untitled_counter: std::cell::Cell<u32>,
 }
 
 /// 恢复快照防抖间隔(对齐 settings.snapshot_interval_seconds 的下限用法:脏即定时落)。
@@ -472,6 +477,7 @@ impl AppWindow {
             find_bar: find_search_bar.clone(),
             find_entry: find_entry.clone(),
             windows: windows.clone(),
+            untitled_counter: std::cell::Cell::new(0),
         });
 
         {
@@ -752,11 +758,25 @@ impl AppWindow {
             let view = self.tabs.borrow();
             view.append(&content)
         };
-        let tab_name = path
-            .as_deref()
-            .and_then(Path::file_name)
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "未命名".into());
+        // 未命名文档在此取号:标签显示「未命名 N」,同窗口内不重号(对齐 macOS)。
+        let untitled_sequence = if path.is_none() {
+            Some(self.alloc_untitled_sequence())
+        } else {
+            None
+        };
+        let document = TabDocument {
+            path: path.clone(),
+            disk: snapshot,
+            encoding: decision,
+            newline,
+            document_id: document_id.clone(),
+            document_type: document_type.to_string(),
+            dirty: recovered_markdown.is_some(),
+            pending_save: false,
+            recovered_markdown: recovered_markdown.clone(),
+            untitled_sequence,
+        };
+        let tab_name = self.tab_display_name(&document);
         page.set_title(tab_name.as_str());
 
         let session = Rc::new(RefCell::new(EditorSessionState::new()));
@@ -767,17 +787,7 @@ impl AppWindow {
             webview: webview.clone(),
             startup_cover,
             session,
-            document: RefCell::new(TabDocument {
-                path: path.clone(),
-                disk: snapshot,
-                encoding: decision,
-                newline,
-                document_id: document_id.clone(),
-                document_type: document_type.to_string(),
-                dirty: recovered_markdown.is_some(),
-                pending_save: false,
-                recovered_markdown: recovered_markdown.clone(),
-            }),
+            document: RefCell::new(document),
             recovery_source: RefCell::new(None),
             zoom: std::cell::Cell::new(1.0),
             source_mode: std::cell::Cell::new(false),
@@ -787,7 +797,7 @@ impl AppWindow {
             read_only: std::cell::Cell::new(false),
         });
         self.tab_states.borrow_mut().push(state.clone());
-        log::debug!("[create_tab] document_id={document_id} path={path:?}");
+        log::debug!("[create_tab] document_id={document_id} path={path:?} title={tab_name}");
 
         {
             let this = self.clone();
@@ -1910,14 +1920,31 @@ impl AppWindow {
         }
     }
 
+    /// 分配下一个未命名序号并推进窗口计数(对齐 macOS nextUntitledSequence)。
+    fn alloc_untitled_sequence(&self) -> u32 {
+        let open_max = self
+            .tab_states
+            .borrow()
+            .iter()
+            .filter_map(|state| state.document.borrow().untitled_sequence)
+            .max();
+        let next = crate::documents::untitled::next_sequence(self.untitled_counter.get(), open_max);
+        self.untitled_counter.set(next);
+        next
+    }
+
+    /// 标签显示名:有路径取文件名;未命名文档为「未命名 N」(N 为创建时分配的序号)。
+    fn tab_display_name(&self, document: &TabDocument) -> String {
+        if let Some(name) = document.path.as_deref().and_then(Path::file_name) {
+            return name.to_string_lossy().into_owned();
+        }
+        let base = crate::l10n::tr(&self.lang, "未命名").unwrap_or_else(|| "未命名".into());
+        crate::documents::untitled::display_name(&base, document.untitled_sequence)
+    }
+
     fn update_tab_title(self: &Rc<Self>, state: &Rc<TabState>) {
         let document = state.document.borrow();
-        let name = document
-            .path
-            .as_ref()
-            .and_then(|p| p.file_name())
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "未命名".into());
+        let name = self.tab_display_name(&document);
         let marker = if document.dirty { " •" } else { "" };
         state.page.set_title(&format!("{name}{marker}"));
     }
@@ -1938,14 +1965,7 @@ impl AppWindow {
                 return glib::Propagation::Proceed;
             }
             // 脏文档关闭需确认(对齐桌面):保存并关闭 / 不保存 / 取消。
-            let name = state
-                .document
-                .borrow()
-                .path
-                .as_ref()
-                .and_then(|p| p.file_name())
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "未命名".into());
+            let name = this.tab_display_name(&state.document.borrow());
             let dialog = adw::MessageDialog::builder()
                 .heading(&format!("是否保存对“{name}”的更改?"))
                 .body("不保存将丢弃本次编辑内容。")

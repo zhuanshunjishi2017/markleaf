@@ -85,6 +85,7 @@ const ZH_HANT: Table = &[
     ("新建窗口", "新增視窗"),
     ("行数", "行數"),
     ("字符数", "字元數"),
+    ("未命名", "未命名"),
 ];
 
 const EN_US: Table = &[
@@ -123,6 +124,7 @@ const EN_US: Table = &[
     ("新建窗口", "New Window"),
     ("行数", "Lines"),
     ("字符数", "Characters"),
+    ("未命名", "Untitled"),
 ];
 
 const JA_JP: Table = &[
@@ -173,6 +175,7 @@ const JA_JP: Table = &[
     ("关闭", "閉じる"),
     ("下一个", "次へ"),
     ("上一个", "前へ"),
+    ("未命名", "無題"),
 ];
 
 const TABLES: &[(&str, Table)] = &[
