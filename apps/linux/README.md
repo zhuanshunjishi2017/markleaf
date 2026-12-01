@@ -7,11 +7,16 @@ GTK4 + libadwaita + WebKitGTK 6.0 原生壳,与 Windows/macOS/Android/VS Code �
 - 可视化编辑与源码模式、工作区侧栏(树/搜索)、大纲、状态栏
 - 多窗口 + 多标签(每标签常驻 WebView)、会话恢复、崩溃恢复(`.recovery.json` 共享格式)
 - 原编码保留读写(BOM/GBK/UTF-16)、外部修改冲突检测
-- 导出 HTML / 长图 PNG / 打印(打印对话框内可选另存为 PDF)
-- 深浅色跟随、四语言(zh-Hans/zh-Hant/en-US/ja-JP)、快捷键自定义(settings.json)
+- 导出窗口(Ctrl+Shift+E,对齐 macOS「导出文档」):PDF / HTML / 长图(PNG、JPEG)三种格式,纸张、方向、页边距预设与自定义、HTML 页眉页脚、排版样式与配色方案,实时预览与页数/张数,「按上次设置导出」;打印走系统对话框
+- 排版样式与配色主题(共享 `packages/styles` 样式目录)、深浅色跟随、四语言(zh-Hans/zh-Hant/en-US/ja-JP)、快捷键自定义(settings.json)
 - 自定义 scheme:`markleaf://`(页面)与 `markleaf-asset://`(文档图片)
 
-**已知降级**(v1 显式声明,不静默):PDF 页眉页脚/页码/大纲书签;长图按高度分片(单文件整图可用);导出对话框的格式切换/纸张/边距与打印友好模式(浅色覆盖)——深色模式下打印将带深色底,请先切换浅色;Unity 全局菜单。
+**已知降级**(显式声明,不静默):
+
+- PDF 不支持页眉、页脚、页码与大纲书签:WebKitGTK 的打印管线不渲染固定定位元素,导出窗口的 PDF 页因此不显示页眉页脚选项(HTML 导出不受影响)。
+- PDF 预览是不分页的排版预览加页数(页数来自一次真实的打印到文件),不是逐页预览:WebKitGTK 2.52 自带的 PDF 查看器加载文件时一直停在加载中。
+- 带背景色打印时,页面底边距区域不上色(上、左、右边距正常)。
+- 长图按高度分片(单文件整图可用);Unity 全局菜单。
 
 ## 构建(开发机为 macOS 时经容器)
 
@@ -44,6 +49,7 @@ cd apps/linux && cargo run --release --bin markleaf
 - `WEBKIT_DISABLE_COMPOSITING_MODE=1` / `WEBKIT_DISABLE_DMABUF_RENDERER=1` / `GSK_RENDERER=cairo`:无 GPU 显示环境
 - `MARKLEAF_SMOKE_STRICT_PIXEL=1`:冒烟强制像素断言(默认无 GPU 环境降级告警)
 - `MARKLEAF_EDITOR_ROOT`:编辑器资源目录(smoke 用)
+- `MARKLEAF_STYLES_ROOT`:样式目录(缺省依次找可执行文件相对的 `share/markleaf/styles`、`resources/styles`、仓库的 `packages/styles`)
 
 ## 分发
 
@@ -60,8 +66,9 @@ cd apps/linux && cargo run --release --bin markleaf
 - [ ] 打开文件夹工作区:树/搜索/大纲、外部改动自动刷新
 - [ ] 保存:GBK 文件按原编码写回、UTF-16 BOM 保留、冲突对话框
 - [ ] 崩溃恢复:kill -9 后重启恢复未保存内容
-- [ ] 打印对话框(可选另存为 PDF)产出正确分页
-- [ ] 长图导出与 HTML 自包含导出(含图片内联)
+- [ ] 导出窗口:三种格式切换、预览随选项更新、页数/张数正确;PDF 的纸张/方向/边距生效
+- [ ] HTML 导出自包含(图片内联、页眉页脚);长图 PNG/JPEG 的倍率与分片正确
+- [ ] 打印对话框:浅色覆盖与背景色生效、分页正确
 - [ ] Flatpak 安装包:portal 文件对话框、工作区目录访问
 - [ ] AppImage 在 Ubuntu 22.04/24.04、Fedora 41、Arch 冒烟
 - [ ] 大文档(≥1MB)打开/编辑流畅
