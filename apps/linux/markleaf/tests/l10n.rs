@@ -22,9 +22,9 @@ const RECOVERY_KEYS: &[&str] = &[
 
 const MENU_KEYS: &[&str] = &[
     "文件", "编辑", "视图", "格式", "插入", "导出", "帮助", "设置",
-    "打开", "保存", "另存为", "新建文档", "打印", "工作区", "大纲",
+    "打开", "保存", "另存为", "新建文档", "打印", "打印…", "工作区", "大纲",
     "关闭标签", "查找", "替换", "加粗", "斜体", "源码模式",
-    "导出 HTML", "导出 PDF", "导出长图", "深色模式", "浅色模式", "跟随系统",
+    "导出…", "导出选区为 HTML…", "深色模式", "浅色模式", "跟随系统",
     "搜索文档", "全部保存", "新建窗口", "上一次编辑位置", "行数", "字符数", "未命名",
 ];
 
@@ -111,4 +111,36 @@ fn recovery_dialog_key_translations_match_macos() {
     assert_eq!(tr("ja-JP", "恢复未保存的文档").as_deref(), Some("未保存ドキュメントを復元"));
     assert_eq!(tr("ja-JP", "（未保存）").as_deref(), Some("（未保存）"));
     assert_eq!(tr("zh-Hant", "原文件已不存在").as_deref(), Some("原始檔案已不存在"));
+}
+
+/// 导出窗口的词条(对齐 macOS「导出文档」窗口;样式与主题的显示名也经这里翻译)。
+const EXPORT_KEYS: &[&str] = &[
+    "导出文档", "导出…", "按上次设置导出", "图像", "没有可导出的文档",
+    "纸张设置", "方向", "页边距", "纵向", "横向", "标准", "窄", "宽", "无", "自定义",
+    "自定义边距…", "自定义边距", "上边距", "下边距", "左边距", "右边距", "确定",
+    "排版样式", "配色方案", "页眉", "页脚", "页面行为", "尽量保持表格不跨页", "尽量避免标题孤悬页尾",
+    "图像设置", "单张最大高度", "内容宽度", "输出倍率", "格式", "JPEG 质量",
+    "输出宽度 %d px · 单张最高 %d px", "共 %d 张 · 宽 %d px", "共 %d 页",
+    "正在生成预览…", "正在生成导出内容…", "正在生成 PDF…", "正在生成图像…",
+    "已导出 PDF", "已导出 HTML", "已导出图像", "已发送到打印机", "导出失败：%@", "导出超时",
+    "%d 张本地图片未能嵌入导出内容", "图像导出参数无效", "预览失败（仍可导出）",
+    "正在打开打印面板…", "无法导出 PDF", "无法打开打印面板",
+];
+
+#[test]
+fn every_language_translates_the_export_dialog_keys() {
+    for lang in SUPPORTED_LANGUAGES {
+        if *lang == "zh-Hans" {
+            continue;
+        }
+        for key in EXPORT_KEYS {
+            assert!(tr(lang, key).is_some(), "{lang} 缺键 {key}");
+        }
+    }
+    // 与 macOS 相同的几处译文,防止两端文案漂移。
+    assert_eq!(tr("en-US", "按上次设置导出").as_deref(), Some("Export with Last Settings"));
+    assert_eq!(tr("ja-JP", "共 %d 页").as_deref(), Some("全 %d ページ"));
+    assert_eq!(tr("zh-Hant", "页眉").as_deref(), Some("頁首"));
+    assert_eq!(tr("en-US", "浅色").as_deref(), Some("Light"));
+    assert_eq!(tr("ja-JP", "网页(衬线字体)").as_deref(), Some("Web（セリフ）"));
 }

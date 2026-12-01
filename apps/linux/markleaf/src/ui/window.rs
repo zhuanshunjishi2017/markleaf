@@ -21,8 +21,9 @@ use crate::documents::controller::EncodingDecision;
 use crate::documents::encoding::{apply_newline, detect_newline, detect, encode};
 use crate::documents::store::{read_document, write_document, DocumentSnapshot, WriteError};
 use crate::editor::webview::{EditorWebView, WebContext};
+use crate::export::render::RenderBay;
+use crate::ui::export_dialog;
 use webkit::prelude::WebViewExt;
-use webkit::{PrintOperation, SnapshotOptions, SnapshotRegion};
 use crate::ui::menus;
 
 fn install_tab_bar_actions(tab_bar: &adw::TabBar, view: &adw::TabView, lang: &str) {
@@ -281,10 +282,42 @@ pub struct AppWindow {
     untitled_counter: std::cell::Cell<u32>,
     /// 已打开的恢复对话框(弱引用;关闭时清空,避免菜单重复点击时弹出多个)。
     recovery_dialog: RefCell<Option<gtk::glib::WeakRef<gtk::Dialog>>>,
+    /// 已打开的导出窗口(强引用;窗口关闭时清空,导出窗口随之释放)。
+    export_dialog: RefCell<Option<Rc<export_dialog::Dialog>>>,
+    /// 离屏渲染位:PDF 与长图在这里渲染(1×1,叠在主内容上,看不见)。
+    export_bay: Rc<RenderBay>,
+    /// 等待内核回包的导出请求:requestId → 回调。
+    export_requests: RefCell<std::collections::HashMap<String, ExportHtmlCallback>>,
+    export_request_seq: std::cell::Cell<u64>,
+}
+
+/// 导出 HTML 请求的回调(内核 exportContent 回包,或超时)。
+type ExportHtmlCallback = Box<dyn FnOnce(Result<String, String>)>;
+
+/// 导出所需的当前文档信息(活动标签)。
+#[derive(Clone)]
+pub(crate) struct ExportSource {
+    pub document_id: String,
+    pub display_name: String,
+    pub path: Option<PathBuf>,
+    pub webview: EditorWebView,
+    pub context: WebContext,
+}
+
+impl ExportSource {
+    /// 文档所在目录:相对路径的本地图片按它解析。
+    pub fn document_dir(&self) -> Option<&Path> {
+        self.path.as_deref().and_then(Path::parent)
+    }
 }
 
 /// 恢复快照防抖间隔(对齐 settings.snapshot_interval_seconds 的下限用法:脏即定时落)。
 const RECOVERY_DEBOUNCE_MS: u64 = 3_000;
+
+/// 按界面语言查文案(缺键回退原文)。
+fn tr_text(lang: &str, key: &str) -> String {
+    crate::l10n::tr(lang, key).unwrap_or_else(|| key.to_string())
+}
 
 /// 内核 blockType → 状态栏显示名(对齐 macOS blockTypeDisplayName 精简集)。
 fn block_type_display_name(block_type: &str) -> String {
@@ -444,7 +477,12 @@ impl AppWindow {
         content.append(&find_search_bar);
         content.append(&paned);
         content.append(&status_bar);
-        window.set_content(Some(&content));
+        // 导出用的离屏渲染位叠在左上角(1×1、裁切),不占布局。
+        let export_bay = Rc::new(RenderBay::new());
+        let overlay = gtk::Overlay::new();
+        overlay.set_child(Some(&content));
+        overlay.add_overlay(export_bay.widget());
+        window.set_content(Some(&overlay));
 
         let sidebar_for_handler = sidebar.clone();
 
@@ -480,6 +518,10 @@ impl AppWindow {
             windows: windows.clone(),
             untitled_counter: std::cell::Cell::new(0),
             recovery_dialog: RefCell::new(None),
+            export_dialog: RefCell::new(None),
+            export_bay,
+            export_requests: RefCell::new(std::collections::HashMap::new()),
+            export_request_seq: std::cell::Cell::new(0),
         });
 
         {
@@ -644,6 +686,81 @@ impl AppWindow {
         &self,
     ) -> &RefCell<Option<gtk::glib::WeakRef<gtk::Dialog>>> {
         &self.recovery_dialog
+    }
+
+    /// 导出窗口槽位(ui::export_dialog 读写)。
+    pub(crate) fn export_dialog_slot(&self) -> &RefCell<Option<Rc<export_dialog::Dialog>>> {
+        &self.export_dialog
+    }
+
+    /// 已打开的导出窗口(自动化验证用)。
+    pub fn export_dialog_window(&self) -> Option<adw::Window> {
+        self.export_dialog.borrow().as_ref().map(|dialog| dialog.window.clone())
+    }
+
+    pub(crate) fn export_bay(&self) -> Rc<RenderBay> {
+        self.export_bay.clone()
+    }
+
+    pub(crate) fn settings(&self) -> Rc<RefCell<AppSettings>> {
+        self.settings.clone()
+    }
+
+    /// 活动标签的导出来源:文档 id、显示名、路径与内核通道。
+    pub(crate) fn active_export_source(self: &Rc<Self>) -> Option<ExportSource> {
+        let state = self.active_tab()?;
+        let (document_id, display_name, path) = {
+            let document = state.document.borrow();
+            (document.document_id.clone(), self.tab_display_name(&document), document.path.clone())
+        };
+        Some(ExportSource {
+            document_id,
+            display_name,
+            path,
+            webview: state.webview.clone(),
+            context: state.webview.widget().web_context()?,
+        })
+    }
+
+    /// 编辑器当前应使用的配色主题 id。
+    pub(crate) fn current_theme_id(&self) -> Option<String> {
+        let settings = self.settings.borrow();
+        let dark = adw::StyleManager::default().is_dark();
+        crate::export::styles::resolve_theme_id(
+            crate::export::styles::global(),
+            settings.follow_system_theme,
+            dark,
+            &settings.color_theme,
+            &settings.default_light_theme_id,
+            &settings.default_dark_theme_id,
+        )
+    }
+
+    /// 向活动标签的内核请求导出 HTML(exportDocument);回包在 ExportContent 分支按
+    /// requestId 路由到这里登记的回调。30 s 没有回包按超时处理(内核载荷非法时不回包)。
+    pub(crate) fn request_export_html(
+        self: &Rc<Self>,
+        payload: &str,
+        done: ExportHtmlCallback,
+    ) {
+        let Some(source) = self.active_export_source() else {
+            return done(Err(tr_text(self.language(), "没有可导出的文档")));
+        };
+        let request_id = format!("export-{}", self.export_request_seq.get() + 1);
+        self.export_request_seq.set(self.export_request_seq.get() + 1);
+        self.export_requests.borrow_mut().insert(request_id.clone(), done);
+        source.webview.post_to_editor(&HostMessage::command_with_request(
+            &source.document_id,
+            0,
+            serde_json::json!({ "command": "exportDocument", "text": payload }),
+            Some(&request_id),
+        ));
+        let this = self.clone();
+        glib::timeout_add_local_once(std::time::Duration::from_secs(30), move || {
+            if let Some(done) = this.export_requests.borrow_mut().remove(&request_id) {
+                done(Err(tr_text(this.language(), "导出超时")));
+            }
+        });
     }
 
     pub fn tab_paths(self: &Rc<Self>) -> Vec<String> {
@@ -845,7 +962,7 @@ impl AppWindow {
 
     // ---- 内部 ----
 
-    fn set_status(self: &Rc<Self>, text: &str) {
+    pub(crate) fn set_status(self: &Rc<Self>, text: &str) {
         let label = self.status_text.borrow();
         let (visible, mode) = {
             let bar = &self.settings.borrow().status_bar;
@@ -1072,32 +1189,22 @@ impl AppWindow {
             }
             EditorMessageType::EditorStatusChanged => self.update_status_from_editor(state, &message),
             EditorMessageType::ExportContent => {
-                if message.request_id.as_deref() != Some("export-html") {
-                    return;
-                }
-                let Some(html) = message.payload.as_ref().and_then(|p| p.get("html")).and_then(|v| v.as_str()).map(str::to_string) else {
-                    self.set_status("导出失败:内核未返回 HTML");
+                // 导出窗口 / 导出流程按 requestId 登记的回调;别的回包一律丢弃。
+                let Some(request_id) = message.request_id.as_deref() else {
                     return;
                 };
-                let dialog = gtk::FileDialog::new();
-                let initial = state
-                    .document
-                    .borrow()
-                    .path
-                    .as_ref()
-                    .and_then(|p| p.file_stem().map(|n| format!("{}.html", n.to_string_lossy())))
-                    .unwrap_or_else(|| "export.html".into());
-                dialog.set_initial_name(Some(&initial));
-                dialog.save(Some(&self.window), None::<&gio::Cancellable>, move |result| {
-                    if let Ok(file) = result {
-                        if let Some(path) = file.path() {
-                            match std::fs::write(&path, html) {
-                                Ok(()) => println!("[export] HTML 已保存 {}", path.display()),
-                                Err(err) => eprintln!("[export] 写入失败 {err}"),
-                            }
-                        }
+                if let Some(done) = self.export_requests.borrow_mut().remove(request_id) {
+                    let html = message
+                        .payload
+                        .as_ref()
+                        .and_then(|p| p.get("html"))
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string);
+                    match html {
+                        Some(html) => done(Ok(html)),
+                        None => done(Err(tr_text(self.language(), "导出失败：%@").replace("%@", &tr_text(self.language(), "没有可导出的文档")))),
                     }
-                });
+                }
             }
             EditorMessageType::OpenLink => {
                 if let Some(url) = message
@@ -1832,84 +1939,6 @@ impl AppWindow {
         let _ = find_entry;
     }
 
-    fn export_active_html(self: &Rc<Self>) {
-        let Some(state) = self.active_tab() else {
-            return;
-        };
-        let document = state.document.borrow();
-        let title = document
-            .path
-            .as_ref()
-            .and_then(|p| p.file_stem())
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "未命名".into());
-        let document_id = document.document_id.clone();
-        // 载荷形态对齐 macOS EditorSession.requestExportHTML(spec §6)。
-        let payload = serde_json::json!({
-            "format": "html",
-            "style": "serif",
-            "header": "",
-            "footer": "",
-            "fontSize": 16,
-            "lineHeight": 1.75,
-            "maxWidth": 820,
-            "visualCjkAutoSpacing": true,
-            "colorSchemeCss": "",
-            "title": title,
-            "keepTablesTogether": false,
-            "keepHeadingsWithNextBlock": false,
-        });
-        drop(document);
-        state.webview.post_to_editor(&HostMessage::command_with_request(
-            &document_id,
-            0,
-            serde_json::json!({ "command": "exportDocument", "text": payload.to_string() }),
-            Some("export-html"),
-        ));
-        self.set_status("正在生成 HTML…");
-    }
-
-    fn export_active_image(self: &Rc<Self>) {
-        let Some(state) = self.active_tab() else {
-            return;
-        };
-        let webview = state.webview.clone();
-        let window = self.window.clone();
-        webview.widget().snapshot(
-            SnapshotRegion::FullDocument,
-            SnapshotOptions::empty(),
-            None::<&gtk::gio::Cancellable>,
-            move |outcome| match outcome {
-                Ok(texture) => {
-                    let dialog = gtk::FileDialog::new();
-                    dialog.set_initial_name(Some("export.png"));
-                    dialog.save(Some(&window), None::<&gio::Cancellable>, move |result| {
-                        if let Ok(file) = result {
-                            if let Some(path) = file.path() {
-                                // 分片数学见 markleaf::export::slice_heights
-                                // (v1 先整图落盘;按高度分片在打磨阶段接 cairo 裁切)。
-                                if let Err(err) = texture.save_to_png(&path) {
-                                    eprintln!("[export] PNG 写入失败 {err}");
-                                } else {
-                                    println!("[export] 长图已保存 {}", path.display());
-                                }
-                            }
-                        }
-                    });
-                }
-                Err(err) => eprintln!("[export] 全文档快照失败 {err}"),
-            },
-        );
-    }
-
-    fn print_active(self: &Rc<Self>) {
-        let Some(state) = self.active_tab() else {
-            return;
-        };
-        let operation = PrintOperation::new(state.webview.widget());
-        operation.run_dialog(Some(&self.window));
-    }
-
     /// 启动工作区 inotify 监视:防抖变更置位标志,主循环 500ms 轮询消费后重扫侧栏
     /// (watcher 回调在 notify 线程,而 Rc<AppWindow> 非 Send,故用原子标志桥接)。
     fn start_workspace_watcher(self: &Rc<Self>, root: &Path) {
@@ -2437,24 +2466,17 @@ impl AppWindow {
         });
         self.window.add_action(&ctx_action);
 
-        // 导出 HTML:发 exportDocument 命令,回包落盘(见 ExportContent 分支)。
+        // 导出:打开「导出文档」窗口(PDF / HTML / 长图,对齐 macOS ⌘⇧E)。
         let this_export = self.clone();
-        let export_action = gio::SimpleAction::new("exportHtml", None);
-        export_action.connect_activate(move |_, _| this_export.export_active_html());
+        let export_action = gio::SimpleAction::new("export", None);
+        export_action.connect_activate(move |_, _| export_dialog::show(&this_export));
         self.window.add_action(&export_action);
-        app.set_accels_for_action("win.exportHtml", &["<Control><Shift>e"]);
+        app.set_accels_for_action("win.export", &["<Control><Shift>e"]);
 
-        // 导出长图:全文档快照 → save_to_png。
-        let this_image = self.clone();
-        let image_action = gio::SimpleAction::new("exportImage", None);
-        image_action.connect_activate(move |_, _| this_image.export_active_image());
-        self.window.add_action(&image_action);
-
-        // 打印/PDF:WebKit 打印对话框(GTK 打印面板内可选“另存为 PDF”——
-        // 页眉页脚/页码为显式降级项,spec §6)。
+        // 打印:打印导出 HTML(带打印友好浅色覆盖)。
         let this_print = self.clone();
         let print_action = gio::SimpleAction::new("print", None);
-        print_action.connect_activate(move |_, _| this_print.print_active());
+        print_action.connect_activate(move |_, _| export_dialog::print_active(&this_print));
         self.window.add_action(&print_action);
         app.set_accels_for_action("win.print", &["<Control>p"]);
 
@@ -3356,6 +3378,9 @@ fn popover_from_box(child: &gtk::Box) -> gtk::Popover {
             "saveAs" => self.save_active_tab_as(),
             "toggleSidebar" => self.animate_sidebar_toggle(),
             "recoverUnsavedFiles" => crate::app::show_recovery_dialog(self),
+            "export" => export_dialog::show(self),
+            "exportWithLastSettings" => export_dialog::export_with_last_settings(self),
+            "print" => export_dialog::print_active(self),
             "toggleReadOnlyMode" => self.toggle_read_only_mode(),
             "showAbout" => self.show_about_dialog(),
             "openLink" => {
@@ -3620,23 +3645,15 @@ fn popover_from_box(child: &gtk::Box) -> gtk::Popover {
 
     /// 下发给内核的 applyStyles 载荷:整个样式目录 + 当前排版样式与配色主题。
     fn apply_styles_payload(self: &Rc<Self>) -> serde_json::Value {
-        let settings = self.settings.borrow();
-        let dark = adw::StyleManager::default().is_dark();
         let catalog = crate::export::styles::global();
-        let theme_id = crate::export::styles::resolve_theme_id(
-            catalog,
-            settings.follow_system_theme,
-            dark,
-            &settings.color_theme,
-            &settings.default_light_theme_id,
-            &settings.default_dark_theme_id,
-        );
+        let theme_id = self.current_theme_id();
         let theme_css = theme_id
             .as_deref()
             .and_then(|id| catalog.theme(id))
             .map(|theme| theme.css.as_str())
             .unwrap_or("");
-        catalog.apply_styles_payload(&settings.markdown_style, theme_css, false)
+        let active_style = self.settings.borrow().markdown_style.clone();
+        catalog.apply_styles_payload(&active_style, theme_css, false)
     }
 
     /// 把当前样式目录与主题重新下发给所有标签(深浅切换时)。

@@ -84,12 +84,10 @@ pub fn main_menu_model(
     file_save.append(Some(&label(lang, "另存为")), Some("win.saveAs"));
 
     let file_export = section(&file);
-    let export = gio::Menu::new();
-    export.append(Some(&label(lang, "导出 HTML")), Some("win.exportHtml"));
-    export.append(Some(&label(lang, "导出选区为 HTML…")), Some("win.command::exportSelection"));
-    export.append(Some(&label(lang, "导出长图")), Some("win.exportImage"));
-    file_export.append_submenu(Some(&label(lang, "导出")), &export);
-    file_export.append(Some(&label(lang, "打印")), Some("win.print"));
+    // 「导出…」打开导出窗口(PDF / HTML / 长图),对齐 macOS;不再按格式分菜单项。
+    file_export.append(Some(&label(lang, "导出…")), Some("win.export"));
+    file_export.append(Some(&label(lang, "导出选区为 HTML…")), Some("win.command::exportSelection"));
+    file_export.append(Some(&label(lang, "打印…")), Some("win.print"));
 
     let file_workspace = section(&file);
     let has_workspace = workspace_open;
