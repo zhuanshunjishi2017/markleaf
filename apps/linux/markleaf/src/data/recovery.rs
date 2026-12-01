@@ -17,6 +17,10 @@ pub struct RecoveryEntry {
     pub revision: String,
     #[serde(rename = "savedAt")]
     pub saved_at: i64,
+    /// 文档显示名(对齐 macOS/Windows 的 displayName:文件名或「未命名 N」);
+    /// 旧快照没有该字段,读取时为 None。
+    #[serde(rename = "displayName", default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
 }
 
 fn entry_path(dir: &Path, document_id: &str) -> PathBuf {
@@ -104,6 +108,7 @@ pub fn list_recovery(dir: &Path) -> Vec<RecoveryEntry> {
                 .map(|v| v.to_string().trim_matches('"').to_string())
                 .unwrap_or_else(|| "0".into()),
             saved_at: meta.get("savedAt").and_then(|v| v.as_i64()).unwrap_or(0),
+            display_name: meta.get("displayName").and_then(|v| v.as_str()).map(str::to_string),
         });
     }
     entries.extend(legacy);
@@ -114,4 +119,11 @@ pub fn list_recovery(dir: &Path) -> Vec<RecoveryEntry> {
 pub fn discard_recovery(dir: &Path, document_id: &str) {
     let target = entry_path(dir, document_id);
     let _ = fs::remove_file(target);
+}
+
+/// 全部丢弃(对齐 macOS RecoveryService.discardAll / Windows RecoveryChoice.Discard)。
+pub fn discard_all(dir: &Path) {
+    for entry in list_recovery(dir) {
+        discard_recovery(dir, &entry.document_id);
+    }
 }

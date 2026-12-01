@@ -6,8 +6,18 @@ use markleaf::l10n::{tr, SUPPORTED_LANGUAGES};
 /// 日文与简中共享大量汉字词,如"保存/格式",故按语言各列)。
 const DIVERGENT_KEYS: &[(&str, &[&str])] = &[
     ("zh-Hant", &["文件", "编辑", "视图", "导出", "帮助", "设置", "打开", "保存", "另存为", "打印"]),
-    ("en-US", &["文件", "编辑", "视图", "打开", "保存", "查找", "设置", "大纲", "未命名"]),
-    ("ja-JP", &["文件", "编辑", "视图", "打开", "另存为", "帮助", "设置", "大纲", "未命名"]),
+    ("en-US", &["文件", "编辑", "视图", "打开", "保存", "查找", "设置", "大纲", "未命名", "另存为…", "取消"]),
+    ("ja-JP", &["文件", "编辑", "视图", "打开", "另存为", "帮助", "设置", "大纲", "未命名", "另存为…", "取消"]),
+];
+
+/// 恢复对话框用到的词条(「打开」「保存」已在上表)。
+const RECOVERY_KEYS: &[&str] = &[
+    "恢复未保存的文档",
+    "检测到 1 个未保存的文档。请选择要恢复的快照：",
+    "检测到 %d 个未保存的文档。请选择要恢复的快照：",
+    "名称", "时间", "原路径", "未命名文档", "（未保存）",
+    "另存为…", "丢弃", "全部丢弃", "取消", "好",
+    "未发现需要恢复的文件。", "恢复的文档", "原文件已不存在", "保存失败：%@",
 ];
 
 const MENU_KEYS: &[&str] = &[
@@ -72,4 +82,33 @@ fn untitled_base_name_matches_macos_translations() {
     assert_eq!(tr("zh-Hant", "未命名").as_deref(), Some("未命名"));
     assert_eq!(tr("en-US", "未命名").as_deref(), Some("Untitled"));
     assert_eq!(tr("ja-JP", "未命名").as_deref(), Some("無題"));
+}
+
+#[test]
+fn every_language_translates_the_recovery_dialog_keys() {
+    for lang in SUPPORTED_LANGUAGES {
+        if *lang == "zh-Hans" {
+            continue;
+        }
+        for key in RECOVERY_KEYS {
+            // 繁体的「取消」「好」与简体同形、日文的「（未保存）」沿用同一写法
+            // (与 macOS 文案一致),都属正常译文;其余须有实际译文。
+            let same_as_key = (*lang == "zh-Hant" && matches!(*key, "取消" | "好"))
+                || (*lang == "ja-JP" && *key == "（未保存）");
+            assert!(tr(lang, key).is_some(), "{lang} 缺键 {key}");
+            if !same_as_key {
+                assert_ne!(tr(lang, key).as_deref(), Some(*key), "{lang} 键 {key} 未翻译(回退原文)");
+            }
+        }
+    }
+}
+
+#[test]
+fn recovery_dialog_key_translations_match_macos() {
+    assert_eq!(tr("en-US", "恢复未保存的文档").as_deref(), Some("Recover Unsaved Documents"));
+    assert_eq!(tr("en-US", "未发现需要恢复的文件。").as_deref(), Some("No files need to be recovered."));
+    assert_eq!(tr("en-US", "全部丢弃").as_deref(), Some("Discard All"));
+    assert_eq!(tr("ja-JP", "恢复未保存的文档").as_deref(), Some("未保存ドキュメントを復元"));
+    assert_eq!(tr("ja-JP", "（未保存）").as_deref(), Some("（未保存）"));
+    assert_eq!(tr("zh-Hant", "原文件已不存在").as_deref(), Some("原始檔案已不存在"));
 }

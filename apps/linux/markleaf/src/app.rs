@@ -1,6 +1,5 @@
 // GtkApplication 装配:单实例、文件打开、会话恢复/保存、设置持久化。
 use std::cell::RefCell;
-use std::collections::VecDeque;
 use std::fs;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -78,6 +77,7 @@ pub fn run() -> glib::ExitCode {
         let settings = settings.clone();
         let context = context.clone();
         let windows_activate = windows.clone();
+        let startup_recovery_done = std::cell::Cell::new(false);
         app.connect_activate(move |app| {
             let Some(context) = context.borrow().clone() else {
                 return;
@@ -106,8 +106,19 @@ pub fn run() -> glib::ExitCode {
                     // 而不是开一个右侧全空的窗口。
                     window.create_tab_blank();
                     window.present();
-                    windows_activate.borrow_mut().push(window.clone());
-                    prompt_recovered_documents(&window);
+                    windows_activate.borrow_mut().push(window);
+                }
+            }
+            // 启动恢复:有上次遗留的快照则弹恢复对话框(对齐 macOS:与是否有会话
+            // 清单无关)。每个进程只提示一次,应用再次被激活时不重复弹出。
+            if !startup_recovery_done.replace(true) {
+                let pending = pending_recoveries();
+                if !pending.is_empty() {
+                    if let Some(window) = windows_activate.borrow().last().cloned() {
+                        glib::idle_add_local_once(move || {
+                            crate::ui::recovery_dialog::show(&window, pending);
+                        });
+                    }
                 }
             }
         });
@@ -167,66 +178,29 @@ pub fn run() -> glib::ExitCode {
     app.run()
 }
 
-fn recovered_dir() -> PathBuf {
+/// 恢复快照目录($XDG_STATE_HOME/markleaf/recovery)。
+pub fn recovery_dir() -> PathBuf {
     storage_dirs().1.join("recovery")
+}
+
+/// 待恢复快照(最新的在前)。
+pub(crate) fn pending_recoveries() -> Vec<crate::data::recovery::RecoveryEntry> {
+    crate::ui::recovery_dialog::newest_first(crate::data::recovery::list_recovery(&recovery_dir()))
 }
 
 fn restored_session() -> Option<SessionManifest> {
     load_session(&session_path())
 }
 
-/// 启动恢复:发现 .recovery.json → 每条弹恢复/丢弃对话框。
-/// 恢复 = 打开原文件并以恢复内容载入(脏);丢弃 = 删除快照。
-pub fn prompt_recovered_documents(window: &Rc<AppWindow>) {
-    let entries = crate::data::recovery::list_recovery(&recovered_dir());
-    // 串行队列:一个弹窗关闭后再 present 下一个。并行弹窗全部模态叠在
-    // 同一坐标,点掉顶层立刻露出下一个一模一样的,看起来像按钮无反应。
-    let mut queue: VecDeque<crate::data::recovery::RecoveryEntry> = entries.into();
-    let window = window.clone();
-    glib::idle_add_local(move || {
-        let Some(entry) = queue.pop_front() else {
-            return glib::ControlFlow::Break;
-        };
-        let path = entry.path.clone().map(PathBuf::from);
-        let window = window.clone();
-        let entry_id = entry.document_id.clone();
-        let entry_id_discard = entry_id.clone();
-        let dialog = adw::MessageDialog::builder()
-            .heading("发现未保存的恢复内容")
-            .body(format!(
-                "{}\n修订 {} · {}",
-                entry.path.as_deref().unwrap_or("(未命名)"),
-                entry.revision,
-                glib::DateTime::from_unix_local(entry.saved_at)
-                    .map(|d| d.format("%F %T").map(|s| s.to_string()).unwrap_or_default())
-                    .unwrap_or_default()
-            ))
-            .transient_for(window.gtk_window())
-            .modal(true)
-            .build();
-        dialog.add_response("discard", "丢弃");
-        dialog.add_response("restore", "恢复");
-        dialog.set_response_appearance("restore", adw::ResponseAppearance::Suggested);
-        dialog.connect_response(Some("restore"), move |dialog, _response| {
-            let markdown = entry_markdown_of(&entry_id, &recovered_dir());
-            window.open_document_recovered(path.as_deref(), markdown);
-            dialog.close();
-        });
-        dialog.connect_response(Some("discard"), move |dialog, _response| {
-            crate::data::recovery::discard_recovery(&recovered_dir(), &entry_id_discard);
-            dialog.close();
-        });
-        dialog.present();
-        glib::ControlFlow::Break
-    });
-}
-
-fn entry_markdown_of(document_id: &str, dir: &std::path::Path) -> String {
-    crate::data::recovery::list_recovery(dir)
-        .into_iter()
-        .find(|candidate| candidate.document_id == document_id)
-        .map(|found| found.markdown)
-        .unwrap_or_default()
+/// 「文件 → 恢复未保存的文件…」:有遗留快照则弹恢复对话框,没有则提示
+/// (对齐 macOS showRecoveryDialog / Windows RecoverUnsavedFiles)。
+pub fn show_recovery_dialog(window: &Rc<AppWindow>) {
+    let pending = pending_recoveries();
+    if pending.is_empty() {
+        crate::ui::recovery_dialog::show_nothing_to_recover(window);
+        return;
+    }
+    crate::ui::recovery_dialog::show(window, pending);
 }
 
 pub fn persist_settings(settings: &AppSettings) {

@@ -1,11 +1,24 @@
 // 恢复快照测试:.recovery.json 共享格式、64 位修订字符串保精度、原子写。
-use markleaf::data::recovery::{discard_recovery, list_recovery, save_recovery, RecoveryEntry};
+use markleaf::data::recovery::{
+    discard_all, discard_recovery, list_recovery, save_recovery, RecoveryEntry,
+};
 
 fn temp_dir(name: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("markleaf-recovery-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("建临时目录");
     dir
+}
+
+fn sample_entry(document_id: &str) -> RecoveryEntry {
+    RecoveryEntry {
+        document_id: document_id.into(),
+        path: None,
+        markdown: "x".into(),
+        revision: "1".into(),
+        saved_at: 0,
+        display_name: None,
+    }
 }
 
 #[test]
@@ -17,6 +30,7 @@ fn save_list_discard_round_trip() {
         markdown: "# 草稿\n\n未保存内容".into(),
         revision: "42".into(),
         saved_at: 1_700_000_000,
+        display_name: None,
     };
     save_recovery(&dir, &entry).expect("保存");
     let listed = list_recovery(&dir);
@@ -36,6 +50,7 @@ fn large_revision_keeps_64bit_precision_as_string() {
         // 超过 i32 的修订号:字符串承载,不丢失精度。
         revision: "9223372036854775807".into(),
         saved_at: 0,
+        display_name: None,
     };
     save_recovery(&dir, &entry).expect("保存");
     let raw = std::fs::read_to_string(dir.join("doc-big.recovery.json")).expect("读原始 JSON");
@@ -58,6 +73,7 @@ fn concurrent_save_same_id_leaves_no_partial_file() {
                         markdown: format!("writer {i}"),
                         revision: "1".into(),
                         saved_at: i as i64,
+                        display_name: None,
                     },
                 )
             })
@@ -70,4 +86,47 @@ fn concurrent_save_same_id_leaves_no_partial_file() {
     let listed = list_recovery(&dir);
     assert_eq!(listed.len(), 1);
     assert!(listed[0].markdown.starts_with("writer "));
+}
+
+#[test]
+fn display_name_uses_the_shared_json_key() {
+    let dir = temp_dir("display-name");
+    let mut entry = sample_entry("doc-name");
+    entry.display_name = Some("未命名 3".into());
+    save_recovery(&dir, &entry).expect("保存");
+    let raw = std::fs::read_to_string(dir.join("doc-name.recovery.json")).expect("读原始 JSON");
+    assert!(
+        raw.contains(r#""displayName": "未命名 3""#),
+        "显示名须写入共享键 displayName:{raw}"
+    );
+    assert_eq!(list_recovery(&dir)[0].display_name.as_deref(), Some("未命名 3"));
+}
+
+#[test]
+fn snapshots_without_a_display_name_still_load_and_omit_the_key() {
+    let dir = temp_dir("no-display-name");
+    // 加字段之前写出的快照:可正常读取,显示名为 None。
+    std::fs::write(
+        dir.join("doc-old.recovery.json"),
+        r#"{"documentId":"doc-old","path":null,"markdown":"旧内容","revision":"7","savedAt":5}"#,
+    )
+    .expect("写旧快照");
+    let listed = list_recovery(&dir);
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].display_name, None);
+    assert_eq!(listed[0].markdown, "旧内容");
+    // 没有显示名时不写出该键,保持与旧快照一致的形状。
+    let serialized = serde_json::to_string(&listed[0]).expect("序列化");
+    assert!(!serialized.contains("displayName"), "{serialized}");
+}
+
+#[test]
+fn discard_all_removes_every_snapshot() {
+    let dir = temp_dir("discard-all");
+    for id in ["doc-a", "doc-b", "doc-c"] {
+        save_recovery(&dir, &sample_entry(id)).expect("写入");
+    }
+    assert_eq!(list_recovery(&dir).len(), 3);
+    discard_all(&dir);
+    assert!(list_recovery(&dir).is_empty());
 }

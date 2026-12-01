@@ -280,6 +280,8 @@ pub struct AppWindow {
     windows: Rc<RefCell<Vec<Rc<AppWindow>>>>,
     /// 未命名文档计数(每个窗口独立、单调递增;对齐 macOS TabStore.untitledCounter)。
     untitled_counter: std::cell::Cell<u32>,
+    /// 已打开的恢复对话框(弱引用;关闭时清空,避免菜单重复点击时弹出多个)。
+    recovery_dialog: RefCell<Option<gtk::glib::WeakRef<gtk::Dialog>>>,
 }
 
 /// 恢复快照防抖间隔(对齐 settings.snapshot_interval_seconds 的下限用法:脏即定时落)。
@@ -478,6 +480,7 @@ impl AppWindow {
             find_entry: find_entry.clone(),
             windows: windows.clone(),
             untitled_counter: std::cell::Cell::new(0),
+            recovery_dialog: RefCell::new(None),
         });
 
         {
@@ -630,6 +633,18 @@ impl AppWindow {
     /// 根窗口(对话框 transient 用)。
     pub fn gtk_window(&self) -> &adw::ApplicationWindow {
         &self.window
+    }
+
+    /// 界面语言(对话框文案查表用)。
+    pub(crate) fn language(&self) -> &str {
+        &self.lang
+    }
+
+    /// 恢复对话框槽位(ui::recovery_dialog 读写)。
+    pub(crate) fn recovery_dialog_slot(
+        &self,
+    ) -> &RefCell<Option<gtk::glib::WeakRef<gtk::Dialog>>> {
+        &self.recovery_dialog
     }
 
     pub fn tab_paths(self: &Rc<Self>) -> Vec<String> {
@@ -1197,6 +1212,8 @@ impl AppWindow {
         let path = document.path.clone();
         let disk_snapshot = document.disk.clone();
         let pending_save = document.pending_save;
+        // 快照记录文档显示名(对齐 macOS/Windows 的 displayName),恢复列表据此展示。
+        let display_name = self.tab_display_name(&document);
         drop(document);
 
         if request_id == "recovery" {
@@ -1212,6 +1229,7 @@ impl AppWindow {
                 markdown,
                 revision: message.revision.to_string(),
                 saved_at: glib::DateTime::now_utc().map(|d| d.to_unix()).unwrap_or(0),
+                display_name: Some(display_name),
             };
             let _ = save_recovery(&state_dir.join("recovery"), &entry);
             return;
@@ -2802,7 +2820,7 @@ impl AppWindow {
                 document.disk.path = new_abs.to_path_buf();
             }
             self.update_tab_title(state);
-            // 恢复快照(若存在)同步 path,避免还原时打开旧路径。
+            // 恢复快照(若存在)同步 path 与显示名,避免还原时打开旧路径。
             let document_id = state.document.borrow().document_id.clone();
             let (_config, state_dir) = crate::app::storage_dirs();
             let recovery_dir = state_dir.join("recovery");
@@ -2814,6 +2832,7 @@ impl AppWindow {
                         markdown: entry.markdown,
                         revision: entry.revision,
                         saved_at: entry.saved_at,
+                        display_name: Some(self.tab_display_name(&state.document.borrow())),
                     };
                     let _ = crate::data::recovery::save_recovery(&recovery_dir, &updated);
                 }
@@ -3338,7 +3357,7 @@ fn popover_from_box(child: &gtk::Box) -> gtk::Popover {
             "saveAll" => self.save_all_tabs(),
             "saveAs" => self.save_active_tab_as(),
             "toggleSidebar" => self.animate_sidebar_toggle(),
-            "recoverUnsavedFiles" => crate::app::prompt_recovered_documents(self),
+            "recoverUnsavedFiles" => crate::app::show_recovery_dialog(self),
             "toggleReadOnlyMode" => self.toggle_read_only_mode(),
             "showAbout" => self.show_about_dialog(),
             "openLink" => {
