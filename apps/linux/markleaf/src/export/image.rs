@@ -11,7 +11,7 @@ use webkit::prelude::*;
 use super::html::{HIDDEN_SCROLLBARS_CSS, IMAGE_DOCUMENT_WIDTH_CSS, inject_style};
 use super::options::{ExportOptions, ImageFormat};
 use super::pdf::{EDITOR_BASE_URI, Done};
-use super::render::{RenderBay, when_allocated, when_page_settled};
+use super::render::{RenderBay, when_page_settled};
 use super::slice_heights;
 
 pub struct ImageOutput {
@@ -56,26 +56,23 @@ pub fn render_images(
             done(result);
         }
     };
-    // 先等渲染位把宽度分给视图再加载;文档宽度由样式强制,不依赖视图分到多宽。
-    let view_for_load = view.clone();
+    // 不等渲染位把宽度分给视图:文档宽度由样式强制,不依赖视图分到多宽。
+    view.set_zoom_level(scale / device_scale);
+    view.load_html(&html, Some(EDITOR_BASE_URI));
     let view_for_snapshot = view.clone();
-    when_allocated(&view, width_px, move || {
-        view_for_load.set_zoom_level(scale / device_scale);
-        view_for_load.load_html(&html, Some(EDITOR_BASE_URI));
-        when_page_settled(&view_for_load, None, move || {
-            view_for_snapshot.snapshot(
-                webkit::SnapshotRegion::FullDocument,
-                webkit::SnapshotOptions::empty(),
-                None::<&gtk::gio::Cancellable>,
-                move |outcome| match outcome {
-                    Ok(texture) => match write_slices(&texture, max_height, image_format, quality, &base) {
-                        Ok(output) => deliver(Ok(output)),
-                        Err(reason) => deliver(Err(format!("图像导出失败:{reason}"))),
-                    },
-                    Err(err) => deliver(Err(format!("图像导出失败:{}", err.message()))),
+    when_page_settled(&view, None, move || {
+        view_for_snapshot.snapshot(
+            webkit::SnapshotRegion::FullDocument,
+            webkit::SnapshotOptions::empty(),
+            None::<&gtk::gio::Cancellable>,
+            move |outcome| match outcome {
+                Ok(texture) => match write_slices(&texture, max_height, image_format, quality, &base) {
+                    Ok(output) => deliver(Ok(output)),
+                    Err(reason) => deliver(Err(format!("图像导出失败:{reason}"))),
                 },
-            );
-        });
+                Err(err) => deliver(Err(format!("图像导出失败:{}", err.message()))),
+            },
+        );
     });
 }
 

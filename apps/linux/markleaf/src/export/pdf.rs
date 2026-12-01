@@ -12,7 +12,7 @@ use webkit::prelude::*;
 
 use super::html::{PRINT_BACKGROUNDS_CSS, PRINT_FRIENDLY_CSS, count_pdf_pages, inject_style};
 use super::options::{ExportMargins, PaperSize};
-use super::render::{RenderBay, when_allocated, when_page_settled};
+use super::render::{RenderBay, when_page_settled};
 
 /// 导出 HTML 的 base URI:KaTeX 字体等相对资源走编辑器同一套 scheme handler。
 pub const EDITOR_BASE_URI: &str = "markleaf://editor/";
@@ -109,14 +109,9 @@ pub fn render_pdf(context: &webkit::WebContext, bay: &Rc<RenderBay>, request: Pd
             }
         });
     }
-    let width = content_width_px(request.paper, request.landscape, request.margins);
-    // 先等渲染位把宽度分给视图再加载(分页由纸张设置决定,不依赖视图宽度)。
-    let view_for_load = view.clone();
-    let for_settled = job.clone();
-    when_allocated(&view, width, move || {
-        view_for_load.load_html(&html, Some(EDITOR_BASE_URI));
-        when_page_settled(&view_for_load, None, move || start_print(&for_settled));
-    });
+    // 分页由纸张设置决定,不等渲染位把宽度分给视图。
+    view.load_html(&html, Some(EDITOR_BASE_URI));
+    when_page_settled(&view, None, move || start_print(&job));
 }
 
 fn start_print(job_rc: &Rc<RefCell<Job>>) {
@@ -168,15 +163,23 @@ fn start_print(job_rc: &Rc<RefCell<Job>>) {
 }
 
 fn finish(job: &Rc<RefCell<Job>>, result: Result<PdfOutput, String>) {
-    let (view, bay, done) = {
+    let (view, bay, out_uri, done) = {
         let mut job = job.borrow_mut();
         if job.finished {
             return;
         }
         job.finished = true;
-        (job.view.clone(), job.bay.clone(), job.done.take())
+        (job.view.clone(), job.bay.clone(), job.out_uri.clone(), job.done.take())
     };
     bay.release(&view);
+    // GTK 的文件打印后端会把产出的 PDF 登记进系统“最近使用的文件”(数页数的临时文件也不例外)。
+    // 导出不留系统最近记录,与 HTML / 长图导出一致(应用有自己的最近文件列表)。
+    // 登记可能发生在 finished 之后,所以先清一次,稍后再清一次。
+    let recent = gtk::RecentManager::default();
+    let _ = recent.remove_item(&out_uri);
+    glib::timeout_add_local_once(std::time::Duration::from_millis(1000), move || {
+        let _ = recent.remove_item(&out_uri);
+    });
     if let Err(reason) = &result {
         log::warn!("[export] PDF 失败:{reason}");
     }
@@ -206,20 +209,17 @@ pub fn print_html(
         }
     });
     let parent = parent.clone().upcast::<gtk::Window>();
-    let for_settled = deliver.clone();
-    let view_for_load = view.clone();
-    when_allocated(&view, 794, move || {
-        view_for_load.load_html(&html, Some(EDITOR_BASE_URI));
-        let view_for_print = view_for_load.clone();
-        when_page_settled(&view_for_load, None, move || {
-            let operation = webkit::PrintOperation::new(&view_for_print);
-            let for_failed = for_settled.clone();
-            operation.connect_failed(move |_, error| for_failed(Err(format!("打印失败:{}", error.message()))));
-            let for_finished = for_settled.clone();
-            operation.connect_finished(move |_| for_finished(Ok(())));
-            operation.run_dialog(Some(&parent));
-            // 取消对话框时不会有 finished:回到主循环后若还没回调,按取消(成功)收尾。
-            glib::idle_add_local_once(move || for_settled(Ok(())));
-        });
+    // 打印对话框自己排版,不等渲染位把宽度分给视图。
+    view.load_html(&html, Some(EDITOR_BASE_URI));
+    let view_for_print = view.clone();
+    when_page_settled(&view, None, move || {
+        let operation = webkit::PrintOperation::new(&view_for_print);
+        let for_failed = deliver.clone();
+        operation.connect_failed(move |_, error| for_failed(Err(format!("打印失败:{}", error.message()))));
+        let for_finished = deliver.clone();
+        operation.connect_finished(move |_| for_finished(Ok(())));
+        operation.run_dialog(Some(&parent));
+        // 取消对话框时不会有 finished:回到主循环后若还没回调,按取消(成功)收尾。
+        glib::idle_add_local_once(move || deliver(Ok(())));
     });
 }

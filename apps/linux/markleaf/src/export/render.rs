@@ -1,5 +1,8 @@
 // 离屏渲染位:快照与打印都要求 WebView 已映射(在可见窗口里)。把 WebView 放进一个
-// 1×1、overflow:hidden 的 GtkFixed,控件仍按请求尺寸分配,窗口里看不到它。
+// 1×1、overflow:hidden 的 GtkBox 里,窗口里看不到它。
+// 渲染位里的视图不保证分到请求的宽度:Wayland 下窗口刚出现、主窗口没有别的重新布局时,
+// 新加进来的视图会一直是 0×0(实测时有时无)。所以三条管线都不依赖视口宽度——PDF 的
+// 分页由纸张设置决定,长图的文档宽度由样式强制,打印对话框自己排版。
 use gtk::glib;
 use gtk::prelude::*;
 use webkit::prelude::*;
@@ -31,8 +34,8 @@ impl RenderBay {
         &self.slot
     }
 
-    /// 新建一个指定宽度(设备像素)的 WebView。先放进容器再提尺寸请求;
-    /// 使用前要用 when_allocated 等它真正分到指定宽度。
+    /// 新建一个指定宽度(设备像素)的 WebView。先放进容器再提尺寸请求。
+    /// 视图可能一直分不到这个宽度(见模块说明),加载前不要等它。
     pub fn spawn(&self, context: &webkit::WebContext, width_px: i32) -> webkit::WebView {
         self.release_current();
         let view = webkit::WebView::builder().web_context(context).can_focus(false).build();
@@ -69,8 +72,8 @@ impl Default for RenderBay {
 /// (导出一律用 `markleaf://editor/`,字体等相对资源才能经 scheme handler 解析)。
 /// 加载期间不能执行脚本:新建的 WebView 首次使用时还有一次 about:blank 初始加载,
 /// 此时执行脚本会让后续加载停在 about:blank、脚本回调也不再返回。
-/// 渲染位(1px 容器)里新视图的宽度分配并不可靠:web 进程可能按上一个视图的宽度排版。
-/// PDF 的分页由纸张设置决定、长图的文档宽度由样式强制,两者都不依赖视口宽度。
+/// 渲染位(1px 容器)里新视图可能一直是 0×0(见模块说明):PDF 的分页由纸张设置决定、
+/// 长图的文档宽度由样式强制,两者都不依赖视口宽度。
 pub fn when_page_settled(view: &webkit::WebView, expected_css_width: Option<u32>, on_settled: impl FnOnce() + 'static) {
     let on_settled: SettledCallback = std::rc::Rc::new(std::cell::RefCell::new(Some(Box::new(on_settled))));
     let state = std::cell::Cell::new(false);
@@ -99,7 +102,9 @@ fn inject_settle_script(view: &webkit::WebView) {
         new Promise((done) => setTimeout(done, 300)),
       ]);
       window.__markleafExportReady = true;
-    })()"#;
+    })();
+    // 脚本的求值结果要能回传:Promise / undefined 会让 WebKitGTK 报 "Unsupported result type"。
+    true;"#;
     view.evaluate_javascript(SCRIPT, None, None, None::<&gtk::gio::Cancellable>, |result| {
         if let Err(err) = result {
             log::warn!("[export] 就绪脚本失败: {err}");
@@ -136,31 +141,5 @@ fn poll_settled(
         glib::timeout_add_local_once(std::time::Duration::from_millis(100), move || {
             poll_settled(next_view, ticks, expected_css_width, callback);
         });
-    });
-}
-
-/// 等控件分到指定宽度再继续(最多等 2 s,超时也继续,由调用方决定结果)。
-pub fn when_allocated(view: &webkit::WebView, width_px: i32, on_ready: impl FnOnce() + 'static) {
-    let on_ready: SettledCallback = std::rc::Rc::new(std::cell::RefCell::new(Some(Box::new(on_ready))));
-    poll_allocated(view.clone(), width_px, 0, on_ready);
-}
-
-fn poll_allocated(
-    view: webkit::WebView,
-    width_px: i32,
-    ticks: u32,
-    on_ready: SettledCallback,
-) {
-    if view.width() == width_px || ticks > 40 {
-        if ticks > 40 {
-            log::warn!("[export] 渲染位未分到宽度 {width_px}(当前 {}),继续", view.width());
-        }
-        if let Some(on_ready) = on_ready.borrow_mut().take() {
-            on_ready();
-        }
-        return;
-    }
-    glib::timeout_add_local_once(std::time::Duration::from_millis(50), move || {
-        poll_allocated(view, width_px, ticks + 1, on_ready);
     });
 }
