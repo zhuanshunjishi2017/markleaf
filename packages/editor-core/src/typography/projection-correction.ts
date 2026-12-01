@@ -5,6 +5,9 @@ import type { ProjectionSnapshot } from './projection-snapshot'
 
 export function correctTypographyLine(line: MeasuredLine, measuredWidth: number):
   { status: 'accepted' } | { status: 'corrected'; gaps: MeasuredLine['gaps'] } | { status: 'replan' } {
+  // A forced line overflows the measure on purpose: the browser wraps or clips it, so
+  // its rendered width says nothing about the plan and must never be fed back into it.
+  if (line.breakReason === 'forced') return { status: 'accepted' }
   if (!Number.isFinite(measuredWidth) || measuredWidth <= 0) return { status: 'replan' }
   if (line.breakReason === 'paragraph-end' || line.breakReason === 'spacing-limit') return measuredWidth <= line.targetWidth + .5 ? { status: 'accepted' } : { status: 'replan' }
   const delta = line.targetWidth - measuredWidth

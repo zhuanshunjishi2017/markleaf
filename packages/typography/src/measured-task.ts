@@ -145,6 +145,23 @@ export function createMeasuredPlanningTask(input: MeasuredPlanningInput): Measur
     measuredOnly = true
     return yield* search()
   }
+  /** The single unbreakable token starting at `at`, when there is one: `true` when a
+   * line cannot hold both the content up to `at` and that token, `false` when it can,
+   * `undefined` when the token's own edge is not measured yet (its request is handed to
+   * `request`). `lead` is the natural width of the line that would end at `at`. */
+  function tokenForcesShortLine(at: number, lead: number, request: (r: LineRequest) => void): boolean | undefined {
+    let low = 0, high = opportunities.length
+    while (low < high) { const mid = (low + high) >>> 1; if (opportunities[mid]!.at <= at) low = mid + 1; else high = mid }
+    const to = opportunities[low]?.at
+    if (to === undefined || !isUnbreakableLine(opportunities, at, to)) return false
+    let contentTo = to
+    while (contentTo > at && s.text[contentTo - 1] === ' ') contentTo--
+    const key = typographyLineKey(at, to, contentTo)
+    const measured = measurements.get(key)
+    if (measured !== undefined) return lead + measured.naturalWidth > s.width
+    if (!input.excludedEdges.has(key)) request({ from: at, to, contentTo, key })
+    return undefined
+  }
   function* search(): Generator<void, PlanningResult> {
     if (!(s.width > 0) || !Number.isFinite(s.width)) return { status: 'fallback', reason: 'measurement-mismatch' }
     if (!prepared) yield* prepare()
@@ -179,11 +196,17 @@ export function createMeasuredPlanningTask(input: MeasuredPlanningInput): Measur
         const forced = forcePass && delta < -.5 && naturalWidth > s.width && isUnbreakableLine(opportunities, from, contentTo)
         if ((final || input.mode === 'natural') && delta < -.5 && !forced) { dispute(); continue }
         const allocation = allocateGaps(selected, final || input.mode === 'natural' || Math.abs(delta) <= .5 ? 0 : delta)
-        if (!allocation.feasible && !forced) { missedCapacity = true; dispute(); continue }
+        let released = false
+        if (forcePass && !final && !allocation.feasible && (delta > .5 || selected.length === 0)) {
+          const forced_ = tokenForcesShortLine(end.at, naturalWidth, r => { if (disputed.size < 257) disputed.set(r.key, r) })
+          if (forced_ === undefined) continue
+          released = forced_
+        }
+        if (!allocation.feasible && !forced && !released) { missedCapacity = true; dispute(); continue }
         // Keep the stretch cost in path selection so a naturally fuller legal
         // line still wins. An excessively loose selected line alone gets its
         // natural gaps; neighbors retain their justified allocations.
-        const spacingLimited = !final && !forced && input.mode === 'justified' && delta > .5 && allocation.feasible && allocation.gaps.some((gap, i) => {
+        const spacingLimited = !final && !forced && !released && input.mode === 'justified' && delta > .5 && allocation.feasible && allocation.gaps.some((gap, i) => {
           const slot = selected[i]!
           if (slot.kind !== 'word-space') return false
           const run = s.runs.find(r => r.from <= slot.owner.from && r.to > slot.owner.from)
@@ -194,7 +217,7 @@ export function createMeasuredPlanningTask(input: MeasuredPlanningInput): Measur
         // A line that misses the measure is charged by how far it is off, relative to the measure.
         const cost = final ? 0 : 10000 + (input.mode === 'natural' || !allocation.feasible ? 10000 * (delta / s.width) ** 2 : 100 * allocation.cost) + end.preferenceCost
         if (!best || previous.cost + cost < best.cost) best = { cost: previous.cost + cost, previous,
-          line: { ...request, naturalWidth, targetWidth: s.width, slots: selected, gaps, cost, breakReason: final ? 'paragraph-end' : forced && !allocation.feasible ? 'forced' : spacingLimited ? 'spacing-limit' : 'optimal' } }
+          line: { ...request, naturalWidth, targetWidth: s.width, slots: selected, gaps, cost, breakReason: final ? 'paragraph-end' : !allocation.feasible ? (forced ? 'forced' : 'spacing-limit') : spacingLimited ? 'spacing-limit' : 'optimal' } }
       }
       if (best) paths.set(end.at, best)
     }
@@ -263,7 +286,10 @@ export function createMeasuredPlanningTask(input: MeasuredPlanningInput): Measur
       }
       waiting = undefined
       measuredOnly = finalize
-      forcePass = false
+      // A rescan with more widths keeps the forced pass it was in: the measurements the
+      // pass asked for come back a few at a time, and each one lets it get further.
+      // Only a finalized replan starts over from the strict pass.
+      if (finalize) forcePass = false
       terminal = undefined
       iterator.return({ status: 'fallback', reason: 'stale' })
       iterator = startSearch()

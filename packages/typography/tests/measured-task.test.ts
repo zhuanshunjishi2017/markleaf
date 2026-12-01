@@ -196,12 +196,24 @@ describe('a token wider than the measure', () => {
       expect(result.plan.lines.map(l => [text.slice(l.from, l.contentTo), l.breakReason])).toEqual(expected)
     }
   })
-  it('stillFailsWhenAShortWordBesideItCannotFillItsLine', () => {
-    // "alpha" alone is 54px short of the measure and has no gap to stretch. It is
-    // not over-wide, so it is not forced: the paragraph falls back as before.
-    // A short word only keeps a line when a feasible neighbour takes the rest.
-    const result = solveEnglish(`alpha ${url} gamma`, url)
-    expect(result.status).toBe('fallback')
+  it('letsTheShortWordBeforeItStayShortInsteadOfFailing', () => {
+    // "alpha" alone is 54px short of the measure and has no gap to stretch. The
+    // token after it cannot be added to its line either, so the line stays short
+    // on purpose instead of failing the paragraph.
+    const text = `alpha ${url} gamma`
+    const result = solveEnglish(text, url)
+    expect(result.status).toBe('planned')
+    if (result.status !== 'planned') throw Error('a short word before an over-wide token must not fail the paragraph')
+    expect(result.plan.lines.map(l => [text.slice(l.from, l.contentTo).slice(0, 12), l.breakReason, l.naturalWidth]))
+      .toEqual([['alpha', 'spacing-limit', 50], [url.slice(0, 12), 'forced', 160], ['gamma', 'paragraph-end', 50]])
+    expect(result.plan.lines[0]!.gaps.every(g => g.adjustment === 0)).toBe(true)
+  })
+  it('keepsAShortLineShortOnlyWhenTheNextTokenCannotBeAddedToIt', () => {
+    // "alpha beta" fits on one line: nothing stays short, nothing is forced.
+    const result = solveEnglish('alpha beta', '«none»')
+    expect(result.status).toBe('planned')
+    if (result.status !== 'planned') throw Error('an ordinary two-word paragraph must still plan')
+    expect(result.plan.lines.map(l => [l.from, l.contentTo, l.breakReason])).toEqual([[0, 10, 'paragraph-end']])
   })
   it('neverChoosesAForcedLineWhileAFeasibleOneExists', () => {
     // No over-wide token here: the ordinary two-lines solution must be unchanged.

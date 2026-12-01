@@ -1226,6 +1226,15 @@ body.markleaf-theme-dark .markleaf-formula-symbol-separator {
   text-autospace: no-autospace;
 }
 .markleaf-typography-v2 .markleaf-cjk-autospace-widget { display: none !important; }
+/* A forced line holds a token wider than the measure. The paragraph's
+   white-space: pre keeps it on one line, where it would run past the measure and
+   stretch the paragraph. Let the browser wrap inside that one token instead; the
+   engine does not verify a forced line against the measure. */
+[data-markleaf-typography-line-overflow="token"] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
 .markleaf-typography-quality-fallback {
   text-align: left;
   text-align-last: auto;
