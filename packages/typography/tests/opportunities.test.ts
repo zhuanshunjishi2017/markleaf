@@ -1,7 +1,27 @@
 import { describe, expect, it } from 'vitest'
-import { collectBreakOpportunities, graphemeOffsets, supportsTypographyText } from '../src/opportunities'
+import { collectBreakOpportunities, graphemeOffsets, isUnbreakableLine, supportsTypographyText } from '../src/opportunities'
 
 describe('UTF-16 break opportunities', () => {
+  it('recognizesALineThatIsASingleUnbreakableToken', () => {
+    const ends = collectBreakOpportunities('alpha supercalifragilistic beta')
+    // A whole word: no opportunity strictly inside.
+    for (const [from, to] of [[0, 5], [6, 26], [27, 31]]) expect(isUnbreakableLine(ends, from!, to!)).toBe(true)
+    // Two words, or a word plus its trailing space, have an interior boundary.
+    expect(isUnbreakableLine(ends, 0, 11)).toBe(false)
+    expect(isUnbreakableLine(ends, 0, 26)).toBe(false)
+    expect(isUnbreakableLine(ends, 6, 31)).toBe(false)
+    // Empty ranges never count.
+    expect(isUnbreakableLine(ends, 5, 5)).toBe(false)
+  })
+  it('treatsAResourceTokenAsOneUnitWhileCjkBreaksFreely', () => {
+    // A URL is one token even though it contains punctuation.
+    const url = collectBreakOpportunities('see https://example.com/a/b then')
+    expect(isUnbreakableLine(url, 4, 27)).toBe(true)
+    // CJK characters break between each other.
+    const cjk = collectBreakOpportunities('中文English')
+    expect(isUnbreakableLine(cjk, 0, 2)).toBe(false)
+    expect(isUnbreakableLine(cjk, 2, 9)).toBe(true)
+  })
   it('keepsStraightDoubleQuotesAttachedToTheirEnglishContent', () => {
     for (const text of ['"global optimal line breaking", next', 'say ("alpha beta") then "gamma delta".', 'a 6" mark']) {
       const ends = collectBreakOpportunities(text).map(b => b.at)

@@ -150,3 +150,65 @@ describe('resumable measured planning', () => {
     expect(task.step({ ...checkpoint, isCancelled: () => false })).toEqual({ status: 'cancelled' })
   })
 })
+
+/** English text at 10px per letter and 4px per space; `wide` measures 160px, wider than the 104px measure. */
+function solveEnglish(text: string, wide: string) {
+  const snap: ParagraphSnapshot = { ...snapshot, text, width: 104, language: 'en',
+    graphemeOffsets: [...Array(text.length + 1).keys()], runs: [{ from: 0, to: text.length, styleKey: 's', css: { 'font-size': '16px' } }] }
+  const slots = candidateGapSlots(snap, new Map([...text.matchAll(/ /g)].map(m => [m.index, 4])))
+  const task = createMeasuredPlanningTask({ snapshot: snap, slots, measurements: new Map(), excludedEdges: new Set(), mode: 'justified', measurementStrategy: 'reachable' })
+  const work = createLayoutWork(() => 0)
+  for (let guard = 0; guard < 2000; guard++) {
+    const result = task.step({ work, shouldYield: () => false, isCancelled: () => false })
+    if (result.status === 'yielded') continue
+    if (result.status === 'needs-measurement') {
+      task.supplyMeasurements(result.requests.map(r => ({ key: r.key, naturalWidth:
+        text.slice(r.from, r.contentTo).split(' ').reduce((n, w) => n + (w === wide ? 160 : w.length * 10), 0) * 1
+        + (text.slice(r.from, r.contentTo).match(/ /g)?.length ?? 0) * 4 })))
+      continue
+    }
+    task.dispose()
+    return result
+  }
+  throw Error('task never terminated')
+}
+
+describe('a token wider than the measure', () => {
+  const url = 'https://example.com/a/very/long/path/that/keeps/going/forever/and/ever'
+  it('takesALineOfItsOwnAndLetsTheRestOfTheParagraphJustify', () => {
+    const text = `alpha beta supercalifragilistic gamma delta`
+    const result = solveEnglish(text, 'supercalifragilistic')
+    expect(result.status).toBe('planned')
+    if (result.status !== 'planned') throw Error('an over-wide word must not fail the paragraph')
+    expect(result.plan.lines.map(l => [text.slice(l.from, l.contentTo), l.breakReason, l.naturalWidth]))
+      .toEqual([['alpha beta', 'optimal', 94], ['supercalifragilistic', 'forced', 160], ['gamma delta', 'paragraph-end', 104]])
+    // The forced line keeps its natural spacing: nothing is squeezed to make it fit.
+    expect(result.plan.lines[1]!.gaps.every(g => g.adjustment === 0)).toBe(true)
+  })
+  it('alsoTakesALineWhenItIsFirstOrLast', () => {
+    for (const [text, expected] of [
+      ['supercalifragilistic alpha beta gamma delta', [['supercalifragilistic', 'forced'], ['alpha beta', 'optimal'], ['gamma delta', 'paragraph-end']]],
+      ['alpha beta gamma delta supercalifragilistic', [['alpha beta', 'optimal'], ['gamma delta', 'optimal'], ['supercalifragilistic', 'paragraph-end']]],
+    ] as const) {
+      const result = solveEnglish(text, 'supercalifragilistic')
+      expect(result.status).toBe('planned')
+      if (result.status !== 'planned') throw Error('an over-wide word must not fail the paragraph')
+      expect(result.plan.lines.map(l => [text.slice(l.from, l.contentTo), l.breakReason])).toEqual(expected)
+    }
+  })
+  it('stillFailsWhenAShortWordBesideItCannotFillItsLine', () => {
+    // "alpha" alone is 54px short of the measure and has no gap to stretch. It is
+    // not over-wide, so it is not forced: the paragraph falls back as before.
+    // A short word only keeps a line when a feasible neighbour takes the rest.
+    const result = solveEnglish(`alpha ${url} gamma`, url)
+    expect(result.status).toBe('fallback')
+  })
+  it('neverChoosesAForcedLineWhileAFeasibleOneExists', () => {
+    // No over-wide token here: the ordinary two-lines solution must be unchanged.
+    const result = solveEnglish('alpha beta gamma delta', '«none»')
+    expect(result.status).toBe('planned')
+    if (result.status !== 'planned') throw Error('an ordinary paragraph must still plan')
+    expect(result.plan.lines.map(l => [l.from, l.contentTo, l.breakReason])).toEqual([[0, 10, 'optimal'], [11, 22, 'paragraph-end']])
+    expect(result.plan.lines[0]!.gaps.map(g => g.adjustment)).toEqual([10])
+  })
+})

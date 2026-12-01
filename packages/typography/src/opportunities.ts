@@ -71,3 +71,18 @@ export function collectBreakOpportunities(text: string): readonly BreakOpportuni
   while (!next.done) next = task.next()
   return next.value
 }
+
+/** True when no break opportunity lies strictly inside (from, contentTo), so
+ * the line is one unbreakable token. Such a line may overflow the measure: an
+ * over-wide token gets a line of its own instead of failing the paragraph. */
+export function isUnbreakableLine(opportunities: readonly BreakOpportunity[], from: number, contentTo: number): boolean {
+  if (contentTo <= from) return false
+  let low = 0, high = opportunities.length
+  while (low < high) {
+    const mid = (low + high) >>> 1
+    if (opportunities[mid]!.at <= from) low = mid + 1
+    else high = mid
+  }
+  const next = opportunities[low]
+  return next === undefined || next.at >= contentTo
+}

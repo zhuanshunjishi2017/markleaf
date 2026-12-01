@@ -2,7 +2,7 @@ import type { GapSlot, LineMeasurement, LineRequest, MeasuredLine, MeasuredPlan,
 import type { PlanningResult } from './measured-plan'
 import { typographyLineKey } from './measured-plan'
 import { typographyWorkLimits, type LayoutCheckpoint } from './layout-work'
-import { prepareBreakOpportunities, graphemeOffsets, type BreakOpportunity } from './opportunities'
+import { prepareBreakOpportunities, graphemeOffsets, isUnbreakableLine, type BreakOpportunity } from './opportunities'
 import { allocateGaps, typographySpacingRules } from './spacing'
 
 export type MeasuredPlanningInput = {
@@ -26,6 +26,8 @@ export function createMeasuredPlanningTask(input: MeasuredPlanningInput): Measur
   let checkpoint: LayoutCheckpoint
   let terminal: PlanningResult | undefined
   let measuredOnly = false
+  /** Set for the second search, which lets an over-wide token overflow the measure. */
+  let forcePass = false
   let waiting: readonly LineRequest[] | undefined
   const slotIndex: Array<{ slot: GapSlot; order: number }> = []
   function* prepare(): Generator<void, void> {
@@ -133,9 +135,13 @@ export function createMeasuredPlanningTask(input: MeasuredPlanningInput): Measur
       dead.add(from)
       return false
     }
-    if (!(yield* visit(0))) return { status: 'fallback', reason: budgetExceeded ? 'budget-exceeded' : missedCapacity ? 'capacity-exceeded' : 'no-legal-break' }
+    yield* visit(0)
+    if (budgetExceeded) return { status: 'fallback', reason: 'budget-exceeded' }
     // Use the existing cost model to choose the best path in the graph actually
     // acquired, not the first DFS parent. This is not a global-optimum claim.
+    // The search also runs when acquisition did not reach the end: if it fails
+    // too, it reports the same reason, and it is the search that decides whether
+    // an over-wide token gets a line of its own.
     measuredOnly = true
     return yield* search()
   }
@@ -158,29 +164,37 @@ export function createMeasuredPlanningTask(input: MeasuredPlanningInput): Measur
         if (input.excludedEdges.has(key)) continue
         const request = { from, to: end.at, contentTo, key }
         const measured = measurements.get(key)
-        if (measuredOnly && !measured) continue
+        // In the forced pass an over-wide token opens edges acquisition never
+        // reached, so an unmeasured edge becomes a request instead of a dead end.
+        if (measuredOnly && !measured && !forcePass) continue
         const selected = lineSlots(from, contentTo)
         const naturalWidth = measured?.naturalWidth ?? (prefix.get(contentTo)! - prefix.get(from)! + selected.reduce((n, x) => n + (x.edge === 'space' ? 0 : x.natural), 0))
         if (!Number.isFinite(naturalWidth) || naturalWidth < 0) continue
         const final = end.at === s.text.length, delta = s.width - naturalWidth
         const dispute = () => { if (!measured && disputed.size < 257) disputed.set(key, request) }
-        if ((final || input.mode === 'natural') && delta < -.5) { dispute(); continue }
+        // Second pass only: a token wider than the measure cannot be made to fit
+        // by any gap. It takes a line of its own at its natural width, overflowing,
+        // charged by how far it overflows. The first pass runs without this so that
+        // a feasible solution, when one exists, is never traded for an overfull line.
+        const forced = forcePass && delta < -.5 && naturalWidth > s.width && isUnbreakableLine(opportunities, from, contentTo)
+        if ((final || input.mode === 'natural') && delta < -.5 && !forced) { dispute(); continue }
         const allocation = allocateGaps(selected, final || input.mode === 'natural' || Math.abs(delta) <= .5 ? 0 : delta)
-        if (!allocation.feasible) { missedCapacity = true; dispute(); continue }
+        if (!allocation.feasible && !forced) { missedCapacity = true; dispute(); continue }
         // Keep the stretch cost in path selection so a naturally fuller legal
         // line still wins. An excessively loose selected line alone gets its
         // natural gaps; neighbors retain their justified allocations.
-        const spacingLimited = !final && input.mode === 'justified' && delta > .5 && allocation.gaps.some((gap, i) => {
+        const spacingLimited = !final && !forced && input.mode === 'justified' && delta > .5 && allocation.feasible && allocation.gaps.some((gap, i) => {
           const slot = selected[i]!
           if (slot.kind !== 'word-space') return false
           const run = s.runs.find(r => r.from <= slot.owner.from && r.to > slot.owner.from)
           const size = parseFloat(run?.css['font-size'] ?? '') || 16
           return gap.width > Math.max(slot.natural, typographySpacingRules.wordSpace.maxReadableEm * size)
         })
-        const gaps = spacingLimited ? selected.map(slot => ({ slotId: slot.id, width: slot.natural, adjustment: 0 })) : allocation.gaps
-        const cost = final ? 0 : 10000 + (input.mode === 'natural' ? 10000 * (delta / s.width) ** 2 : 100 * allocation.cost) + end.preferenceCost
+        const gaps = spacingLimited || !allocation.feasible ? selected.map(slot => ({ slotId: slot.id, width: slot.natural, adjustment: 0 })) : allocation.gaps
+        // A line that misses the measure is charged by how far it is off, relative to the measure.
+        const cost = final ? 0 : 10000 + (input.mode === 'natural' || !allocation.feasible ? 10000 * (delta / s.width) ** 2 : 100 * allocation.cost) + end.preferenceCost
         if (!best || previous.cost + cost < best.cost) best = { cost: previous.cost + cost, previous,
-          line: { ...request, naturalWidth, targetWidth: s.width, slots: selected, gaps, cost, breakReason: final ? 'paragraph-end' : spacingLimited ? 'spacing-limit' : 'optimal' } }
+          line: { ...request, naturalWidth, targetWidth: s.width, slots: selected, gaps, cost, breakReason: final ? 'paragraph-end' : forced && !allocation.feasible ? 'forced' : spacingLimited ? 'spacing-limit' : 'optimal' } }
       }
       if (best) paths.set(end.at, best)
     }
@@ -227,7 +241,16 @@ export function createMeasuredPlanningTask(input: MeasuredPlanningInput): Measur
         if (next.shouldYield()) return { status: 'yielded' }
         if (waiting) return { status: 'needs-measurement', requests: waiting }
         const result = iterator.next()
-        if (result.done) return terminal = result.value
+        if (result.done) {
+          // Like TeX's final pass: only when the strict search cannot fit the
+          // paragraph at all does an over-wide token get a line of its own.
+          if (!forcePass && measuredOnly && result.value.status === 'fallback' && result.value.reason === 'capacity-exceeded') {
+            forcePass = true
+            iterator = search()
+            continue
+          }
+          return terminal = result.value
+        }
         if (result.value) return { status: 'needs-measurement', requests: waiting = result.value }
       }
       return { status: 'yielded' }
@@ -240,6 +263,7 @@ export function createMeasuredPlanningTask(input: MeasuredPlanningInput): Measur
       }
       waiting = undefined
       measuredOnly = finalize
+      forcePass = false
       terminal = undefined
       iterator.return({ status: 'fallback', reason: 'stale' })
       iterator = startSearch()
