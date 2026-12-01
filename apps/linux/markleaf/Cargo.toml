@@ -32,5 +32,6 @@ log = "0.4"
 env_logger = "0.11"
 gdk = { workspace = true }
 graphene = { workspace = true }
+jpeg-encoder = { workspace = true }
 
 [dev-dependencies]

@@ -283,6 +283,13 @@ pub const PRINT_FRIENDLY_CSS: &str = ":root {
   --scrollbar-active: #636363;
 }";
 
+/// 隐藏滚动条但保留滚动范围(长图快照按文档高度取整页,滚动条会占掉一截宽度)。
+pub const HIDDEN_SCROLLBARS_CSS: &str = "::-webkit-scrollbar { width: 0 !important; height: 0 !important; }\nhtml { scrollbar-width: none; }";
+
+/// 长图文档宽度与视口无关:内核导出页的宽度是 max-width + 112px,这里给 html 同样的
+/// 最小宽度,离屏视图再窄(渲染位的宽度分配不可靠)也按内容宽度出图。
+pub const IMAGE_DOCUMENT_WIDTH_CSS: &str = "html { min-width: calc(var(--ml-max-width) + 112px); }";
+
 /// 强制打印背景色与背景图(WebKit 打印默认不输出)。
 pub const PRINT_BACKGROUNDS_CSS: &str =
     "*, *::before, *::after { -webkit-print-color-adjust: exact; print-color-adjust: exact; }";
