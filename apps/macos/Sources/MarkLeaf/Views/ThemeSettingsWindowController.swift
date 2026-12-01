@@ -39,6 +39,12 @@ final class ThemeSettingsWindowController: NSWindowController, NSWindowDelegate,
     private let openThemeFolderButton = NSButton(title: L10n.t("打开主题文件夹…"), target: nil, action: nil)
     private let fontsButton = NSButton(title: L10n.t("安装可选字体…"), target: nil, action: nil)
     private var isRefreshing = false
+    /// 表格渲染内容快照：内容未变时不重载表格，保留列表的滚动位置。
+    private var themeTableContent: ThemeTableContent?
+    private var styleTableContent: StyleTableContent?
+    /// 各表格当前显示的选中行；选中项被外部改动时才重新滚动定位。
+    private var revealedThemeRow: Int?
+    private var revealedStyleRow: Int?
 
     init(
         sessionProvider: @escaping () -> (any ThemeSettingsSession)?,
@@ -75,20 +81,49 @@ final class ThemeSettingsWindowController: NSWindowController, NSWindowDelegate,
     }
 
     override func showWindow(_ sender: Any?) {
-        refresh()
+        // 打开窗口时把当前生效的主题滚到可视区；之后的刷新不再主动定位。
+        refresh(revealSelection: true)
         super.showWindow(sender)
         window?.makeFirstResponder(segmentedControl.selectedSegment == 0 ? themeTable : styleTable)
     }
 
-    func refresh() {
+    /// 刷新数据与控件状态。`revealSelection` 为 true 时把当前选中项滚到可视区
+    /// （打开窗口）；其余刷新只在选中项被外部改动时定位。
+    func refresh(revealSelection: Bool = false) {
         guard !isRefreshing else { return }
         isRefreshing = true
         defer { isRefreshing = false }
         model.refresh()
-        themeTable.reloadData()
-        styleTable.reloadData()
+        // 行视图只依赖列表内容与界面语言，不依赖当前选中项：内容未变时不重载
+        // 表格。本方法由窗口焦点变化、点选主题等高频触发，每次重载并定位会把
+        // 列表滚走。
+        let nextThemeContent = ThemeTableContent(
+            model,
+            appearance: window?.effectiveAppearance.name.rawValue ?? ""
+        )
+        let nextStyleContent = StyleTableContent(
+            styles: model.styles.map(StyleSnapshot.init),
+            missingPackIDs: styleBadgeSignature(),
+            language: nextThemeContent.language
+        )
+        if nextThemeContent != themeTableContent {
+            themeTableContent = nextThemeContent
+            themeTable.reloadData()
+        }
+        if nextStyleContent != styleTableContent {
+            styleTableContent = nextStyleContent
+            styleTable.reloadData()
+        }
         select(table: themeTable, index: model.selectedThemeRow)
         select(table: styleTable, index: model.selectedStyleIndex)
+        revealSelectionIfNeeded(
+            table: themeTable, row: model.selectedThemeRow,
+            revealed: &revealedThemeRow, force: revealSelection
+        )
+        revealSelectionIfNeeded(
+            table: styleTable, row: model.selectedStyleIndex,
+            revealed: &revealedStyleRow, force: revealSelection
+        )
         followCheck.state = model.followsSystem ? .on : .off
         rebuildPopup(lightThemePopup, themes: model.lightThemes, selected: model.selectedLightDefaultIndex)
         rebuildPopup(darkThemePopup, themes: model.darkThemes, selected: model.selectedDarkDefaultIndex)
@@ -253,9 +288,38 @@ final class ThemeSettingsWindowController: NSWindowController, NSWindowDelegate,
         return scroll
     }
 
+    /// 只同步选中行，不改变滚动位置。
     private func select(table: NSTableView, index: Int?) {
         table.selectRowIndexes(index.map { IndexSet(integer: $0) } ?? [], byExtendingSelection: false)
-        if let index { table.scrollRowToVisible(index) }
+    }
+
+    /// 选中项与上次显示的一致时不动滚动位置：用户点选或用键盘移动到的行本就在
+    /// 可视区（表格自己会保证），窗口焦点变化等刷新不得让列表跳动。选中行已经
+    /// 完整可见时同样不滚动，只有它落在可视区之外才定位。
+    private func revealSelectionIfNeeded(
+        table: NSTableView, row: Int?, revealed: inout Int?, force: Bool
+    ) {
+        defer { revealed = row }
+        guard force || row != revealed, let row else { return }
+        // 已完整落在滚动视口内的行不再调用 scrollRowToVisible：系统并不保证它是
+        // 空操作（实测会附带边距微调），可见即不动。按视口而不是 visibleRect
+        // 判断：隐藏的另一页表格 visibleRect 为零，但它的滚动位置同样该保留。
+        guard let viewport = table.enclosingScrollView?.contentView.bounds,
+              !viewport.contains(table.rect(ofRow: row)) else { return }
+        table.scrollRowToVisible(row)
+    }
+
+    /// 每个排版样式行缺的字体包 id（徽标依据）。本次刷新共用一份安装状态，
+    /// 避免逐行重复探测。
+    private func styleBadgeSignature() -> [[String]] {
+        if let missingPacksProvider {
+            return model.styles.map { missingPacksProvider($0.id).map(\.id) }
+        }
+        let packs = OptionalFontCatalog.packs
+        let statuses = packs.map(fontInstaller.status(for:))
+        return model.styles.map { style in
+            CurrentStyleFontNotice.missingPacks(styleID: style.id, packs: packs, statuses: statuses).map(\.id)
+        }
     }
 
     private func rebuildPopup(_ popup: NSPopUpButton, themes: [ColorThemeInfo], selected: Int?) {
@@ -449,8 +513,11 @@ final class ThemeSettingsWindowController: NSWindowController, NSWindowDelegate,
         if table === themeTable {
             guard let index = model.themeIndex(atRow: table.selectedRow) else { return }
             model.selectTheme(at: index)
+            // 用户刚点选的行就在指针下：把选中变化记为“已显示”，刷新不滚动。
+            revealedThemeRow = model.selectedThemeRow
         } else {
             model.selectStyle(at: table.selectedRow)
+            revealedStyleRow = model.selectedStyleIndex
         }
         refresh()
     }
@@ -487,6 +554,54 @@ private final class ThemeSettingsTableView: NSTableView {
             return
         }
         super.keyDown(with: event)
+    }
+}
+
+/// 颜色主题表格的渲染内容快照：行视图（色块、名称、分组标题）只依赖这些字段、
+/// 界面语言与系统外观（色块边框色），不依赖当前选中项。
+private struct ThemeTableContent: Equatable {
+    let rows: [ColorThemeRow]
+    let themes: [ColorThemeSnapshot]
+    let language: String
+    let appearance: String
+
+    init(_ model: ThemeSettingsModel, appearance: String) {
+        rows = model.colorRows
+        themes = model.themes.map(ColorThemeSnapshot.init)
+        language = SettingsService.shared.settings.displayLanguage
+        self.appearance = appearance
+    }
+}
+
+private struct ColorThemeSnapshot: Equatable {
+    let id: String
+    let displayName: String
+    let css: String
+    let isDark: Bool
+
+    init(_ theme: ColorThemeInfo) {
+        id = theme.id
+        displayName = theme.displayName
+        css = theme.css
+        isDark = theme.isDark
+    }
+}
+
+/// 排版样式表格的渲染内容快照：名称、每行的缺字体徽标（随字体安装状态变化）
+/// 与界面语言。
+private struct StyleTableContent: Equatable {
+    let styles: [StyleSnapshot]
+    let missingPackIDs: [[String]]
+    let language: String
+}
+
+private struct StyleSnapshot: Equatable {
+    let id: String
+    let displayName: String
+
+    init(_ style: StyleDefinition) {
+        id = style.id
+        displayName = style.displayName
     }
 }
 

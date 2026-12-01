@@ -25,6 +25,30 @@ init_match = __import__('re').search(
 )
 assert init_match and 'reloadStyleCatalog()' in init_match.group('body'), \
     'EditorSession must preload styles before the web editor ready event'
+# 重新挂载样式目录不得把当前主题/样式先重置成默认值再恢复：currentThemeId 的
+# didSet 会同步刷新主题设置窗口，中间那一拍的默认主题会把列表滚走（点选主题后
+# 点击行“瞬移”到可视区边缘）。默认值只能用于首次挂载和已失效的选择。
+attach_match = __import__('re').search(
+    r'func attachStyleManager\(_ manager: StyleManager\?\) \{(?P<body>.*?)\n    \}',
+    editor,
+    __import__('re').S,
+)
+assert attach_match, 'attachStyleManager missing'
+attach_body = attach_match.group('body')
+seed_guard = attach_body.find('guard !isFirstAttach else {')
+assert seed_guard != -1, 're-attaching the style catalog must keep the current selection'
+seed_block = attach_body[seed_guard:]
+seed_block = seed_block[:seed_block.find('return')]
+assert 'currentStyleId = manager.defaultStyleId' in seed_block \
+    and 'currentThemeId = manager.defaultThemeId' in seed_block, \
+    'the first attach must seed the selection from the catalog defaults'
+assert attach_body.find('currentStyleId = manager.defaultStyleId') > seed_guard \
+    and attach_body.find('currentThemeId = manager.defaultThemeId') > seed_guard, \
+    'catalog defaults must not be applied before the first-attach guard'
+# 列表只在选中行落在滚动视口之外时才滚动定位。
+assert 'guard let viewport = table.enclosingScrollView?.contentView.bounds,' in settings \
+    and '!viewport.contains(table.rect(ofRow: row)) else { return }' in settings, \
+    'theme lists must not scroll for a selection already inside the viewport'
 assert 'CurrentStyleFontNotice.missingPacks' in window
 assert 'currentStyleProvider' in window and 'refreshCurrentStyleNotice()' in window
 assert 'refreshThemeSettings()' in (root/'Views/EditorWindowController.swift').read_text()

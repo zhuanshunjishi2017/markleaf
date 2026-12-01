@@ -2,7 +2,8 @@ import AppKit
 import Foundation
 final class SettingsService {
     static let shared = SettingsService()
-    struct Settings { var displayLanguage = "zh-Hans" }
+    // CompactOverlayScrollView 读取自动隐藏滚动条偏好。
+    struct Settings { var displayLanguage = "zh-Hans"; var autoHideScrollbars = true }
     var settings = Settings()
 }
 func expect(_ value: @autoclosure () -> Bool, _ message: String) { if !value() { fputs("FAIL: \(message)\n", stderr); exit(1) } }
@@ -96,6 +97,105 @@ expect(
 )
 badge?.performClick(nil)
 expect(optionalFontsRequested, "badge opens the optional fonts window")
+
+// 点选主题/样式只切换选中：不重载表格、不改变列表的滚动位置。窗口焦点变化等
+// 高频刷新同样不得让列表跳动；只有打开窗口或选中项被外部改动时才滚动定位。
+do {
+    let scrollSession = Session()
+    scrollSession.colorThemes = (0..<40).map {
+        ColorThemeInfo(id: "colors-scroll-\($0)", displayName: "主题 \($0)", css: "", isDark: $0.isMultiple(of: 2))
+    }
+    scrollSession.styles = (0..<30).map { StyleDefinition(id: "style-\($0)", displayName: "样式 \($0)", css: "", dependsOn: nil) }
+    let scrollController = ThemeSettingsWindowController(sessionProvider: { scrollSession }, onOptionalFonts: {})
+    let scrollWindow = scrollController.window!
+    scrollWindow.setContentSize(NSSize(width: 700, height: 420))
+    scrollController.refresh()
+    scrollWindow.contentView!.layoutSubtreeIfNeeded()
+    let scrollTables = descendants(scrollWindow.contentView!).compactMap { $0 as? NSTableView }
+    let scrollColors = scrollTables.first { $0.identifier?.rawValue == "theme-colors" }!
+    let scrollStyles = scrollTables.first { $0.identifier?.rawValue == "theme-styles" }!
+    for table in [scrollColors, scrollStyles] { table.enclosingScrollView!.tile() }
+
+    func themeID(atRow row: Int, in session: Session) -> String? {
+        let rows = ThemeSettingsModel.colorRows(
+            light: session.colorThemes.filter { !$0.isDark },
+            dark: session.colorThemes.filter(\.isDark),
+            themes: session.colorThemes
+        )
+        guard case .theme(let index)? = rows.indices.contains(row) ? rows[row] : nil else { return nil }
+        return session.colorThemes[index].id
+    }
+    func scrollToBottom(_ table: NSTableView) -> NSPoint {
+        let scrollView = table.enclosingScrollView!
+        let maxOffset = max(0, table.frame.height - scrollView.contentView.bounds.height)
+        scrollView.contentView.scroll(to: NSPoint(x: 0, y: maxOffset))
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+        return scrollView.contentView.bounds.origin
+    }
+    // 完整落在滚动视口内的行：对这些行定位滚动才是“不该动”的。按视口而不是
+    // visibleRect 计算——排版页此刻隐藏，它的 visibleRect 为零。
+    func fullyVisibleRows(_ table: NSTableView) -> [Int] {
+        let viewport = table.enclosingScrollView!.contentView.bounds
+        return (0..<table.numberOfRows).filter { viewport.contains(table.rect(ofRow: $0)) }
+    }
+
+    let colorsScrolled = scrollToBottom(scrollColors)
+    expect(colorsScrolled.y > 200, "color fixture must be long enough to scroll")
+    // 点击视口中部的一个完整可见主题行：主题立即应用，滚动位置不变。（点最后一行
+    // 区分不了“没动”和“滚走后又拉回”。）
+    let visibleThemeRows = fullyVisibleRows(scrollColors)
+    expect(visibleThemeRows.count >= 3, "color fixture must show several complete rows")
+    let clickedThemeRow = visibleThemeRows[visibleThemeRows.count / 2]
+    expect(scrollSession.currentThemeId != themeID(atRow: clickedThemeRow, in: scrollSession), "clicked theme must differ from the current one")
+    scrollColors.selectRowIndexes(IndexSet(integer: clickedThemeRow), byExtendingSelection: false)
+    expect(scrollSession.currentThemeId == themeID(atRow: clickedThemeRow, in: scrollSession), "clicking a visible theme applies it")
+    expect(scrollColors.enclosingScrollView!.contentView.bounds.origin == colorsScrolled, "clicking a theme must not change the scroll position")
+    // 会话的当前主题短暂指向另一个可见行又恢复（样式目录重新加载期间的中间态）：
+    // 两者都在可视区内，列表不得移动。
+    let flickerRow = visibleThemeRows.first { $0 != clickedThemeRow }!
+    scrollSession.currentThemeId = themeID(atRow: flickerRow, in: scrollSession)
+    scrollController.refresh()
+    expect(scrollColors.enclosingScrollView!.contentView.bounds.origin == colorsScrolled, "a visible selection flicker must not move the list")
+    scrollSession.currentThemeId = themeID(atRow: clickedThemeRow, in: scrollSession)
+    scrollController.refresh()
+    expect(scrollColors.selectedRow == clickedThemeRow, "selection returns to the clicked theme")
+    expect(scrollColors.enclosingScrollView!.contentView.bounds.origin == colorsScrolled, "the list must stay put after the flicker")
+    // 点选排版样式同样不改变样式列表的滚动位置。
+    let stylesScrolled = scrollToBottom(scrollStyles)
+    expect(stylesScrolled.y > 200, "style fixture must be long enough to scroll")
+    let visibleStyleRows = fullyVisibleRows(scrollStyles)
+    expect(visibleStyleRows.count >= 3, "style fixture must show several complete rows")
+    let clickedStyleRow = visibleStyleRows[visibleStyleRows.count / 2]
+    scrollStyles.selectRowIndexes(IndexSet(integer: clickedStyleRow), byExtendingSelection: false)
+    expect(scrollSession.currentStyleId == "style-\(clickedStyleRow)", "clicking a visible style applies it")
+    expect(scrollStyles.enclosingScrollView!.contentView.bounds.origin == stylesScrolled, "clicking a style must not change the scroll position")
+    let flickerStyleRow = visibleStyleRows.first { $0 != clickedStyleRow }!
+    scrollSession.currentStyleId = "style-\(flickerStyleRow)"
+    scrollController.refresh()
+    scrollSession.currentStyleId = "style-\(clickedStyleRow)"
+    scrollController.refresh()
+    expect(scrollStyles.selectedRow == clickedStyleRow, "style selection returns to the clicked style")
+    expect(scrollStyles.enclosingScrollView!.contentView.bounds.origin == stylesScrolled, "a visible style flicker must not move the list")
+    // 焦点变化等外部刷新：内容与选中项都没变，两张表都保持滚动位置。
+    scrollController.refresh()
+    expect(scrollColors.enclosingScrollView!.contentView.bounds.origin == colorsScrolled, "refreshing unchanged content must keep the color list scroll position")
+    expect(scrollStyles.enclosingScrollView!.contentView.bounds.origin == stylesScrolled, "refreshing unchanged content must keep the style list scroll position")
+    expect(scrollColors.selectedRow == clickedThemeRow && scrollStyles.selectedRow == clickedStyleRow, "refresh keeps the clicked selections")
+    // 选中项在别处被改动（如偏好设置里切换了主题）：刷新后把它滚到可视区。
+    let externalThemeID = scrollSession.colorThemes[0].id
+    let externalRow = (0..<scrollColors.numberOfRows).first { themeID(atRow: $0, in: scrollSession) == externalThemeID }!
+    scrollSession.currentThemeId = externalThemeID
+    scrollController.refresh()
+    let externalRect = scrollColors.rect(ofRow: externalRow)
+    expect(scrollColors.selectedRow == externalRow, "refresh follows an external selection change")
+    expect(scrollColors.visibleRect.contains(NSPoint(x: externalRect.midX, y: externalRect.midY)), "external selection change is scrolled into view")
+    // 列表内容变化（例如导入主题）后仍然重载并与数据一致。
+    scrollSession.colorThemes.insert(ColorThemeInfo(id: "colors-imported", displayName: "导入的主题", css: "", isDark: false), at: 0)
+    scrollController.refresh()
+    // 41 个主题 + 2 个分组标题。
+    expect(scrollColors.numberOfRows == 43, "imported theme appears in the list")
+    expect(themeID(atRow: scrollColors.selectedRow, in: scrollSession) == externalThemeID, "selection survives a list change")
+}
 print("Theme settings AppKit window tests passed")
 
 enum AppLog { static func info(_ message: String) {}

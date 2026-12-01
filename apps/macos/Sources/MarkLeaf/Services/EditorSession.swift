@@ -384,12 +384,30 @@ final class EditorSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
 
     // MARK: - 初始化
 
+    /// 是否已挂载过样式目录。首次挂载用目录默认值初始化当前选择；之后重新挂载
+    /// （偏好变更、导入主题）保留仍然有效的选择。
+    private var hasAttachedStyleCatalog = false
+
     func attachStyleManager(_ manager: StyleManager?) {
         guard let manager else { return }
+        let isFirstAttach = !hasAttachedStyleCatalog
+        hasAttachedStyleCatalog = true
         styles = manager.styles
         colorThemes = manager.colorThemes
-        currentStyleId = manager.defaultStyleId
-        currentThemeId = manager.defaultThemeId
+        guard !isFirstAttach else {
+            currentStyleId = manager.defaultStyleId
+            currentThemeId = manager.defaultThemeId
+            return
+        }
+        // 不能先重置成默认值再由调用方恢复：currentThemeId / currentStyleId 的 didSet
+        // 同步通知观察者（主题设置窗口），中间那一拍的默认主题会被当成当前主题，
+        // 列表随之滚走（点选主题后点击行“瞬移”到可视区边缘）。
+        if !styles.contains(where: { $0.id == currentStyleId }) {
+            currentStyleId = manager.defaultStyleId
+        }
+        if let themeID = currentThemeId, !colorThemes.contains(where: { $0.id == themeID }) {
+            currentThemeId = manager.defaultThemeId
+        }
     }
 
     // MARK: - WKScriptMessageHandler（编辑器 -> 宿主）
