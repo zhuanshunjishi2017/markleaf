@@ -110,6 +110,8 @@ pub struct AppSettings {
     pub status_bar: StatusBarSettings,
     /// 侧栏宽度(px;Paned 分隔条可拖拽调整)。
     pub sidebar_width: i32,
+    /// 导出窗口的上次选项(对齐 macOS exportSettings)。
+    pub export: crate::export::settings::ExportSettings,
 }
 
 impl AppSettings {
@@ -189,6 +191,7 @@ impl Default for AppSettings {
             recent_folders: Vec::new(),
             status_bar: StatusBarSettings::all_on(),
             sidebar_width: 280,
+            export: Default::default(),
         }
     }
 }
@@ -198,8 +201,12 @@ pub fn load_settings(path: &Path) -> AppSettings {
     let Ok(text) = fs::read_to_string(path) else {
         return AppSettings::default();
     };
-    match serde_json::from_str(&text) {
-        Ok(settings) => settings,
+    match serde_json::from_str::<AppSettings>(&text) {
+        Ok(mut settings) => {
+            // 导出选项里的非法值(未知格式/纸张、越界边距等)加载时拉回合法范围。
+            settings.export.normalize();
+            settings
+        }
         Err(err) => {
             eprintln!("[settings] {} 解析失败,回退默认:{err}", path.display());
             AppSettings::default()

@@ -22,7 +22,9 @@ pub enum SchemeError {
     UnexpectedEndpoint,
 }
 
-fn percent_decode(raw: &str) -> String {
+/// 百分号解码(`%XX` → 字节;非法转义原样保留)。scheme 路由与导出图片内联共用
+/// (内核把本地图片路径编成 markleaf-asset://local/image?path=<编码>)。
+pub fn percent_decode(raw: &str) -> String {
     let bytes = raw.as_bytes();
     let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
     let mut i = 0;

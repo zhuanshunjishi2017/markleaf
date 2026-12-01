@@ -1,5 +1,8 @@
 // 导出管线:HTML(内核 exportContent)、PDF/打印(WebKit 打印管线)、长图(全文档快照)。
-// 分片数学与 PNG 落盘在此;GTK 交互在窗口层。
+// 纯逻辑(选项、设置、样式目录、HTML 处理、分片数学)不依赖 GTK;GTK 交互在窗口层。
+pub mod html;
+pub mod options;
+pub mod settings;
 pub mod styles;
 
 /// 长图按高度分片的切片高度序列(总高 2500、片高 1000 → [1000,1000,500])。
