@@ -1,7 +1,7 @@
 // 侧栏:工作区树(ListView)+ 搜索面板 + 大纲。
 // 数据源:workspace::model 扫描 / outlineChanged 消息;双击打开文档。
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use gtk::glib;
@@ -16,6 +16,7 @@ use crate::workspace::search::{search_workspace, SearchMode, SearchHit};
 #[allow(deprecated)]
 type OpenPathHandler = Box<dyn Fn(&PathBuf)>;
 type ContextCommandHandler = Box<dyn Fn(&ContextTarget, &str, &str)>;
+type MoveEntryHandler = Box<dyn Fn(&str, &str)>;
 
 /// 右键目标类别:工作区背景 / 文件夹 / 文件。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,7 +62,7 @@ pub struct Sidebar {
     /// 右键命令回调(目标 + 动作 id + 上下文相对路径)。
     on_context_command: RefCell<ContextCommandHandler>,
     /// 树内拖拽移动回调(旧相对路径, 目标目录相对路径)。
-    on_move_entry: RefCell<Box<dyn Fn(&str, &str)>>,
+    on_move_entry: RefCell<MoveEntryHandler>,
     /// 当前打开的工作区右键 Popover(防手势重复触发叠加)。
     active_workspace_popover: RefCell<Option<gtk::Popover>>,
 }
@@ -332,7 +333,7 @@ impl Sidebar {
                     .path_at_pos(bin_x, bin_y)
                     .and_then(|(path, _column, _cx, _cy)| path);
                 let root = this_for_menu.current_workspace_root.borrow().clone();
-                let Some(root_dir) = root else { return };
+                let Some(_root_dir) = root else { return };
                 let target = match path.and_then(|p| {
                     let store = &this_for_menu.tree_store;
                     store
@@ -394,7 +395,7 @@ impl Sidebar {
             let this_for_begin = this_for_drag.clone();
             let start_for_begin = start.clone();
             let this_for_end = this_for_drag.clone();
-            drag.connect_drag_begin(move |gesture, x, y| {
+            drag.connect_drag_begin(move |_gesture, x, y| {
                 let view = &this_for_begin.tree_view;
                 let (bin_x, bin_y) = view.convert_widget_to_bin_window_coords(x as i32, y as i32);
                 let row_path = view.path_at_pos(bin_x, bin_y).and_then(|(path, _c, _x, _y)| path);
@@ -430,7 +431,7 @@ impl Sidebar {
                 });
                 let name = source_relative.rsplit('/').next().unwrap_or(&source_relative);
                 let target_dir = match target_dir {
-                    Some(mut hit) => {
+                    Some(hit) => {
                         let is_folder = this_for_end
                             .cached_entries
                             .borrow()
@@ -473,7 +474,7 @@ impl Sidebar {
             let this_for_drop = this.clone();
             let this_for_drop_signal = this_for_drop.clone();
             let drop_target = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
-            drop_target.connect_drop(move |drop_target, value, _x, _y| {
+            drop_target.connect_drop(move |_drop_target, value, _x, _y| {
                 let Ok(file_list) = value.get::<gdk::FileList>() else {
                     return false;
                 };
@@ -967,10 +968,6 @@ fn sidebar_refresh_signal(sidebar: &Rc<Sidebar>) {
     );
 }
 
-/// 工作区根下唯一化文件名(复用 mutation::unique_path)。
-fn unique_in_dir(root: &Path, name: &str) -> PathBuf {
-    crate::workspace::mutation::unique_path(&root.join(name))
-}
 
 #[allow(deprecated)]
 fn append_sidebar_column(

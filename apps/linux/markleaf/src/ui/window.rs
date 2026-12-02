@@ -1569,7 +1569,7 @@ impl AppWindow {
                 .build();
             let popover_weak = menu_box.downgrade();
             let this = this.clone();
-            let state = state.clone();
+            let _state = state.clone();
             let command = command.to_string();
             item.connect_clicked(move |_| {
                 if let Some(menu_box) = popover_weak.upgrade() {
@@ -1605,202 +1605,202 @@ impl AppWindow {
 
         // ---- 语义分区(对齐 macOS buildEditorContextMenu) ----
         if read_only && semantic == "math" {
-            add_item(&menu_box, "查看公式源码", "viewMathSource", &self, state);
-            add_clip_item(&menu_box, "拷贝", "copy", &self, state);
+            add_item(&menu_box, "查看公式源码", "viewMathSource", self, state);
+            add_clip_item(&menu_box, "拷贝", "copy", self, state);
         } else if semantic == "footnoteDefinition" {
-            add_item(&menu_box, "转到引用", "goToFootnoteReference", &self, state);
-            add_item(&menu_box, "更改脚注标识…", "resetFootnoteLabel", &self, state);
-            add_item(&menu_box, "删除全部引用", "clearFootnoteReferences", &self, state);
-            add_item(&menu_box, "删除脚注及全部引用", "deleteFootnote", &self, state);
+            add_item(&menu_box, "转到引用", "goToFootnoteReference", self, state);
+            add_item(&menu_box, "更改脚注标识…", "resetFootnoteLabel", self, state);
+            add_item(&menu_box, "删除全部引用", "clearFootnoteReferences", self, state);
+            add_item(&menu_box, "删除脚注及全部引用", "deleteFootnote", self, state);
             add_separator(&menu_box);
-            add_clip_item(&menu_box, "剪切", "cut", &self, state);
-            add_clip_item(&menu_box, "拷贝", "copy", &self, state);
-            add_clip_item(&menu_box, "粘贴", "paste", &self, state);
+            add_clip_item(&menu_box, "剪切", "cut", self, state);
+            add_clip_item(&menu_box, "拷贝", "copy", self, state);
+            add_clip_item(&menu_box, "粘贴", "paste", self, state);
         } else if semantic == "frontMatter" {
-            add_item(&menu_box, "复制元数据", "copyCodeBlock", &self, state);
+            add_item(&menu_box, "复制元数据", "copyCodeBlock", self, state);
             if !read_only {
                 add_separator(&menu_box);
-                add_item(&menu_box, "移到元数据之后", "exitCode", &self, state);
+                add_item(&menu_box, "移到元数据之后", "exitCode", self, state);
             }
             add_separator(&menu_box);
-            add_clip_item(&menu_box, "剪切", "cut", &self, state);
-            add_clip_item(&menu_box, "拷贝", "copy", &self, state);
-            add_clip_item(&menu_box, "粘贴", "paste", &self, state);
-            add_clip_item(&menu_box, "全选", "selectAll", &self, state);
+            add_clip_item(&menu_box, "剪切", "cut", self, state);
+            add_clip_item(&menu_box, "拷贝", "copy", self, state);
+            add_clip_item(&menu_box, "粘贴", "paste", self, state);
+            add_clip_item(&menu_box, "全选", "selectAll", self, state);
         } else if semantic == "table" {
-            add_item(&menu_box, "编辑表格标题", "editTableCaption", &self, state);
+            add_item(&menu_box, "编辑表格标题", "editTableCaption", self, state);
             add_separator(&menu_box);
-            add_item(&menu_box, "在上方添加行", "addRowBefore", &self, state);
-            add_item(&menu_box, "在下方添加行", "addRowAfter", &self, state);
-            add_item(&menu_box, "删除当前行", "deleteRow", &self, state);
+            add_item(&menu_box, "在上方添加行", "addRowBefore", self, state);
+            add_item(&menu_box, "在下方添加行", "addRowAfter", self, state);
+            add_item(&menu_box, "删除当前行", "deleteRow", self, state);
             add_separator(&menu_box);
-            add_item(&menu_box, "在左侧添加列", "addColumnBefore", &self, state);
-            add_item(&menu_box, "在右侧添加列", "addColumnAfter", &self, state);
-            add_item(&menu_box, "删除当前列", "deleteColumn", &self, state);
+            add_item(&menu_box, "在左侧添加列", "addColumnBefore", self, state);
+            add_item(&menu_box, "在右侧添加列", "addColumnAfter", self, state);
+            add_item(&menu_box, "删除当前列", "deleteColumn", self, state);
             add_separator(&menu_box);
             let widths = add_submenu(&menu_box, "调整列宽");
-            add_item(&widths, "根据内容调整列宽", "fitTableContents", &self, state);
-            add_item(&widths, "平均分配列宽", "distributeTableColumns", &self, state);
-            add_item(&widths, "恢复自动列宽", "resetTableWidths", &self, state);
+            add_item(&widths, "根据内容调整列宽", "fitTableContents", self, state);
+            add_item(&widths, "平均分配列宽", "distributeTableColumns", self, state);
+            add_item(&widths, "恢复自动列宽", "resetTableWidths", self, state);
             let align = add_submenu(&menu_box, "对齐");
-            add_item(&align, "左对齐", "alignTableLeft", &self, state);
-            add_item(&align, "居中对齐", "alignTableCenter", &self, state);
-            add_item(&align, "右对齐", "alignTableRight", &self, state);
+            add_item(&align, "左对齐", "alignTableLeft", self, state);
+            add_item(&align, "居中对齐", "alignTableCenter", self, state);
+            add_item(&align, "右对齐", "alignTableRight", self, state);
             add_separator(&menu_box);
-            add_clip_item(&menu_box, "剪切", "cut", &self, state);
-            add_clip_item(&menu_box, "拷贝", "copy", &self, state);
-            add_clip_item(&menu_box, "粘贴", "paste", &self, state);
+            add_clip_item(&menu_box, "剪切", "cut", self, state);
+            add_clip_item(&menu_box, "拷贝", "copy", self, state);
+            add_clip_item(&menu_box, "粘贴", "paste", self, state);
             add_separator(&menu_box);
-            add_item(&menu_box, "删除表格", "deleteTable", &self, state);
+            add_item(&menu_box, "删除表格", "deleteTable", self, state);
         } else if semantic == "mermaid" {
             if read_only {
-                add_item(&menu_box, "查看图表源码", "viewMermaidSource", &self, state);
-                add_clip_item(&menu_box, "拷贝", "copy", &self, state);
+                add_item(&menu_box, "查看图表源码", "viewMermaidSource", self, state);
+                add_clip_item(&menu_box, "拷贝", "copy", self, state);
             } else {
-                add_item(&menu_box, "编辑 Mermaid 源码", "editMermaid", &self, state);
-                add_clip_item(&menu_box, "拷贝", "copy", &self, state);
+                add_item(&menu_box, "编辑 Mermaid 源码", "editMermaid", self, state);
+                add_clip_item(&menu_box, "拷贝", "copy", self, state);
             }
-            add_item(&menu_box, "重新渲染 Mermaid 图表", "rerenderMermaid", &self, state);
-            add_item(&menu_box, "将图表另存为图片", "saveMermaidAs", &self, state);
+            add_item(&menu_box, "重新渲染 Mermaid 图表", "rerenderMermaid", self, state);
+            add_item(&menu_box, "将图表另存为图片", "saveMermaidAs", self, state);
             if !read_only {
                 add_separator(&menu_box);
-                add_item(&menu_box, "删除 Mermaid 图表", "deleteMermaid", &self, state);
+                add_item(&menu_box, "删除 Mermaid 图表", "deleteMermaid", self, state);
             }
         } else if semantic == "image" {
             // 顺序对齐 Windows ImageContextMenu:更换/标题/缩放/旋转/另存为 + 剪贴板。
-            add_item(&menu_box, "更换图片…", "changeImage", &self, state);
-            add_item(&menu_box, "编辑图片标题", "editImageCaption", &self, state);
+            add_item(&menu_box, "更换图片…", "changeImage", self, state);
+            add_item(&menu_box, "编辑图片标题", "editImageCaption", self, state);
             let resize = add_submenu(&menu_box, "调整图片大小");
-            add_item(&resize, "50%", "resizeImage50", &self, state);
-            add_item(&resize, "75%", "resizeImage75", &self, state);
-            add_item(&resize, "90%", "resizeImage90", &self, state);
-            add_item(&resize, "100%", "resizeImage100", &self, state);
-            add_item(&menu_box, "顺时针旋转图片", "rotateImage", &self, state);
-            add_item(&menu_box, "将图片另存为…", "saveImageAs", &self, state);
+            add_item(&resize, "50%", "resizeImage50", self, state);
+            add_item(&resize, "75%", "resizeImage75", self, state);
+            add_item(&resize, "90%", "resizeImage90", self, state);
+            add_item(&resize, "100%", "resizeImage100", self, state);
+            add_item(&menu_box, "顺时针旋转图片", "rotateImage", self, state);
+            add_item(&menu_box, "将图片另存为…", "saveImageAs", self, state);
             add_separator(&menu_box);
-            add_clip_item(&menu_box, "剪切", "cut", &self, state);
-            add_clip_item(&menu_box, "拷贝", "copy", &self, state);
-            add_clip_item(&menu_box, "粘贴", "paste", &self, state);
+            add_clip_item(&menu_box, "剪切", "cut", self, state);
+            add_clip_item(&menu_box, "拷贝", "copy", self, state);
+            add_clip_item(&menu_box, "粘贴", "paste", self, state);
         } else if semantic == "math" {
             // 公式:编辑/编号(块级)/互转/删除。
-            add_item(&menu_box, "编辑公式源码", "editMath", &self, state);
+            add_item(&menu_box, "编辑公式源码", "editMath", self, state);
             if math_block {
-                add_item(&menu_box, "公式编号…", "setMathNumber", &self, state);
+                add_item(&menu_box, "公式编号…", "setMathNumber", self, state);
             }
             add_item(
                 &menu_box,
                 if math_block { "转为行内公式" } else { "转为块级公式" },
                 "convertMath",
-                &self,
+                self,
                 state,
             );
             add_separator(&menu_box);
-            add_item(&menu_box, "删除公式", "deleteMath", &self, state);
+            add_item(&menu_box, "删除公式", "deleteMath", self, state);
         } else if semantic == "codeBlock" {
             // 代码块:[撤销/重做] 声明代码语言 格式化 复制整段代码 | 转为正文 | 剪贴板/全选。
             if !read_only {
-                add_item(&menu_box, "撤销", "undo", &self, state);
-                add_item(&menu_box, "重做", "redo", &self, state);
+                add_item(&menu_box, "撤销", "undo", self, state);
+                add_item(&menu_box, "重做", "redo", self, state);
                 add_separator(&menu_box);
             }
-            add_item(&menu_box, "声明代码语言…", "declareCodeLanguage", &self, state);
+            add_item(&menu_box, "声明代码语言…", "declareCodeLanguage", self, state);
             let format_label = if command_enabled("copy") {
                 "格式化选中行"
             } else {
                 "格式化代码块"
             };
-            add_item(&menu_box, format_label, "formatCodeBlock", &self, state);
-            add_item(&menu_box, "复制整段代码", "copyCodeBlock", &self, state);
+            add_item(&menu_box, format_label, "formatCodeBlock", self, state);
+            add_item(&menu_box, "复制整段代码", "copyCodeBlock", self, state);
             add_separator(&menu_box);
             if !read_only {
-                add_item(&menu_box, "转为正文", "exitCode", &self, state);
+                add_item(&menu_box, "转为正文", "exitCode", self, state);
                 add_separator(&menu_box);
             }
-            add_clip_item(&menu_box, "剪切", "cut", &self, state);
-            add_clip_item(&menu_box, "拷贝", "copy", &self, state);
-            add_clip_item(&menu_box, "粘贴", "paste", &self, state);
-            add_clip_item(&menu_box, "全选", "selectAll", &self, state);
+            add_clip_item(&menu_box, "剪切", "cut", self, state);
+            add_clip_item(&menu_box, "拷贝", "copy", self, state);
+            add_clip_item(&menu_box, "粘贴", "paste", self, state);
+            add_clip_item(&menu_box, "全选", "selectAll", self, state);
         } else if read_only {
-            add_clip_item(&menu_box, "剪切", "cut", &self, state);
-            add_clip_item(&menu_box, "拷贝", "copy", &self, state);
-            add_clip_item(&menu_box, "粘贴", "paste", &self, state);
+            add_clip_item(&menu_box, "剪切", "cut", self, state);
+            add_clip_item(&menu_box, "拷贝", "copy", self, state);
+            add_clip_item(&menu_box, "粘贴", "paste", self, state);
         } else {
             used_ordinary_layout = true;
             // 普通段落(对齐 macOS 默认分支):整理行内代码/历史/剪贴板/插入/段落。
             if command_enabled("normalizeInlineCode") {
-                add_item(&menu_box, "整理行内代码", "normalizeInlineCode", &self, state);
+                add_item(&menu_box, "整理行内代码", "normalizeInlineCode", self, state);
                 add_separator(&menu_box);
             }
-            add_item(&menu_box, "撤销", "undo", &self, state);
-            add_item(&menu_box, "重做", "redo", &self, state);
+            add_item(&menu_box, "撤销", "undo", self, state);
+            add_item(&menu_box, "重做", "redo", self, state);
             add_separator(&menu_box);
-            add_clip_item(&menu_box, "剪切", "cut", &self, state);
-            add_clip_item(&menu_box, "拷贝", "copy", &self, state);
-            add_clip_item(&menu_box, "粘贴", "paste", &self, state);
-            add_clip_item(&menu_box, "粘贴为纯文本", "pastePlainText", &self, state);
+            add_clip_item(&menu_box, "剪切", "cut", self, state);
+            add_clip_item(&menu_box, "拷贝", "copy", self, state);
+            add_clip_item(&menu_box, "粘贴", "paste", self, state);
+            add_clip_item(&menu_box, "粘贴为纯文本", "pastePlainText", self, state);
             add_separator(&menu_box);
-            add_item(&menu_box, "行内代码", "toggleCode", &self, state);
-            add_item(&menu_box, "行内公式", "insertMathInline", &self, state);
-            add_item(&menu_box, "插入超链接…", "insertLink", &self, state);
+            add_item(&menu_box, "行内代码", "toggleCode", self, state);
+            add_item(&menu_box, "行内公式", "insertMathInline", self, state);
+            add_item(&menu_box, "插入超链接…", "insertLink", self, state);
             let images = add_submenu(&menu_box, "插入图片");
-            add_item(&images, "插入本地图片…", "insertImage", &self, state);
+            add_item(&images, "插入本地图片…", "insertImage", self, state);
             let paragraph = add_submenu(&menu_box, "段落");
-            add_item(&paragraph, "正文", "setParagraph", &self, state);
+            add_item(&paragraph, "正文", "setParagraph", self, state);
             let headings = add_submenu(&paragraph, "标题");
-            add_item(&headings, "一级标题", "setHeading1", &self, state);
-            add_item(&headings, "二级标题", "setHeading2", &self, state);
-            add_item(&headings, "三级标题", "setHeading3", &self, state);
-            add_item(&headings, "四级标题", "setHeading4", &self, state);
-            add_item(&headings, "五级标题", "setHeading5", &self, state);
-            add_item(&headings, "六级标题", "setHeading6", &self, state);
-            add_item(&paragraph, "引用", "toggleBlockquote", &self, state);
-            add_item(&paragraph, "块级公式", "insertMathBlock", &self, state);
-            add_item(&paragraph, "代码块", "toggleCodeBlock", &self, state);
-            add_item(&paragraph, "水平线", "insertHorizontalRule", &self, state);
+            add_item(&headings, "一级标题", "setHeading1", self, state);
+            add_item(&headings, "二级标题", "setHeading2", self, state);
+            add_item(&headings, "三级标题", "setHeading3", self, state);
+            add_item(&headings, "四级标题", "setHeading4", self, state);
+            add_item(&headings, "五级标题", "setHeading5", self, state);
+            add_item(&headings, "六级标题", "setHeading6", self, state);
+            add_item(&paragraph, "引用", "toggleBlockquote", self, state);
+            add_item(&paragraph, "块级公式", "insertMathBlock", self, state);
+            add_item(&paragraph, "代码块", "toggleCodeBlock", self, state);
+            add_item(&paragraph, "水平线", "insertHorizontalRule", self, state);
             let alerts = add_submenu(&paragraph, "提示框");
-            add_item(&alerts, "备注", "insertAlertNote", &self, state);
-            add_item(&alerts, "提示", "insertAlertTip", &self, state);
-            add_item(&alerts, "重要", "insertAlertImportant", &self, state);
-            add_item(&alerts, "警告", "insertAlertWarning", &self, state);
-            add_item(&alerts, "注意", "insertAlertCaution", &self, state);
+            add_item(&alerts, "备注", "insertAlertNote", self, state);
+            add_item(&alerts, "提示", "insertAlertTip", self, state);
+            add_item(&alerts, "重要", "insertAlertImportant", self, state);
+            add_item(&alerts, "警告", "insertAlertWarning", self, state);
+            add_item(&alerts, "注意", "insertAlertCaution", self, state);
             let tables = add_submenu(&paragraph, "表格");
-            add_item(&tables, "插入 3×3 表格", "insertTable", &self, state);
+            add_item(&tables, "插入 3×3 表格", "insertTable", self, state);
             let lists = add_submenu(&paragraph, "列表");
-            add_item(&lists, "无序列表", "toggleBulletList", &self, state);
-            add_item(&lists, "有序列表", "toggleOrderedList", &self, state);
-            add_item(&lists, "任务列表", "toggleTaskList", &self, state);
+            add_item(&lists, "无序列表", "toggleBulletList", self, state);
+            add_item(&lists, "有序列表", "toggleOrderedList", self, state);
+            add_item(&lists, "任务列表", "toggleTaskList", self, state);
             add_separator(&lists);
-            add_item(&lists, "增加列表缩进", "indentListItem", &self, state);
-            add_item(&lists, "减少列表缩进", "outdentListItem", &self, state);
-            add_item(&paragraph, "插入脚注", "insertFootnote", &self, state);
+            add_item(&lists, "增加列表缩进", "indentListItem", self, state);
+            add_item(&lists, "减少列表缩进", "outdentListItem", self, state);
+            add_item(&paragraph, "插入脚注", "insertFootnote", self, state);
             add_separator(&paragraph);
-            add_item(&paragraph, "段前插入行", "insertLineBefore", &self, state);
-            add_item(&paragraph, "段后插入行", "insertLineAfter", &self, state);
+            add_item(&paragraph, "段前插入行", "insertLineBefore", self, state);
+            add_item(&paragraph, "段后插入行", "insertLineAfter", self, state);
             add_separator(&paragraph);
-            add_item(&paragraph, "重复该段", "duplicateParagraph", &self, state);
-            add_item(&paragraph, "删除该段", "deleteParagraph", &self, state);
+            add_item(&paragraph, "重复该段", "duplicateParagraph", self, state);
+            add_item(&paragraph, "删除该段", "deleteParagraph", self, state);
         }
 
         // ---- 尾区(对齐 macOS):链接/脚注引用/取消提示块 ----
         if link_href.is_some() {
             add_separator(&menu_box);
-            add_item(&menu_box, "打开链接", "openLink", &self, state);
-            add_item(&menu_box, "复制链接地址", "copyLinkAddress", &self, state);
+            add_item(&menu_box, "打开链接", "openLink", self, state);
+            add_item(&menu_box, "复制链接地址", "copyLinkAddress", self, state);
             if !read_only {
-                add_item(&menu_box, "编辑链接…", "insertLink", &self, state);
-                add_item(&menu_box, "移除链接", "removeLink", &self, state);
+                add_item(&menu_box, "编辑链接…", "insertLink", self, state);
+                add_item(&menu_box, "移除链接", "removeLink", self, state);
             }
         }
         if footnote_label.is_some() {
             add_separator(&menu_box);
-            add_item(&menu_box, "转到脚注正文", "goToFootnoteDefinition", &self, state);
+            add_item(&menu_box, "转到脚注正文", "goToFootnoteDefinition", self, state);
             if !read_only {
-                add_item(&menu_box, "删除此引用", "deleteFootnoteReference", &self, state);
+                add_item(&menu_box, "删除此引用", "deleteFootnoteReference", self, state);
             }
         }
         if command_enabled("cancelAlert") {
             add_separator(&menu_box);
-            add_item(&menu_box, "取消提示块", "cancelAlert", &self, state);
+            add_item(&menu_box, "取消提示块", "cancelAlert", self, state);
         }
         let _ = used_ordinary_layout;
 
@@ -2040,7 +2040,7 @@ impl AppWindow {
             // 脏文档关闭需确认(对齐桌面):保存并关闭 / 不保存 / 取消。
             let name = this.tab_display_name(&state.document.borrow());
             let dialog = adw::MessageDialog::builder()
-                .heading(&format!("是否保存对“{name}”的更改?"))
+                .heading(format!("是否保存对“{name}”的更改?"))
                 .body("不保存将丢弃本次编辑内容。")
                 .transient_for(&this.window)
                 .modal(true)
@@ -2248,7 +2248,7 @@ impl AppWindow {
         {
             return;
         }
-        let Some(path) = state.document.borrow().path.clone() else {
+        let Some(_path) = state.document.borrow().path.clone() else {
             self.set_status("未命名文档无法切换编码");
             return;
         };
@@ -3435,7 +3435,7 @@ fn popover_from_box(child: &gtk::Box) -> gtk::Popover {
             "sourceMode" => self.send_command_to_active("toggleSourceMode"),
             "find" => self.show_find_bar(),
             "showPreferences" => self.show_preferences_dialog(),
-            "newWindow" | "openInNewWindow" => self.create_window(),
+            "newWindow" => self.create_window(),
             "new" => {
                 self.create_tab_blank();
             }
@@ -3638,7 +3638,7 @@ fn popover_from_box(child: &gtk::Box) -> gtk::Popover {
 
         dialog.content_area().append(&grid);
 
-        let this = self.clone();
+        let _this = self.clone();
         let this = self.clone();
         dialog.connect_response(move |dialog, response| {
             if response != gtk::ResponseType::Apply {

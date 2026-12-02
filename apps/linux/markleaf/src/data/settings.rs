@@ -15,9 +15,10 @@ pub struct RecentEntry {
 }
 
 /// 状态栏命令状态的显示策略(对齐 macOS StatusBarCommandDisplayMode)。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum StatusBarCommandDisplayMode {
+    #[default]
     Always,
     Temporary,
     Hidden,
@@ -37,12 +38,6 @@ pub struct StatusBarSettings {
     pub new_line_visible: bool,
     pub mode_toggle_visible: bool,
     pub zoom_visible: bool,
-}
-
-impl Default for StatusBarCommandDisplayMode {
-    fn default() -> Self {
-        Self::Always
-    }
 }
 
 impl Default for StatusBarSettings {

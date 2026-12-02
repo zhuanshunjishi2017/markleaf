@@ -49,7 +49,7 @@ fn extract_editor_types(source: &str) -> Vec<String> {
     for part in union.split('\'') {
         // | 'ready' 形态:单引号之间是类型名;过滤多行空白段。
         let candidate = part.trim();
-        if candidate.len() > 0
+        if !candidate.is_empty()
             && candidate.chars().all(|c| c.is_ascii_alphabetic() && c.is_lowercase() || c.is_ascii_uppercase())
             && candidate.chars().next().is_some_and(|c| c.is_lowercase())
         {

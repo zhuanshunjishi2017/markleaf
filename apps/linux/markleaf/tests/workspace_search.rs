@@ -22,7 +22,7 @@ fn name_search_matches_exact_substring() {
     let root = temp_ws("name");
     let hits = search_workspace(&root, "todo", SearchMode::Name);
     assert_eq!(hits.len(), 1);
-    assert_eq!(hits[0].path.ends_with("todo.txt"), true);
+    assert!(hits[0].path.ends_with("todo.txt"));
     assert_eq!(hits[0].line, 0);
     let _ = fs::remove_dir_all(&root);
 }

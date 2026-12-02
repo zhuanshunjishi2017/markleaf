@@ -223,6 +223,7 @@ pub fn persist_settings(settings: &AppSettings) {
 ///    共用 ../../share/markleaf/editor;另探 ../share/markleaf/editor 兼容
 ///    exe 与 share 同级的布局
 /// 3. 开发目录(CARGO_MANIFEST_DIR/resources/editor,编译期路径)
+///
 /// 判定依据:index.html 存在。
 pub fn editor_resources_root() -> PathBuf {
     if let Ok(root) = std::env::var("MARKLEAF_EDITOR_ROOT") {

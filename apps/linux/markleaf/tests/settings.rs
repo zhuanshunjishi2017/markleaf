@@ -26,10 +26,7 @@ fn defaults_match_desktop_shape() {
 #[test]
 fn round_trip_preserves_values() {
     let path = temp_path("roundtrip");
-    let mut settings = AppSettings::default();
-    settings.markdown_style = "latex".into();
-    settings.color_theme = "nord".into();
-    settings.zoom_percent = 150;
+    let mut settings = AppSettings { markdown_style: "latex".into(), color_theme: "nord".into(), zoom_percent: 150, ..AppSettings::default() };
     settings.shortcuts.insert("save".into(), "<Control>s".into());
     settings.recent_files.push(RecentEntry {
         path: "/home/u/notes/a.md".into(),

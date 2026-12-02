@@ -5,6 +5,7 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::cmp::Reverse;
 
 use gdk::prelude::TextureExt;
 use gdk::prelude::TextureExtManual;
@@ -39,7 +40,7 @@ fn analyze(texture: &gdk::Texture, label: &str) {
     }
     let kinds = distinct.len();
     let mut top: Vec<_> = distinct.into_iter().collect();
-    top.sort_by(|a, b| b.1.cmp(&a.1));
+    top.sort_by_key(|(_, count)| Reverse(*count));
     let top_colors: Vec<String> = top
         .iter()
         .take(4)

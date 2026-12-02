@@ -1,5 +1,5 @@
 // 快捷键表测试:默认键位对齐桌面、自定义覆盖、冲突检测、accel 解析。
-use markleaf::ui::shortcuts::{default_table, resolve_accel, ShortcutConflict, ShortcutTable};
+use markleaf::ui::shortcuts::{default_table, resolve_accel, ShortcutConflict};
 
 #[test]
 fn defaults_cover_core_commands_with_desktop_keys() {
