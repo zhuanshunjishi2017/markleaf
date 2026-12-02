@@ -44,11 +44,12 @@ final class EditorWebView: WKWebView {
     }
 
     override func magnify(with event: NSEvent) {
-        // 触控板捏合：AppKit 的 magnification 为缩放因子增量，放大为正。
-        // 统一映射到 handleZoomWheel 的连续缩放路径。
+        // 触控板双指捏合：AppKit 的 magnification 为缩放因子增量，放大为正。
+        // 捏合开始时只会收到一次零增量的 `began`，不能把它当成缩放。
+        guard let magnification = EditorGestureZoomPolicy.magnificationDelta(for: gestureEvent(event)) else { return }
         let point = convert(event.locationInWindow, from: nil)
         editorSession?.handleZoomWheel(
-            deltaY: -Double(event.magnification) * 80,
+            deltaY: -magnification * 80,
             source: "pinch",
             clientX: Double(point.x),
             clientY: Double(point.y)
@@ -67,13 +68,42 @@ final class EditorWebView: WKWebView {
             return
         }
 
+        let gesture = gestureEvent(event)
+        let deltaY: Double
+        switch route {
+        case .commandZoom:
+            deltaY = -gesture.scrollingDeltaY
+        case .pinchZoom:
+            guard let controlDelta = EditorGestureZoomPolicy.controlWheelDelta(for: gesture) else { return }
+            deltaY = -controlDelta
+        case .scroll:
+            return
+        }
         let point = convert(event.locationInWindow, from: nil)
         editorSession?.handleZoomWheel(
             // AppKit 向上滚动为正；DOM WheelEvent 向上滚动为负，维持原缩放方向。
-            deltaY: -Double(event.scrollingDeltaY),
+            deltaY: deltaY,
             source: route == .commandZoom ? "wheel" : "pinch",
             clientX: Double(point.x),
             clientY: Double(point.y)
+        )
+    }
+
+    private func gestureEvent(_ event: NSEvent) -> EditorGestureZoomEvent {
+        let phase: EditorGestureZoomEvent.Phase
+        switch event.phase {
+        case .began: phase = .began
+        case .changed: phase = .changed
+        case .ended: phase = .ended
+        case .cancelled: phase = .cancelled
+        default:
+            // 鼠标滚轮没有阶段；`scrollingDeltaY` 已经是整格增量。
+            phase = .none
+        }
+        return EditorGestureZoomEvent(
+            phase: phase,
+            magnification: Double(event.magnification),
+            scrollingDeltaY: Double(event.scrollingDeltaY)
         )
     }
 
