@@ -64,9 +64,11 @@ final class EditorWebView: WKWebView {
 
     override func scrollWheel(with event: NSEvent) {
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let gesture = gestureEvent(event)
         let route = EditorScrollWheelRoutingPolicy.route(
             command: modifiers.contains(.command),
-            control: modifiers.contains(.control)
+            control: modifiers.contains(.control),
+            gesture: EditorGestureZoomPolicy.isGestureScroll(event.hasPreciseScrollingDeltas, phase: gesture.phase)
         )
 
         guard route != .scroll else {
@@ -74,7 +76,7 @@ final class EditorWebView: WKWebView {
             return
         }
 
-        if handleZoomScrollWheel(event, route: route) {
+        if handleZoomScrollWheel(event, gesture: gesture, route: route) {
             return
         }
         // 零增量的手势事件（例如 Control 捏合的开始帧）不能吞掉，
@@ -83,8 +85,7 @@ final class EditorWebView: WKWebView {
     }
 
     /// 返回是否已经把这次滚轮当作缩放消费掉。
-    private func handleZoomScrollWheel(_ event: NSEvent, route: EditorScrollWheelRoute) -> Bool {
-        let gesture = gestureEvent(event)
+    private func handleZoomScrollWheel(_ event: NSEvent, gesture: EditorGestureZoomEvent, route: EditorScrollWheelRoute) -> Bool {
         let deltaY: Double
         switch route {
         case .commandZoom:
@@ -120,7 +121,8 @@ final class EditorWebView: WKWebView {
         return EditorGestureZoomEvent(
             phase: phase,
             magnification: Double(event.magnification),
-            scrollingDeltaY: Double(event.scrollingDeltaY)
+            scrollingDeltaY: Double(event.scrollingDeltaY),
+            isPrecise: event.hasPreciseScrollingDeltas
         )
     }
 

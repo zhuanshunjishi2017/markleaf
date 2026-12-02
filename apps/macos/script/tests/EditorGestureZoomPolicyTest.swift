@@ -39,4 +39,14 @@ expect(EditorGestureZoomPolicy.controlWheelDelta(for: gesture(.ended, scrollingD
 expect(EditorGestureZoomPolicy.controlWheelDelta(for: gesture(.none, scrollingDeltaY: 3)) == 3,
        "a mouse wheel without a gesture phase still zooms by its whole-step delta")
 
+// 手势与鼠标滚轮的区分：只有带阶段的平滑滚动才是捏合；鼠标滚轮没有阶段。
+expect(EditorGestureZoomPolicy.isGestureScroll(true, phase: .changed),
+       "a precise scroll with a gesture phase is a pinch")
+expect(EditorGestureZoomPolicy.isGestureScroll(true, phase: .began),
+       "the opening frame of a pinch is a gesture")
+expect(!EditorGestureZoomPolicy.isGestureScroll(true, phase: .none),
+       "a precise scroll without a phase is a mouse wheel, not a pinch")
+expect(!EditorGestureZoomPolicy.isGestureScroll(false, phase: .changed),
+       "a non-precise wheel is a mouse wheel even if it reports a phase")
+
 print("PASS")
