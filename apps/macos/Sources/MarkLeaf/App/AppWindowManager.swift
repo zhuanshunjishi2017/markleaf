@@ -786,22 +786,42 @@ final class AppWindowManager {
     }
 
     /// 打开内置示例文档；每次从 bundle 刷新缓存副本，用户编辑不会污染资源。
+    /// 示例按缓存目录里的文件打开（和欢迎文档、更新内容一样，是只读的），
+    /// 所以标签显示示例自己的文件名，要改动可以另存为；没有窗口时才新开一个。
     func openSample(_ sample: SampleDocumentResource) {
         guard let source = sample.bundledURL(in: Bundle.main) else {
             activeSession?.statusText = L10n.t("未找到示例文档")
             return
         }
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser
+        let cacheDir = base.appendingPathComponent("MarkLeaf/Cache", isDirectory: true)
+        let target = sample.cachedURL(cacheDirectory: cacheDir)
+        // 示例已经开在某个标签里就只激活它：缓存文件每次都会被替换，重建后文件身份
+        // 变了，再去重会认不出它而开出第二个标签。
+        if let existing = controller(containing: target) {
+            existing.window?.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
         do {
-            let markdown = try String(contentsOf: source, encoding: .utf8)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
-                guard let self else { return }
-                let controller = self.activeWindowController ?? self.newWindow()
-                controller.openUntitledDocument(markdown: markdown)
-                controller.window?.makeKeyAndOrderFront(nil)
-                NSApp.activate(ignoringOtherApps: true)
+            try FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+            if FileManager.default.fileExists(atPath: target.path) {
+                try FileManager.default.removeItem(at: target)
             }
+            try FileManager.default.copyItem(at: source, to: target)
         } catch {
             activeSession?.statusText = L10n.t("无法打开示例文档")
+            return
+        }
+        // 菜单跟踪期间新窗口无法成为 key window，等跟踪结束再打开并激活。
+        // openFileInTab 自己处理去重：示例已在某个标签里就激活那个标签。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            guard let self else { return }
+            let controller = self.activeWindowController ?? self.newWindow()
+            controller.openFileInTab(target, readOnly: true)
+            controller.window?.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
         }
     }
 
