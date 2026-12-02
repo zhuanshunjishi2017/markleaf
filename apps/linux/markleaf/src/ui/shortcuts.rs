@@ -50,33 +50,72 @@ pub fn resolve_accel(accel: &str) -> Option<(String, String)> {
     Some((normalized, key))
 }
 
-/// 默认键位表(核心命令;与 macOS ShortcutSettings.swift 对齐)。
+/// 默认键位表:以 macOS ShortcutCatalog 为准,只把 Command 换成 Control、Option 换成 Alt。
+/// 唯一的例外是「重做」:Windows 保留 Ctrl+Y 的平台惯例,这里跟随 Windows 用 Ctrl+Shift+Z;
+/// 「引用」在 macOS 是 Command+Control+Q,换成 Control 后会和退出冲突,改用 Ctrl+Shift+Q。
 pub fn default_table() -> ShortcutTable {
     let defaults: &[(&str, &str)] = &[
-        ("save", "<Control>s"),
-        ("saveAll", "<Control><Shift>s"),
-        ("saveAs", "<Control><Alt>s"),
-        ("open", "<Control>o"),
         ("new", "<Control>n"),
-        ("newWindow", "<Control><Shift>n"),
         ("newPlainText", "<Control><Alt>n"),
+        ("newWindow", "<Control><Shift>N"),
+        ("open", "<Control>o"),
+        ("save", "<Control>s"),
+        ("saveAll", "<Control><Alt>s"),
+        ("saveAs", "<Control><Shift>S"),
+        ("export", "<Control><Shift>e"),
         ("print", "<Control>p"),
-        ("find", "<Control>f"),
-        ("sourceMode", "<Control>e"),
         ("undo", "<Control>z"),
-        ("redo", "<Control><Shift>z"),
+        ("redo", "<Control><Shift>Z"),
+        ("cut", "<Control>x"),
+        ("copy", "<Control>c"),
+        ("paste", "<Control>v"),
+        ("find", "<Control>f"),
+        ("pastePlainText", "<Control><Shift>V"),
+        ("selectAll", "<Control>a"),
         ("toggleBold", "<Control>b"),
         ("toggleItalic", "<Control>i"),
-        ("toggleCode", "<Control><Shift>c"),
+        ("toggleUnderline", "<Control>u"),
+        ("toggleStrike", "<Control>d"),
+        ("toggleCode", "<Control><Alt>grave"),
+        ("toggleHighlight", "<Control><Shift>h"),
+        ("clearFormat", "<Control>backslash"),
+        ("formatPainter", "<Control><Shift>c"),
         ("insertLink", "<Control>k"),
-        ("toggleSidebar", "<Control>backslash"),
-        ("outlineTab", "<Control><Shift>o"),
-        ("workspaceTab", "<Control><Shift>e"),
+        ("insertMathInline", "<Control><Alt>m"),
+        ("insertMathBlock", "<Control><Shift>m"),
+        ("insertHorizontalRule", "<Control><Shift>l"),
+        ("insertFootnote", "<Control><Alt>f"),
+        ("insertTable", "<Control>t"),
+        ("promoteHeading", "<Control><Alt>period"),
+        ("demoteHeading", "<Control><Alt>comma"),
+        ("setParagraph", "<Control><Shift>0"),
+        ("setHeading1", "<Control>1"),
+        ("setHeading2", "<Control>2"),
+        ("setHeading3", "<Control>3"),
+        ("setHeading4", "<Control>4"),
+        ("setHeading5", "<Control>5"),
+        ("setHeading6", "<Control>6"),
+        ("toggleBlockquote", "<Control><Shift>Q"),
+        ("toggleCodeBlock", "<Control><Shift>k"),
+        ("formatCodeBlock", "<Shift><Alt>f"),
+        ("toggleBulletList", "<Control><Shift>bracketright"),
+        ("toggleOrderedList", "<Control><Shift>bracketleft"),
+        ("toggleTaskList", "<Control><Alt>t"),
+        ("restoreClosedTab", "<Control><Shift>T"),
+        ("indentListItem", "<Control>bracketright"),
+        ("outdentListItem", "<Control>bracketleft"),
+        ("openFolder", "<Control><Shift>o"),
+        ("closeFolder", "<Control><Alt>q"),
+        ("toggleSidebar", "<Control><Alt>z"),
+        ("toggleStatusBar", "<Control><Alt>x"),
+        ("toggleEditorFocusMode", "F8"),
+        ("toggleTypewriterMode", "F9"),
+        ("sourceMode", "<Control><Alt>u"),
+        ("toggleFocusMode", "<Control><Shift>f"),
         ("zoomIn", "<Control>plus"),
         ("zoomOut", "<Control>minus"),
+        ("showThemeSettings", "<Shift><Alt>t"),
         ("resetZoom", "<Control>0"),
-        ("closeCurrentTab", "<Control>w"),
-        ("showPreferences", "<Control>comma"),
     ];
     let mut table = ShortcutTable::default();
     for (command, accel) in defaults {
@@ -101,6 +140,11 @@ impl ShortcutTable {
             .iter()
             .find(|(id, _)| id == command)
             .map(|(_, accel)| accel.clone())
+    }
+
+    /// 全部绑定(命令 id, 规范化 accel)。窗口层用它把每个命令挂到 win.command::<id> 上。
+    pub fn bindings(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.bindings.iter().map(|(id, accel)| (id.as_str(), accel.as_str()))
     }
 
     pub fn custom_bindings(&self) -> &std::collections::HashMap<String, String> {

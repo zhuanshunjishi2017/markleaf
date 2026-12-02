@@ -2,19 +2,78 @@
 use markleaf::ui::shortcuts::{default_table, resolve_accel, ShortcutConflict};
 
 #[test]
-fn defaults_cover_core_commands_with_desktop_keys() {
+fn defaults_follow_the_macos_catalog() {
     let table = default_table();
-    // 与 macOS ShortcutSettings 对齐的核心键位(Ctrl 代替 Cmd)。
-    assert_eq!(table.accel_for("save").as_deref(), Some("<Control>s"));
-    assert_eq!(table.accel_for("open").as_deref(), Some("<Control>o"));
-    assert_eq!(table.accel_for("new").as_deref(), Some("<Control>n"));
-    assert_eq!(table.accel_for("find").as_deref(), Some("<Control>f"));
-    assert_eq!(table.accel_for("sourceMode").as_deref(), Some("<Control>e"));
-    assert_eq!(table.accel_for("print").as_deref(), Some("<Control>p"));
-    assert_eq!(table.accel_for("toggleBold").as_deref(), Some("<Control>b"));
-    assert_eq!(table.accel_for("toggleItalic").as_deref(), Some("<Control>i"));
-    assert_eq!(table.accel_for("undo").as_deref(), Some("<Control>z"));
-    assert_eq!(table.accel_for("redo").as_deref(), Some("<Control><Shift>z"));
+    // 每个默认键位都等于 macOS ShortcutCatalog 的键位,只把 Command 换成 Control、Option 换成 Alt。
+    // 例外:重做跟随 Windows 用 Ctrl+Shift+Z;引用在 macOS 是 Command+Control+Q,
+    // 换成 Control 后会等于退出键,这里用 Ctrl+Shift+Q。
+    let expected: &[(&str, &str)] = &[
+        ("new", "<Control>n"),
+        ("newPlainText", "<Control><Alt>n"),
+        ("newWindow", "<Control><Shift>N"),
+        ("open", "<Control>o"),
+        ("save", "<Control>s"),
+        ("saveAll", "<Control><Alt>s"),
+        ("saveAs", "<Control><Shift>S"),
+        ("export", "<Control><Shift>e"),
+        ("print", "<Control>p"),
+        ("undo", "<Control>z"),
+        ("redo", "<Control><Shift>Z"),
+        ("cut", "<Control>x"),
+        ("copy", "<Control>c"),
+        ("paste", "<Control>v"),
+        ("find", "<Control>f"),
+        ("pastePlainText", "<Control><Shift>V"),
+        ("selectAll", "<Control>a"),
+        ("toggleBold", "<Control>b"),
+        ("toggleItalic", "<Control>i"),
+        ("toggleUnderline", "<Control>u"),
+        ("toggleStrike", "<Control>d"),
+        ("toggleCode", "<Control><Alt>grave"),
+        ("toggleHighlight", "<Control><Shift>h"),
+        ("clearFormat", "<Control>backslash"),
+        ("formatPainter", "<Control><Shift>c"),
+        ("insertLink", "<Control>k"),
+        ("insertMathInline", "<Control><Alt>m"),
+        ("insertMathBlock", "<Control><Shift>m"),
+        ("insertHorizontalRule", "<Control><Shift>l"),
+        ("insertFootnote", "<Control><Alt>f"),
+        ("insertTable", "<Control>t"),
+        ("promoteHeading", "<Control><Alt>period"),
+        ("demoteHeading", "<Control><Alt>comma"),
+        ("setParagraph", "<Control><Shift>0"),
+        ("setHeading1", "<Control>1"),
+        ("setHeading2", "<Control>2"),
+        ("setHeading3", "<Control>3"),
+        ("setHeading4", "<Control>4"),
+        ("setHeading5", "<Control>5"),
+        ("setHeading6", "<Control>6"),
+        ("toggleBlockquote", "<Control><Shift>Q"),
+        ("toggleCodeBlock", "<Control><Shift>k"),
+        ("formatCodeBlock", "<Shift><Alt>f"),
+        ("toggleBulletList", "<Control><Shift>bracketright"),
+        ("toggleOrderedList", "<Control><Shift>bracketleft"),
+        ("toggleTaskList", "<Control><Alt>t"),
+        ("restoreClosedTab", "<Control><Shift>T"),
+        ("indentListItem", "<Control>bracketright"),
+        ("outdentListItem", "<Control>bracketleft"),
+        ("openFolder", "<Control><Shift>o"),
+        ("closeFolder", "<Control><Alt>q"),
+        ("toggleSidebar", "<Control><Alt>z"),
+        ("toggleStatusBar", "<Control><Alt>x"),
+        ("toggleEditorFocusMode", "F8"),
+        ("toggleTypewriterMode", "F9"),
+        ("sourceMode", "<Control><Alt>u"),
+        ("toggleFocusMode", "<Control><Shift>f"),
+        ("zoomIn", "<Control>plus"),
+        ("zoomOut", "<Control>minus"),
+        ("showThemeSettings", "<Shift><Alt>t"),
+        ("resetZoom", "<Control>0"),
+    ];
+    for (command, accel) in expected {
+        assert_eq!(table.accel_for(command).as_deref(), Some(*accel), "default for {command}");
+    }
+    assert_eq!(table.accel_for("formatPainterApply"), None, "Linux has no format painter apply command");
 }
 
 #[test]
