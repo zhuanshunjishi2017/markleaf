@@ -12,6 +12,8 @@ export function resolveNativeCapabilities(hostPlatform?: NativeHostPlatform): Ho
     usesThemedVisualSelection: true,
     primaryActivationModifier: macOS ? 'meta' : 'ctrl',
     // Android 触屏无滚轮：wheel 缩放处理仅装在桌面宿主。
+    // macOS 的 WKWebView 子类已接管修饰键滚轮与捏合（触屏显示器的捏合在 WebKit
+    // 里表现为 Control+滚轮），前端再装一个非 passive 监听器会把捏合吞掉。
     // Linux 桌面由现有表达式自然推导：主修饰键 ctrl、安装 wheel 处理、
     // 全文档截图（WebKitGTK FULL_DOCUMENT 快照），无需专属分支。
     installsFrontendWheelHandler: !macOS && !android,
