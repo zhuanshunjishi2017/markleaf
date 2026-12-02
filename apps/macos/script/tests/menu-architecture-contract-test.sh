@@ -6,6 +6,7 @@ MAC_MENU="$ROOT_DIR/macos/Sources/MarkLeaf/Support/NativeMenuBuilder.swift"
 MAC_SHORTCUTS="$ROOT_DIR/macos/Sources/MarkLeaf/Support/ShortcutSettings.swift"
 MAC_CONTEXT="$ROOT_DIR/macos/Sources/MarkLeaf/Services/EditorSession+ContextMenu.swift"
 MAC_SESSION="$ROOT_DIR/macos/Sources/MarkLeaf/Services/EditorSession.swift"
+MAC_SAMPLE_RESOURCE="$ROOT_DIR/macos/Sources/MarkLeaf/Services/SampleDocumentResource.swift"
 WIN_MENU="$ROOT_DIR/windows/MarkLeaf/Native/NativeMenuService.cs"
 WIN_SHORTCUTS="$ROOT_DIR/windows/MarkLeaf/Commands/ShortcutCatalog.cs"
 
@@ -160,7 +161,9 @@ background="$(method_body "$MAC_SIDEBAR" backgroundMenu)"
 require_text "$background" '复制工作区路径'
 require_text "$background" '在 Finder 中显示'
 require_text "$MAC_MANAGER" 'controller(containing: target)'
-reject_text "$(method_body "$MAC_MANAGER" openSample)" 'try FileManager.default.removeItem'
+reject_text "$(method_body "$MAC_MANAGER" openSample)" 'removeItem'
+require_text "$(method_body "$MAC_MANAGER" openSample)" 'controller.openFileInTab(target)'
+reject_text "$(method_body "$MAC_MANAGER" openSample)" 'readOnly: true'
 require_text "$MAC_MENU" 'static let zoomOptions = EditorSession.zoomOptions'
 require_text "$MAC_SESSION" 'static let zoomOptions = [50, 75, 90, 100, 110, 125, 150, 175, 200]'
 require_text "$(sed -n '/headerOpenFolderButton.image = NSImage/,/headerOpenFolderButton.translatesAutoresizingMaskIntoConstraints/p' "$ROOT_DIR/macos/Sources/MarkLeaf/Views/SidebarView.swift")" 'plus'
@@ -181,9 +184,15 @@ require_text "$MAC_MENU" '"restartEditor"'
 require_text "$MAC_MENU" '"learnMarkdown"'
 require_text "$MAC_MENU" 'URL(string: "https://markdown.com.cn/basic-syntax/index.html")'
 require_text "$MAC_MENU" 'commandItem(L10n.t("HTML"), "copyHtml")'
-require_text "$MAC_MENU" '"openSampleAlert"'
-require_text "$MAC_MENU" '"openSampleYamlBasic"'
-require_text "$MAC_MENU" '"openSampleYamlAdvanced"'
+require_text "$MAC_MENU" 'SampleDocumentResource(command: command) != nil'
+require_text "$MAC_SAMPLE_RESOURCE" '"openSampleAlert"'
+require_text "$MAC_SAMPLE_RESOURCE" '"openSampleYamlBasic"'
+require_text "$MAC_SAMPLE_RESOURCE" '"openSampleYamlAdvanced"'
+require_text "$MAC_SAMPLE_RESOURCE" '"openSampleTypography"'
+win_help="$(method_body "$WIN_MENU" BuildHelpMenu)"
+require_text "$win_help" 'AppCommand.OpenSampleMarkdownBasics'
+require_text "$win_help" 'AppCommand.OpenSampleTypography'
+require_text "$MAC_SAMPLE_RESOURCE" '"TypographyProjectionDemo"'
 require_text "$MAC_CONTEXT" '"setMathNumber"'
 require_text "$MAC_CONTEXT" '"copyHtml"'
 

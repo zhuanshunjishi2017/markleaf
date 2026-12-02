@@ -452,6 +452,33 @@ internal sealed partial class MainForm
             case AppCommand.OpenSampleYamlAdvanced:
                 _ = OpenBundledSampleAsync("yaml-front-matter-advanced.md");
                 break;
+            case AppCommand.OpenSampleMarkdownBasics:
+                _ = OpenBundledSampleAsync("markdown-basics.md");
+                break;
+            case AppCommand.OpenSampleListsAndTasks:
+                _ = OpenBundledSampleAsync("lists-and-tasks.md");
+                break;
+            case AppCommand.OpenSampleTables:
+                _ = OpenBundledSampleAsync("tables.md");
+                break;
+            case AppCommand.OpenSampleCodeBlocks:
+                _ = OpenBundledSampleAsync("code-blocks.md");
+                break;
+            case AppCommand.OpenSampleMathFormulas:
+                _ = OpenBundledSampleAsync("math-formulas.md");
+                break;
+            case AppCommand.OpenSampleMermaidDiagrams:
+                _ = OpenBundledSampleAsync("mermaid-diagrams.md");
+                break;
+            case AppCommand.OpenSampleFootnotesAndLinks:
+                _ = OpenBundledSampleAsync("footnotes-and-links.md");
+                break;
+            case AppCommand.OpenSampleImages:
+                _ = OpenBundledSampleAsync("images.md");
+                break;
+            case AppCommand.OpenSampleTypography:
+                _ = OpenBundledSampleAsync("TypographyProjectionDemo.md");
+                break;
             case AppCommand.ShowPreferences:
                 ShowPreferences();
                 break;

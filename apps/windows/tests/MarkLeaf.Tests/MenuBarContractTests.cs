@@ -481,6 +481,7 @@ public sealed class MenuBarContractTests
             Assert.AreEqual(0u, GetMenuState(help, (uint)AppCommand.LearnMarkdown, 0) & 0x3u);
             Assert.AreEqual(0u, GetMenuState(help, (uint)AppCommand.OpenOnlineHelp, 0) & 0x3u);
             Assert.AreEqual(0u, GetMenuState(help, (uint)AppCommand.OpenSampleYamlBasic, 0) & 0x3u);
+            Assert.AreEqual(0u, GetMenuState(help, (uint)AppCommand.OpenSampleTypography, 0) & 0x3u);
             Assert.AreEqual(0u, GetMenuState(help, (uint)AppCommand.ShowCodeFormatter, 0) & 0x3u);
         }
         finally

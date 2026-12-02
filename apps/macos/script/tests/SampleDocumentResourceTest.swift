@@ -7,15 +7,31 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) {
     }
 }
 
-expect(SampleDocumentResource.allCases.count == 3, "Windows 1.6.0 needs three bundled sample documents")
+expect(SampleDocumentResource.allCases.count == 12, "the help menu lists twelve bundled sample documents")
 expect(SampleDocumentResource.allCases.map(\.fileName) == [
     "alert-examples.md",
     "yaml-front-matter-basic.md",
     "yaml-front-matter-advanced.md",
-], "sample resource names must match the migration contract")
+    "markdown-basics.md",
+    "lists-and-tasks.md",
+    "tables.md",
+    "code-blocks.md",
+    "math-formulas.md",
+    "mermaid-diagrams.md",
+    "footnotes-and-links.md",
+    "images.md",
+    "TypographyProjectionDemo.md",
+], "sample resource names must match the bundled files and the Windows commands")
+expect(Set(SampleDocumentResource.allCases.map(\.command)).count == 12, "each sample needs its own menu command")
+expect(Set(SampleDocumentResource.allCases.map(\.titleKey)).count == 12, "each sample needs its own menu title")
+for sample in SampleDocumentResource.allCases {
+    expect(SampleDocumentResource(command: sample.command) == sample, "\(sample.command) should round-trip to \(sample.rawValue)")
+    expect(sample.command.hasPrefix("openSample"), "\(sample.command) should keep the openSample prefix shared with Windows")
+}
 expect(SampleDocumentResource(command: "openSampleAlert") == .alertExamples, "alert menu command should map to its sample")
 expect(SampleDocumentResource(command: "openSampleYamlBasic") == .yamlBasic, "basic YAML menu command should map to its sample")
 expect(SampleDocumentResource(command: "openSampleYamlAdvanced") == .yamlAdvanced, "advanced YAML menu command should map to its sample")
+expect(SampleDocumentResource(command: "openSampleTypography") == .typographyDemo, "typography menu command should map to its sample")
 expect(SampleDocumentResource(command: "openUnknown") == nil, "unknown commands must not resolve to samples")
 
 let cache = URL(fileURLWithPath: "/tmp/markleaf-sample-cache", isDirectory: true)

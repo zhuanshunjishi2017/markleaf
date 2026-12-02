@@ -26,7 +26,10 @@ let appCommands = [
     "recoverUnsavedFiles", "showPreferences", "showAbout", "openWelcome", "openChangelog",
     "showShortcuts", "installOptionalFonts", "codeFormatterManager", "checkForUpdates",
     "openHelp", "learnMarkdown", "openSampleAlert", "openSampleYamlBasic",
-    "openSampleYamlAdvanced", "toggleFollowSystemTheme", "toggleCodeHighlight", "showThemeSettings",
+    "openSampleYamlAdvanced", "openSampleMarkdownBasics", "openSampleListsAndTasks",
+    "openSampleTables", "openSampleCodeBlocks", "openSampleMathFormulas", "openSampleMermaidDiagrams",
+    "openSampleFootnotesAndLinks", "openSampleImages", "openSampleTypography",
+    "toggleFollowSystemTheme", "toggleCodeHighlight", "showThemeSettings",
 ]
 let windowCommands = [
     "new", "newPlainText", "newWindow", "open", "openReadOnly", "openInNewWindow", "openFolder",

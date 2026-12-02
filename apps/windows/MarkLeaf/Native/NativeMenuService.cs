@@ -1337,6 +1337,15 @@ internal sealed class NativeMenuService : IDisposable
             AppendCommand(samples, AppCommand.OpenSampleAlert, Loc.Get("menu.help.sampleAlert"));
             AppendCommand(samples, AppCommand.OpenSampleYamlBasic, Loc.Get("menu.help.sampleYamlBasic"));
             AppendCommand(samples, AppCommand.OpenSampleYamlAdvanced, Loc.Get("menu.help.sampleYamlAdvanced"));
+            AppendCommand(samples, AppCommand.OpenSampleMarkdownBasics, Loc.Get("menu.help.sampleMarkdownBasics"));
+            AppendCommand(samples, AppCommand.OpenSampleListsAndTasks, Loc.Get("menu.help.sampleListsAndTasks"));
+            AppendCommand(samples, AppCommand.OpenSampleTables, Loc.Get("menu.help.sampleTables"));
+            AppendCommand(samples, AppCommand.OpenSampleCodeBlocks, Loc.Get("menu.help.sampleCodeBlocks"));
+            AppendCommand(samples, AppCommand.OpenSampleMathFormulas, Loc.Get("menu.help.sampleMathFormulas"));
+            AppendCommand(samples, AppCommand.OpenSampleMermaidDiagrams, Loc.Get("menu.help.sampleMermaidDiagrams"));
+            AppendCommand(samples, AppCommand.OpenSampleFootnotesAndLinks, Loc.Get("menu.help.sampleFootnotesAndLinks"));
+            AppendCommand(samples, AppCommand.OpenSampleImages, Loc.Get("menu.help.sampleImages"));
+            AppendCommand(samples, AppCommand.OpenSampleTypography, Loc.Get("menu.help.sampleTypography"));
             AppendPopup(menu, Loc.Get("menu.help.samples"), samples);
             AppendSeparator(menu);
             AppendCommand(menu, AppCommand.ShowShortcuts, Loc.Get("menu.help.shortcuts"));

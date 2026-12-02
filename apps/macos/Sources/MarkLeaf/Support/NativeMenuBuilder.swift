@@ -715,7 +715,7 @@ final class MenuRouter: NSObject, NSMenuItemValidation, NSMenuDelegate {
             if let url = URL(string: "https://markdown.com.cn/basic-syntax/index.html") {
                 NSWorkspace.shared.open(url)
             }
-        case "openSampleAlert", "openSampleYamlBasic", "openSampleYamlAdvanced":
+        case let command where SampleDocumentResource(command: command) != nil:
             guard let sample = SampleDocumentResource(command: command) else { return }
             AppWindowManager.shared.openSample(sample)
         case "treeView", "listView":

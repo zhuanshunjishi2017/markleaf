@@ -180,10 +180,15 @@ internal sealed partial class MainForm
             return;
         }
 
-        string markdown;
+        // Help samples open as their own file (the tab shows the sample's file name)
+        // and stay editable, matching macOS. The copy lives in the cache directory
+        // and is refreshed in place on every open, so exercises never touch the
+        // bundled resource and reopening the sample activates the same tab.
+        var cachePath = Path.Combine(_paths.DataDirectory, "Cache", fileName);
         try
         {
-            markdown = File.ReadAllText(sourcePath);
+            Directory.CreateDirectory(Path.GetDirectoryName(cachePath)!);
+            File.WriteAllText(cachePath, File.ReadAllText(sourcePath));
         }
         catch
         {
@@ -191,12 +196,7 @@ internal sealed partial class MainForm
             return;
         }
 
-        // Help samples are practice documents. Keep them editable but untitled so
-        // opening another sample never overwrites a previous exercise.
-        var document = _documentFileService.CreateNew();
-        document.Markdown = markdown;
-        document.SavedMarkdown = markdown;
-        await AddAndActivateDocumentAsync(document);
+        await OpenDocumentPathAsync(cachePath);
     }
 
     private async Task ShowWelcomeAsync()

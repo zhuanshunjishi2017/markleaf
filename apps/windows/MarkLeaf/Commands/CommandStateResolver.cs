@@ -40,6 +40,11 @@ public static class CommandStateResolver
                 or AppCommand.ShowThemeSettings
                 or AppCommand.OpenOnlineHelp or AppCommand.OpenSampleAlert
                 or AppCommand.OpenSampleYamlBasic or AppCommand.OpenSampleYamlAdvanced
+                or AppCommand.OpenSampleMarkdownBasics or AppCommand.OpenSampleListsAndTasks
+                or AppCommand.OpenSampleTables or AppCommand.OpenSampleCodeBlocks
+                or AppCommand.OpenSampleMathFormulas or AppCommand.OpenSampleMermaidDiagrams
+                or AppCommand.OpenSampleFootnotesAndLinks or AppCommand.OpenSampleImages
+                or AppCommand.OpenSampleTypography
                 or AppCommand.RecoverUnsavedFiles
                 => new(true),
             AppCommand.FollowSystemColorMode => new(true, context.FollowSystemColorMode),

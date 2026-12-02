@@ -785,9 +785,9 @@ final class AppWindowManager {
         }
     }
 
-    /// 打开内置示例文档；每次从 bundle 刷新缓存副本，用户编辑不会污染资源。
-    /// 示例按缓存目录里的文件打开（和欢迎文档、更新内容一样，是只读的），
-    /// 所以标签显示示例自己的文件名，要改动可以另存为；没有窗口时才新开一个。
+    /// 打开内置示例文档：从 bundle 刷新缓存副本后按文件打开，标签显示示例自己的文件名。
+    /// 示例是可编辑的练习文档，改动只落在缓存副本上，不会污染 bundle 里的资源；
+    /// 缓存文件就地覆盖而不是删除重建，所以标签的文件身份稳定，去重靠路径就能命中。
     func openSample(_ sample: SampleDocumentResource) {
         guard let source = sample.bundledURL(in: Bundle.main) else {
             activeSession?.statusText = L10n.t("未找到示例文档")
@@ -806,10 +806,8 @@ final class AppWindowManager {
         }
         do {
             try FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
-            if FileManager.default.fileExists(atPath: target.path) {
-                try FileManager.default.removeItem(at: target)
-            }
-            try FileManager.default.copyItem(at: source, to: target)
+            // 就地覆盖：标签里的文件身份不变，示例开着时再点一次也只会激活同一个标签。
+            try Data(contentsOf: source).write(to: target)
         } catch {
             activeSession?.statusText = L10n.t("无法打开示例文档")
             return
@@ -819,7 +817,7 @@ final class AppWindowManager {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
             guard let self else { return }
             let controller = self.activeWindowController ?? self.newWindow()
-            controller.openFileInTab(target, readOnly: true)
+            controller.openFileInTab(target)
             controller.window?.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
         }

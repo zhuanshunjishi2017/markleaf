@@ -16,6 +16,9 @@ enum MenuCommandAvailabilityPolicy {
         "openWelcome", "openChangelog", "showShortcuts", "installOptionalFonts",
         "codeFormatterManager", "checkForUpdates", "openHelp", "learnMarkdown",
         "openSampleAlert", "openSampleYamlBasic", "openSampleYamlAdvanced",
+        "openSampleMarkdownBasics", "openSampleListsAndTasks", "openSampleTables",
+        "openSampleCodeBlocks", "openSampleMathFormulas", "openSampleMermaidDiagrams",
+        "openSampleFootnotesAndLinks", "openSampleImages", "openSampleTypography",
         "toggleFollowSystemTheme", "toggleCodeHighlight", "showThemeSettings",
     ]
 

@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Windows.Forms;
 using System.Text.Json;
 using MarkLeaf.App;
 using MarkLeaf.Commands;
@@ -206,16 +207,32 @@ public sealed class DocumentRestoreIntegrationTests
     }
 
     [STATestMethod]
-    public void BundledSampleOpensAsEditableUntitledCopy()
+    public void BundledSampleOpensAsEditableNamedFile()
     {
         WithForm(form =>
         {
-            ((Task)Method("OpenBundledSampleAsync").Invoke(form, ["alert-examples.md"])!).GetAwaiter().GetResult();
+            // Pump the message loop while waiting: OpenDocumentPathAsync awaits on the
+            // form's synchronization context, which a blocking GetResult() never runs.
+            var opening = (Task)Method("OpenBundledSampleAsync").Invoke(form, ["alert-examples.md"])!;
+            var deadline = DateTime.UtcNow.AddSeconds(20);
+            while (!opening.IsCompleted && DateTime.UtcNow < deadline)
+            {
+                Application.DoEvents();
+                Thread.Sleep(10);
+            }
+            Assert.IsTrue(opening.IsCompleted, "opening a bundled sample should finish");
+            opening.GetAwaiter().GetResult();
             var document = (MarkdownDocument)Field("_document").GetValue(form)!;
-            Assert.IsNull(document.FilePath);
+            // Samples open like macOS: the tab shows the sample's own file name and the
+            // document stays editable, while the bundled resource is never touched.
+            Assert.IsNotNull(document.FilePath);
+            Assert.AreEqual("alert-examples.md", Path.GetFileName(document.FilePath));
             Assert.IsFalse(document.IsReadOnly || document.IsUserReadOnly);
             Assert.IsFalse(document.IsDirty);
             Assert.IsTrue(document.Markdown.Contains("提示框", StringComparison.Ordinal));
+            Assert.AreNotEqual(
+                Path.Combine(AppContext.BaseDirectory, "Resources", "Samples", "alert-examples.md"),
+                document.FilePath);
         });
     }
 
