@@ -269,6 +269,17 @@ pub struct AppWindow {
     sidebar_animation: RefCell<Option<SidebarAnimation>>,
     /// 界面语言(设置显式值或 glib locale 解析)。
     lang: String,
+    /// 段落专注模式开关(内核 setEditorFocusMode 的状态,宿主负责记住)。
+    focus_mode: std::cell::Cell<bool>,
+    /// 打字机模式开关(内核 setEditorTypewriterMode 的状态)。
+    typewriter_mode: std::cell::Cell<bool>,
+    /// 状态栏容器(状态栏开关和最简模式要显示/隐藏它)。
+    status_bar: gtk::Box,
+    /// 最简模式开关;退出时恢复进入前的侧栏与状态栏可见性。
+    minimal_mode: std::cell::Cell<bool>,
+    minimal_restore: std::cell::Cell<(bool, bool)>,
+    /// 最近关闭的标签路径,供「重新打开关闭的标签」。
+    closed_tabs: RefCell<Vec<PathBuf>>,
     /// 工作区根(供 watcher 重扫)。
     workspace_root: Rc<RefCell<Option<PathBuf>>>,
     /// 工作区监视器(保持存活维持 inotify 订阅)。
@@ -541,6 +552,12 @@ impl AppWindow {
             sidebar_width_memory: std::cell::Cell::new(initial_sidebar_width),
             sidebar_animation: RefCell::new(None),
             lang,
+            focus_mode: std::cell::Cell::new(false),
+            typewriter_mode: std::cell::Cell::new(false),
+            status_bar: status_bar.clone(),
+            minimal_mode: std::cell::Cell::new(false),
+            minimal_restore: std::cell::Cell::new((true, true)),
+            closed_tabs: RefCell::new(Vec::new()),
             workspace_root,
             watcher: RefCell::new(None),
             needs_rescan: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -992,6 +1009,11 @@ impl AppWindow {
     }
 
     // ---- 内部 ----
+
+    /// 状态栏当前文案(测试与诊断用)。
+    pub fn status_text(&self) -> String {
+        self.status_text.borrow().text().to_string()
+    }
 
     pub(crate) fn set_status(self: &Rc<Self>, text: &str) {
         let label = self.status_text.borrow();
@@ -2694,6 +2716,70 @@ impl AppWindow {
         dialog.present();
     }
 
+    /// 打开文件夹作为工作区:文件夹对话框 → 侧栏扫描 + inotify 监视 + 记录最近文件夹。
+    /// win.openFolder 专用 action 和 win.command::openFolder 共用这一处。
+    fn run_open_folder_dialog(self: &Rc<Self>) {
+        let dialog = gtk::FileDialog::new();
+        let this = self.clone();
+        dialog.select_folder(Some(&self.window), None::<&gio::Cancellable>, move |result| {
+            let Ok(file) = result else { return };
+            let Some(path) = file.path() else { return };
+            this.sidebar.set_workspace_root(Some(path.clone()));
+            this.start_workspace_watcher(&path);
+            {
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.to_string_lossy().into_owned());
+                let mut settings = this.settings.borrow_mut();
+                settings.remember_recent_folder(path.to_string_lossy().as_ref(), &name);
+            }
+            crate::app::persist_settings(&this.settings.borrow());
+        });
+    }
+
+    /// 插入超链接:输入地址后交给内核 setLink,由内核包裹选区或插入链接文字。
+    fn show_insert_link_dialog(self: &Rc<Self>) {
+        let dialog = gtk::Dialog::builder()
+            .title(crate::l10n::tr(&self.lang, "插入超链接…").unwrap_or_else(|| "插入超链接…".into()))
+            .transient_for(&self.window)
+            .modal(true)
+            .build();
+        let content = dialog.content_area();
+        let box_ = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        box_.set_margin_top(12);
+        box_.set_margin_bottom(4);
+        box_.set_margin_start(12);
+        box_.set_margin_end(12);
+        let entry = gtk::Entry::new();
+        entry.set_placeholder_text(Some("https://"));
+        entry.set_activates_default(true);
+        box_.append(&entry);
+        content.append(&box_);
+        dialog.add_button(
+            crate::l10n::tr(&self.lang, "取消").unwrap_or_else(|| "取消".into()).as_str(),
+            gtk::ResponseType::Cancel,
+        );
+        dialog.add_button(
+            crate::l10n::tr(&self.lang, "确定").unwrap_or_else(|| "确定".into()).as_str(),
+            gtk::ResponseType::Ok,
+        );
+        dialog.set_default_response(gtk::ResponseType::Ok);
+        let this = self.clone();
+        let entry_for_reply = entry.clone();
+        dialog.connect_response(move |dialog, response| {
+            if response == gtk::ResponseType::Ok {
+                let href = entry_for_reply.text().trim().to_string();
+                if !href.is_empty() {
+                    this.send_command_to_active_with_text("setLink", &href);
+                }
+            }
+            dialog.close();
+        });
+        dialog.present();
+        entry.grab_focus();
+    }
+
     fn save_active_tab(self: &Rc<Self>) {
         if let Some(state) = self.active_tab() {
             self.save_tab(&state);
@@ -3384,7 +3470,53 @@ fn popover_from_box(child: &gtk::Box) -> gtk::Popover {
     /// 关闭当前标签页:走 close_page 信号(脏文档触发确认链)。
     fn close_current_tab(self: &Rc<Self>) {
         let Some(state) = self.active_tab() else { return };
+        // 记下路径,供「重新打开关闭的标签」。
+        if let Some(path) = state.document.borrow().path.clone() {
+            let mut closed = self.closed_tabs.borrow_mut();
+            closed.push(path);
+            if closed.len() > 20 {
+                closed.remove(0);
+            }
+        }
         self.tabs.borrow().close_page(&state.page);
+    }
+
+    /// 重新打开最近关闭的标签:按记录的路径在新标签里打开。
+    fn reopen_closed_tab(self: &Rc<Self>) {
+        let path = self.closed_tabs.borrow_mut().pop();
+        let Some(path) = path else {
+            self.set_status("没有可重新打开的标签");
+            return;
+        };
+        self.open_document_in_tab(&path);
+    }
+
+    /// 状态栏开关(只影响当前窗口)。
+    fn toggle_status_bar(self: &Rc<Self>) {
+        let visible = !self.status_bar.is_visible();
+        self.status_bar.set_visible(visible);
+        self.set_status(if visible { "已显示状态栏" } else { "已隐藏状态栏" });
+    }
+
+    /// 最简模式(对齐 macOS toggleFocusMode):隐藏侧栏与状态栏,退出时恢复进入前的状态。
+    fn toggle_minimal_mode(self: &Rc<Self>) {
+        if self.minimal_mode.get() {
+            let (sidebar, status) = self.minimal_restore.get();
+            self.minimal_mode.set(false);
+            if sidebar && self.paned.position() == 0 {
+                self.animate_sidebar_toggle();
+            }
+            self.status_bar.set_visible(status);
+            self.set_status("最简模式已关闭");
+            return;
+        }
+        self.minimal_restore.set((self.paned.position() > 0, self.status_bar.is_visible()));
+        self.minimal_mode.set(true);
+        if self.paned.position() > 0 {
+            self.animate_sidebar_toggle();
+        }
+        self.status_bar.set_visible(false);
+        self.set_status("最简模式已开启");
     }
 
     /// 关闭工作区(文件菜单入口):清侧栏/监视器与根记录。
@@ -3409,6 +3541,19 @@ fn popover_from_box(child: &gtk::Box) -> gtk::Popover {
                 &document_id,
                 0,
                 serde_json::json!({ "command": command }),
+                None,
+            ));
+        }
+    }
+
+    /// 带 text 参数的内核命令(如 setLink 的地址、setEditorFocusMode 的 1/0)。
+    fn send_command_to_active_with_text(self: &Rc<Self>, command: &str, text: &str) {
+        if let Some(state) = self.active_tab() {
+            let document_id = state.document.borrow().document_id.clone();
+            state.webview.post_to_editor(&HostMessage::command_with_request(
+                &document_id,
+                0,
+                serde_json::json!({ "command": command, "text": text }),
                 None,
             ));
         }
@@ -3466,6 +3611,27 @@ fn popover_from_box(child: &gtk::Box) -> gtk::Popover {
             "zoomIn" => self.zoom_active_by(10),
             "zoomOut" => self.zoom_active_by(-10),
             "resetZoom" => self.set_active_tab_zoom(100),
+            // 打开文件夹:复用专用 action 的文件夹对话框。
+            "openFolder" => self.run_open_folder_dialog(),
+            // 插入超链接:弹地址输入框,确认后内核 setLink。
+            "insertLink" => self.show_insert_link_dialog(),
+            // 段落专注模式 / 打字机模式:开关状态由宿主记住,翻转发给内核。
+            "toggleEditorFocusMode" => {
+                let next = !self.focus_mode.get();
+                self.focus_mode.set(next);
+                self.send_command_to_active_with_text("setEditorFocusMode", if next { "1" } else { "0" });
+                self.set_status(if next { "已开启段落专注模式" } else { "已关闭段落专注模式" });
+            }
+            "toggleTypewriterMode" => {
+                let next = !self.typewriter_mode.get();
+                self.typewriter_mode.set(next);
+                self.send_command_to_active_with_text("setEditorTypewriterMode", if next { "1" } else { "0" });
+                self.set_status(if next { "已开启打字机模式" } else { "已关闭打字机模式" });
+            }
+            "toggleStatusBar" => self.toggle_status_bar(),
+            "toggleFocusMode" => self.toggle_minimal_mode(),
+            "restoreClosedTab" => self.reopen_closed_tab(),
+            "showThemeSettings" => self.show_style_settings_dialog(),
             // 声明代码语言:弹语言选择对话框(对齐桌面 declareCodeBlockLanguage)。
             "declareCodeLanguage" => self.show_code_language_dialog(),
             // 本地图片:文件对话框选择后拷入文档目录 assets 并插入相对引用。
@@ -3707,6 +3873,77 @@ fn popover_from_box(child: &gtk::Box) -> gtk::Popover {
             // 深浅切换:重新下发样式(跟随系统时配色主题随外观变化)。
             this.reapply_styles();
         });
+    }
+
+    /// 样式与配色(对齐 macOS 主题设置的精简版):选择排版样式与配色方案,确认后保存并重发样式。
+    /// Linux 暂不提供导入自定义主题、可选字体安装等 macOS 主题窗口的完整功能。
+    fn show_style_settings_dialog(self: &Rc<Self>) {
+        let catalog = crate::export::styles::global();
+        let dialog = gtk::Dialog::builder()
+            .title(crate::l10n::tr(&self.lang, "主题设置…").unwrap_or_else(|| "主题设置…".into()))
+            .transient_for(&self.window)
+            .modal(true)
+            .build();
+        let content = dialog.content_area();
+        let box_ = gtk::Box::new(gtk::Orientation::Vertical, 10);
+        box_.set_margin_top(12);
+        box_.set_margin_bottom(4);
+        box_.set_margin_start(12);
+        box_.set_margin_end(12);
+
+        let style_names: Vec<&str> = catalog.styles.iter().map(|s| s.display_name.as_str()).collect();
+        let style_dropdown = gtk::DropDown::from_strings(&style_names);
+        let current_style = self.settings.borrow().markdown_style.clone();
+        if let Some(index) = catalog.styles.iter().position(|s| s.id == current_style) {
+            style_dropdown.set_selected(index as u32);
+        }
+        let theme_names: Vec<&str> = catalog.color_themes.iter().map(|t| t.display_name.as_str()).collect();
+        let theme_dropdown = gtk::DropDown::from_strings(&theme_names);
+        if let Some(id) = self.current_theme_id() {
+            if let Some(index) = catalog.color_themes.iter().position(|t| t.id == id) {
+                theme_dropdown.set_selected(index as u32);
+            }
+        }
+
+        let style_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        style_row.append(&gtk::Label::new(Some("排版样式")));
+        style_row.append(&style_dropdown);
+        let theme_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        theme_row.append(&gtk::Label::new(Some("配色方案")));
+        theme_row.append(&theme_dropdown);
+        box_.append(&style_row);
+        box_.append(&theme_row);
+        content.append(&box_);
+
+        dialog.add_button(
+            crate::l10n::tr(&self.lang, "取消").unwrap_or_else(|| "取消".into()).as_str(),
+            gtk::ResponseType::Cancel,
+        );
+        dialog.add_button(
+            crate::l10n::tr(&self.lang, "确定").unwrap_or_else(|| "确定".into()).as_str(),
+            gtk::ResponseType::Ok,
+        );
+        let this = self.clone();
+        dialog.connect_response(move |dialog, response| {
+            if response == gtk::ResponseType::Ok {
+                let style_index = style_dropdown.selected() as usize;
+                let theme_index = theme_dropdown.selected() as usize;
+                if let Some(style) = catalog.styles.get(style_index) {
+                    this.settings.borrow_mut().markdown_style = style.id.clone();
+                }
+                if let Some(theme) = catalog.color_themes.get(theme_index) {
+                    let mut settings = this.settings.borrow_mut();
+                    settings.color_theme = theme.id.clone();
+                    // 显式选了配色就固定下来,不再跟随系统深浅。
+                    settings.follow_system_theme = false;
+                }
+                crate::app::persist_settings(&this.settings.borrow());
+                this.reapply_styles();
+                this.set_status("已应用样式与配色");
+            }
+            dialog.close();
+        });
+        dialog.present();
     }
 
     /// 下发给内核的 applyStyles 载荷:整个样式目录 + 当前排版样式与配色主题。
