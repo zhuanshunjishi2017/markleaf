@@ -361,6 +361,9 @@ fn block_type_display_name(block_type: &str) -> String {
     }
 }
 
+/// 在窗口上注册了专用 action、自己挂加速键的命令(其余命令统一走 win.command::<id>)。
+const DEDICATED_ACTIONS: [&str; 4] = ["export", "print", "openFolder", "toggleSidebar"];
+
 impl AppWindow {
     pub fn new(
         app: &adw::Application,
@@ -2351,6 +2354,14 @@ impl AppWindow {
     }
 
     /// 缩放:webview zoom level + 状态栏文本 + 设置持久化。
+    /// 按百分比步进缩放当前标签(zoomIn / zoomOut 快捷键用),范围与状态栏一致。
+    fn zoom_active_by(self: &Rc<Self>, delta: i32) {
+        let Some(state) = self.active_tab() else { return };
+        let current = (state.zoom.get() * 100.0).round() as i32;
+        let next = (current + delta).clamp(50, 300);
+        self.set_active_tab_zoom(next);
+    }
+
     fn set_active_tab_zoom(self: &Rc<Self>, percent: i32) {
         let Some(state) = self.active_tab() else { return };
         let level = percent as f64 / 100.0;
@@ -2405,6 +2416,12 @@ impl AppWindow {
     }
 
     fn install_actions(self: &Rc<Self>, app: &adw::Application, windows: Rc<RefCell<Vec<Rc<AppWindow>>>>) {
+        // 专用 action(导出、打印、打开文件夹、侧栏)自己挂加速键,其余命令走 win.command::<id>。
+        // 键位取自默认表(叠加用户自定义),fallback 只在表里没有该命令时使用。
+        let table_for_actions = crate::app::shortcuts(&self.settings.borrow());
+        let accel_or = |command: &str, fallback: &str| -> String {
+            table_for_actions.accel_for(command).unwrap_or_else(|| fallback.to_string())
+        };
         // startup 时挂载 WebContext 数据(窗口构造时 context() 需要)。
         // 由 app.rs 保证顺序;此处防御:若缺失,首标签打开会 panic(可观测)。
 
@@ -2496,14 +2513,14 @@ impl AppWindow {
         let export_action = gio::SimpleAction::new("export", None);
         export_action.connect_activate(move |_, _| export_dialog::show(&this_export));
         self.window.add_action(&export_action);
-        app.set_accels_for_action("win.export", &["<Control><Shift>e"]);
+        app.set_accels_for_action("win.export", &[accel_or("export", "<Control><Shift>e").as_str()]);
 
         // 打印:打印导出 HTML(带打印友好浅色覆盖)。
         let this_print = self.clone();
         let print_action = gio::SimpleAction::new("print", None);
         print_action.connect_activate(move |_, _| export_dialog::print_active(&this_print));
         self.window.add_action(&print_action);
-        app.set_accels_for_action("win.print", &["<Control>p"]);
+        app.set_accels_for_action("win.print", &[accel_or("print", "<Control>p").as_str()]);
 
         // 打开工作区目录 → 侧栏扫描 + inotify 监视。
         let sidebar_for_folder = self.sidebar.clone();
@@ -2543,8 +2560,8 @@ impl AppWindow {
         *sidebar_watch_holder.borrow_mut() = Some(self.clone());
         let _ = &sidebar_watch_holder;
         self.window.add_action(&open_folder_action);
-        app.set_accels_for_action("win.openFolder", &["<Control><Shift>o"]);
-        app.set_accels_for_action("win.toggleSidebar", &["<Control>backslash"]);
+        app.set_accels_for_action("win.openFolder", &[accel_or("openFolder", "<Control><Shift>o").as_str()]);
+        app.set_accels_for_action("win.toggleSidebar", &[accel_or("toggleSidebar", "<Control><Alt>z").as_str()]);
 
         let this = self.clone();
         let new_workspace_file = gio::SimpleAction::new("newWorkspaceMarkdown", None);
@@ -2571,12 +2588,16 @@ impl AppWindow {
         }
         self.window.add_action(&close_action);
 
-        // 加速键:注册在 app 层(win. 前缀)。
+
+        // 加速键:默认表里的每个命令都挂到 win.command::<id> 上。这条路由经 command_router
+        // 分派,内核直通命令和宿主命令都能到达,所以编辑类、插入类、文件类快捷键都靠它生效。
+        // 少数命令另有专用 action(win.export 等),它们自己会挂加速键,这里跳过以免覆盖。
         let table = crate::app::shortcuts(&self.settings.borrow());
-        for command in ["open", "save", "saveAs", "find", "sourceMode"] {
-            if let Some(accel_string) = table.accel_for(command) {
-                app.set_accels_for_action(&format!("win.{command}"), &[accel_string.as_str()]);
+        for (command, accel) in table.bindings() {
+            if DEDICATED_ACTIONS.contains(&command) {
+                continue;
             }
+            app.set_accels_for_action(&format!("win.command::{command}"), &[accel]);
         }
         app.set_accels_for_action("win.close-window", &["<Control><Shift>w"]);
     }
@@ -3439,6 +3460,12 @@ fn popover_from_box(child: &gtk::Box) -> gtk::Popover {
             "new" => {
                 self.create_tab_blank();
             }
+            // 新建文本文件:与 Markdown 新标签同一入口,只是文档类型不同。
+            "newPlainText" => self.create_tab_blank_with_type("plainText"),
+            // 缩放:沿用状态栏的缩放入口(百分比,100 为基准)。
+            "zoomIn" => self.zoom_active_by(10),
+            "zoomOut" => self.zoom_active_by(-10),
+            "resetZoom" => self.set_active_tab_zoom(100),
             // 声明代码语言:弹语言选择对话框(对齐桌面 declareCodeBlockLanguage)。
             "declareCodeLanguage" => self.show_code_language_dialog(),
             // 本地图片:文件对话框选择后拷入文档目录 assets 并插入相对引用。
