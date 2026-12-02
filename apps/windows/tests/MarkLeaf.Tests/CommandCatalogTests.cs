@@ -42,10 +42,13 @@ public sealed class CommandCatalogTests
         Assert.AreEqual(AppCommand.CloseOtherDocumentTabs, closeOtherTabs);
         Assert.IsTrue(manager.TryGetCommand(Keys.F11, out var editorFullScreen));
         Assert.AreEqual(AppCommand.ToggleEditorFullScreen, editorFullScreen);
-        Assert.IsTrue(manager.TryGetCommand(Keys.Shift | Keys.F11, out var minimalMode));
+        // Minimal mode follows the macOS catalog (Command-Shift-F there), not Shift+F11.
+        Assert.IsTrue(manager.TryGetCommand(Keys.Control | Keys.Shift | Keys.F, out var minimalMode));
         Assert.AreEqual(AppCommand.ToggleFocusMode, minimalMode);
 
-        Assert.IsFalse(manager.TryGetCommand(Keys.Control | Keys.Alt | Keys.N, out _));
+        // New plain text document follows the macOS catalog (Command-Option-N there).
+        Assert.IsTrue(manager.TryGetCommand(Keys.Control | Keys.Alt | Keys.N, out var newPlainText));
+        Assert.AreEqual(AppCommand.NewPlainText, newPlainText);
     }
 
     [TestMethod]
