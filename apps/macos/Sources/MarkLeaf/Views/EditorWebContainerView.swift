@@ -46,6 +46,12 @@ final class EditorWebView: WKWebView {
     override func magnify(with event: NSEvent) {
         // 触控板双指捏合：AppKit 的 magnification 为缩放因子增量，放大为正。
         // 捏合开始时只会收到一次零增量的 `began`，不能把它当成缩放。
+        handleMagnify(event)
+        // WKWebView 自己不实现 magnify，不转发的话事件会沿响应链继续上抛。
+        super.magnify(with: event)
+    }
+
+    private func handleMagnify(_ event: NSEvent) {
         guard let magnification = EditorGestureZoomPolicy.magnificationDelta(for: gestureEvent(event)) else { return }
         let point = convert(event.locationInWindow, from: nil)
         editorSession?.handleZoomWheel(
@@ -68,16 +74,26 @@ final class EditorWebView: WKWebView {
             return
         }
 
+        if handleZoomScrollWheel(event, route: route) {
+            return
+        }
+        // 零增量的手势事件（例如 Control 捏合的开始帧）不能吞掉，
+        // 否则会卡住 WebKit 的滚动状态机。
+        super.scrollWheel(with: event)
+    }
+
+    /// 返回是否已经把这次滚轮当作缩放消费掉。
+    private func handleZoomScrollWheel(_ event: NSEvent, route: EditorScrollWheelRoute) -> Bool {
         let gesture = gestureEvent(event)
         let deltaY: Double
         switch route {
         case .commandZoom:
             deltaY = -gesture.scrollingDeltaY
         case .pinchZoom:
-            guard let controlDelta = EditorGestureZoomPolicy.controlWheelDelta(for: gesture) else { return }
+            guard let controlDelta = EditorGestureZoomPolicy.controlWheelDelta(for: gesture) else { return false }
             deltaY = -controlDelta
         case .scroll:
-            return
+            return false
         }
         let point = convert(event.locationInWindow, from: nil)
         editorSession?.handleZoomWheel(
@@ -87,6 +103,7 @@ final class EditorWebView: WKWebView {
             clientX: Double(point.x),
             clientY: Double(point.y)
         )
+        return true
     }
 
     private func gestureEvent(_ event: NSEvent) -> EditorGestureZoomEvent {

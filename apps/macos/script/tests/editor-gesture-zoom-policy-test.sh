@@ -22,3 +22,7 @@ grep -Fq 'EditorGestureZoomPolicy.magnificationDelta(for: gestureEvent(event))' 
   echo "FAIL: magnify must go through EditorGestureZoomPolicy" >&2; exit 1; }
 grep -Fq 'EditorGestureZoomPolicy.controlWheelDelta(for: gesture)' "$VIEW" || {
   echo "FAIL: control-wheel pinch must go through EditorGestureZoomPolicy" >&2; exit 1; }
+grep -Fq 'super.magnify(with: event)' "$VIEW" || {
+  echo "FAIL: magnify must be forwarded so it does not bubble to the window" >&2; exit 1; }
+grep -Fq 'super.scrollWheel(with: event)' "$VIEW" || {
+  echo "FAIL: zero-delta gesture wheel events must still reach WebKit" >&2; exit 1; }
