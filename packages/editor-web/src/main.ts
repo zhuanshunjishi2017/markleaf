@@ -2212,8 +2212,8 @@ window.addEventListener('unhandledrejection', () => {
   send('error', { message: 'Unhandled frontend promise rejection.' })
 })
 
-// Windows WebView2 仍从前端接管 Ctrl+滚轮；macOS 在 WKWebView 子类中原生处理
-// 修饰键滚轮，避免全局非 passive 监听器让普通滚动退出 WebKit 异步滚动快路径。
+// Windows WebView2 与 Linux WebKitGTK 从前端接管 Ctrl+滚轮；macOS 在 WKWebView
+// 子类中原生处理修饰键滚轮，避免全局非 passive 监听器让普通滚动退出 WebKit 异步滚动快路径。
 if (hostCapabilities.installsFrontendWheelHandler) {
   window.addEventListener(
     'wheel',
