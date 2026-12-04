@@ -987,7 +987,10 @@ final class AppWindowManager {
     func openExternalDocuments(_ urls: [URL]) {
         let paths = urls.filter(\.isFileURL).map { IncomingFileRouter.normalized($0).path }
         guard !paths.isEmpty else { return }
-        if bootstrapState.cacheIncomingDocumentsIfNeeded(paths) { return }
+        if bootstrapState.cacheIncomingDocumentsIfNeeded(paths) {
+            AppLog.info("外部打开请求早于启动完成，先缓存: \(paths)")
+            return
+        }
 
         // 去重覆盖所有窗口的所有标签：后台标签中的重复文件也应激活而非二次打开。
         let openDocuments = windowControllers.flatMap { controller -> [URL] in
@@ -1012,6 +1015,7 @@ final class AppWindowManager {
                         guard let documentURL = windowSession.session(for: tab.tabID)?.documentURL else { return false }
                         return IncomingFileRouter.normalized(documentURL) == url
                     }) {
+                        AppLog.info("外部打开：激活已打开的标签 \(url.path)")
                         controller.window?.makeKeyAndOrderFront(nil)
                         controller.activateTab(tab.tabID, animated: true)
                         break
@@ -1020,15 +1024,18 @@ final class AppWindowManager {
                 NSApp.activate(ignoringOtherApps: true)
             },
             replaceActive: { [weak self] url in
+                AppLog.info("外部打开：在当前标签中打开 \(url.path)")
                 self?.activeWindowController?.windowSession?.activeTabSession?.openDocumentBypassingRouter(at: url)
             },
             newTabInActiveWindow: { [weak self] url in
                 guard let self, let controller = self.activeWindowController else { return }
+                AppLog.info("外部打开：在当前窗口新建标签 \(url.path)")
                 controller.window?.makeKeyAndOrderFront(nil)
                 controller.windowSession?.requestOpenFile(url)
             },
             createWindow: { [weak self] url in
                 guard let self else { return }
+                AppLog.info("外部打开：新建窗口 \(url.path)")
                 do {
                     let prepared = try PreparedDocument.read(from: url)
                     _ = self.newWindow(preparedDocument: prepared)
@@ -1039,6 +1046,16 @@ final class AppWindowManager {
                 }
             }
         )
+    }
+
+    /// 启动以「恢复上次会话」结束时调用。还原出来的窗口不能代替用户通过双击或
+    /// 「打开方式」明确要求打开的文件：把启动阶段缓存的请求交给常规外部文件路由，
+    /// 按「外部文件打开方式」设置在恢复出的窗口里打开并前置。
+    func openPendingLaunchDocuments() {
+        let paths = bootstrapState.completeByRestoringSession()
+        guard !paths.isEmpty else { return }
+        AppLog.info("恢复上次会话后打开启动时请求的文档: \(paths)")
+        openExternalDocuments(paths.map { URL(fileURLWithPath: $0) })
     }
 
     /// 将 Finder 文件意图路由到已有会话；内部可见以覆盖冷启动关联文件路径。

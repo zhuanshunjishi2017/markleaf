@@ -28,4 +28,15 @@ struct StartupBootstrapState {
         }
         return .createInitialWindow(documentPath: first, additionalDocumentPaths: Array(paths.dropFirst()))
     }
+
+    /// 启动以「恢复上次会话」收尾：窗口已由会话还原，不再创建初始窗口，
+    /// 但启动阶段缓存的 Finder 文件不能跟着消失——交回调用方按常规路由打开。
+    /// 返回保持首次出现顺序的路径；只在第一次完成启动时可能非空。
+    mutating func completeByRestoringSession() -> [String] {
+        guard !isComplete else { return [] }
+        isComplete = true
+        let paths = pendingDocumentPaths
+        pendingDocumentPaths = []
+        return paths
+    }
 }

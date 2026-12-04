@@ -13,9 +13,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         NSApp.mainMenu = NativeMenuBuilder().build()
 
-        // 配置完成后再创建唯一初始窗口；早期 Finder 文件只会作为初始加载意图缓存。
+        // 配置完成后再决定初始窗口；早期 Finder 文件先缓存为加载意图。
         let explicitFile = EditorSession.argumentValue("--open")
-        if !AppWindowManager.shared.restoreFullSession(explicitFile: explicitFile) {
+        if AppWindowManager.shared.restoreFullSession(explicitFile: explicitFile) {
+            // 窗口已由上次会话还原；启动时传入的文件仍要打开，不能被恢复的会话吞掉。
+            AppWindowManager.shared.openPendingLaunchDocuments()
+        } else {
             AppWindowManager.shared.completeBootstrapAndEnsureInitialWindow()
         }
 
