@@ -52,6 +52,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
     private var statusBarVisibleBeforeFocus = true
     private var presentationOptionsBeforeFocus: NSApplication.PresentationOptions = []
     private var keyEventMonitor: Any?
+    private var zoomEventMonitor: Any?
     private var sidebarAnimationTimer: Timer?
     private var outlineAnimationTimer: Timer?
     private var lastAppliedSidebarVisible: Bool?
@@ -1304,6 +1305,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         buildContent()
         bindState()
         installFocusModeKeyMonitor()
+        installZoomEventMonitor()
     }
 
     required init?(coder: NSCoder) {
@@ -1317,6 +1319,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         statusBarAnimationTimer?.invalidate()
         if let keyEventMonitor {
             NSEvent.removeMonitor(keyEventMonitor)
+        }
+        if let zoomEventMonitor {
+            NSEvent.removeMonitor(zoomEventMonitor)
         }
     }
 
@@ -1352,6 +1357,19 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
               let id = windowSession?.tabStore.activeTabID,
               let container = host.attachedView(for: id) else { return nil }
         return container.webView
+    }
+
+    private func installZoomEventMonitor() {
+        zoomEventMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            guard let self,
+                  let window = self.window,
+                  event.window === window,
+                  let webView = self.activeEditorWebView as? EditorWebView,
+                  webView.bounds.contains(webView.convert(event.locationInWindow, from: nil)) else {
+                return event
+            }
+            return webView.handleZoomScrollWheel(event) ? nil : event
+        }
     }
 
     private func buildContent() {

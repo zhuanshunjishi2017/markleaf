@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 func expect(_ condition: @autoclosure () -> Bool, _ message: String) {
     guard condition() else {
@@ -7,45 +7,34 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) {
     }
 }
 
-func gesture(_ phase: EditorGestureZoomEvent.Phase,
-             magnification: Double = 0,
-             scrollingDeltaY: Double = 0) -> EditorGestureZoomEvent {
-    EditorGestureZoomEvent(phase: phase, magnification: magnification, scrollingDeltaY: scrollingDeltaY)
-}
-
-// 双指捏合：开始时只收到一次零增量，必须忽略；之后的增量逐帧交给缩放。
-expect(EditorGestureZoomPolicy.magnificationDelta(for: gesture(.began)) == nil,
-       "the zero-delta magnify event that opens a pinch must not zoom")
-expect(EditorGestureZoomPolicy.magnificationDelta(for: gesture(.began, magnification: 0.02)) == 0.02,
-       "a pinch that starts with a real delta should zoom on its first frame")
-expect(EditorGestureZoomPolicy.magnificationDelta(for: gesture(.changed, magnification: -0.03)) == -0.03,
-       "pinch-in should report a negative delta")
-expect(EditorGestureZoomPolicy.magnificationDelta(for: gesture(.ended)) == nil,
-       "the pinch end event carries no delta and must not zoom")
-expect(EditorGestureZoomPolicy.magnificationDelta(for: gesture(.cancelled, magnification: 0.01)) == nil,
-       "a cancelled pinch must not zoom")
-expect(EditorGestureZoomPolicy.magnificationDelta(for: gesture(.none, magnification: 0.05)) == nil,
-       "magnify without a gesture phase must not zoom")
+expect(EditorGestureZoomPolicy.pinchZoom(startPercent: 150, scale: 1.25) == 188,
+       "pinch scale must multiply the starting document zoom instead of adding percentage points")
+expect(EditorGestureZoomPolicy.pinchZoom(startPercent: 100, scale: 0.8) == 80,
+       "a pinch inward must shrink the document below its default size")
+expect(EditorGestureZoomPolicy.pinchZoom(startPercent: 75, scale: 0.5) == 50,
+       "pinch zoom respects the minimum document scale")
+expect(EditorGestureZoomPolicy.pinchZoom(startPercent: 150, scale: 1.5) == 200,
+       "pinch zoom respects the maximum document scale")
 
 // Control+滚轮（旧式捏合等价物）：阶段开始、有增量时才缩放。
-expect(EditorGestureZoomPolicy.controlWheelDelta(for: gesture(.began, scrollingDeltaY: 4)) == 4,
+expect(EditorGestureZoomPolicy.controlWheelDelta(4, phase: .began) == 4,
        "control-wheel during a started gesture should zoom")
-expect(EditorGestureZoomPolicy.controlWheelDelta(for: gesture(.changed, scrollingDeltaY: -2)) == -2,
+expect(EditorGestureZoomPolicy.controlWheelDelta(-2, phase: .changed) == -2,
        "control-wheel should keep the scroll direction for zoom")
-expect(EditorGestureZoomPolicy.controlWheelDelta(for: gesture(.began)) == nil,
+expect(EditorGestureZoomPolicy.controlWheelDelta(0, phase: .began) == nil,
        "a zero-delta control-wheel event must not zoom")
-expect(EditorGestureZoomPolicy.controlWheelDelta(for: gesture(.ended, scrollingDeltaY: 3)) == nil,
+expect(EditorGestureZoomPolicy.controlWheelDelta(3, phase: .ended) == nil,
        "the end event of a control-wheel gesture must not zoom")
-expect(EditorGestureZoomPolicy.controlWheelDelta(for: gesture(.none, scrollingDeltaY: 3)) == 3,
-       "a mouse wheel without a gesture phase still zooms by its whole-step delta")
+expect(EditorGestureZoomPolicy.controlWheelDelta(3, phase: []) == 3,
+       "a phase-less touch-display pinch still zooms by its delta")
 
-// 手势与鼠标滚轮的区分：只有带阶段的平滑滚动才是捏合；鼠标滚轮没有阶段。
+// 触控显示器的精确 Control+滚轮可能没有 phase，仍需进入捏合路径。
 expect(EditorGestureZoomPolicy.isGestureScroll(true, phase: .changed),
        "a precise scroll with a gesture phase is a pinch")
 expect(EditorGestureZoomPolicy.isGestureScroll(true, phase: .began),
        "the opening frame of a pinch is a gesture")
-expect(!EditorGestureZoomPolicy.isGestureScroll(true, phase: .none),
-       "a precise scroll without a phase is a mouse wheel, not a pinch")
+expect(EditorGestureZoomPolicy.isGestureScroll(true, phase: []),
+       "a precise Control-wheel pinch from a touch display may omit its phase")
 expect(!EditorGestureZoomPolicy.isGestureScroll(false, phase: .changed),
        "a non-precise wheel is a mouse wheel even if it reports a phase")
 

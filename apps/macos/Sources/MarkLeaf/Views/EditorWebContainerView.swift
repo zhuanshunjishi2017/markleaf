@@ -4,7 +4,7 @@ import WebKit
 /// 只拦截需要缩放的修饰键滚轮。普通滚轮立即交还 WKWebView，让 WebKit 可以
 /// 使用异步滚动路径，而不必等待页面中的阻塞式 JavaScript wheel 监听器。
 final class EditorWebView: WKWebView {
-    weak var editorSession: EditorSession?
+    var editorSession: EditorSession?
     private var autoscrollTimer: Timer?
     private var autoscrollEvent: NSEvent?
     private var isHandlingSyntheticDrag = false
@@ -43,61 +43,39 @@ final class EditorWebView: WKWebView {
         super.rightMouseDown(with: event)
     }
 
-    override func magnify(with event: NSEvent) {
-        // 触控板双指捏合：AppKit 的 magnification 为缩放因子增量，放大为正。
-        // 捏合开始时只会收到一次零增量的 `began`，不能把它当成缩放。
-        handleMagnify(event)
-        // WKWebView 自己不实现 magnify，不转发的话事件会沿响应链继续上抛。
-        super.magnify(with: event)
-    }
-
-    private func handleMagnify(_ event: NSEvent) {
-        guard let magnification = EditorGestureZoomPolicy.magnificationDelta(for: gestureEvent(event)) else { return }
-        let point = convert(event.locationInWindow, from: nil)
-        editorSession?.handleZoomWheel(
-            deltaY: -magnification * 80,
-            source: "pinch",
-            clientX: Double(point.x),
-            clientY: Double(point.y)
-        )
-    }
-
     override func scrollWheel(with event: NSEvent) {
-        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        let gesture = gestureEvent(event)
-        let route = EditorScrollWheelRoutingPolicy.route(
-            command: modifiers.contains(.command),
-            control: modifiers.contains(.control),
-            gesture: EditorGestureZoomPolicy.isGestureScroll(event.hasPreciseScrollingDeltas, phase: gesture.phase)
-        )
-
-        guard route != .scroll else {
-            super.scrollWheel(with: event)
+        if handleZoomScrollWheel(event) {
             return
         }
-
-        if handleZoomScrollWheel(event, gesture: gesture, route: route) {
-            return
-        }
-        // 零增量的手势事件（例如 Control 捏合的开始帧）不能吞掉，
-        // 否则会卡住 WebKit 的滚动状态机。
         super.scrollWheel(with: event)
     }
 
-    /// 返回是否已经把这次滚轮当作缩放消费掉。
-    private func handleZoomScrollWheel(_ event: NSEvent, gesture: EditorGestureZoomEvent, route: EditorScrollWheelRoute) -> Bool {
+    /// 返回 true 时，滚轮事件已用于编辑器缩放。
+    func handleZoomScrollWheel(_ event: NSEvent) -> Bool {
+        guard event.type == .scrollWheel,
+              !event.modifierFlags.intersection([.command, .control]).isEmpty,
+              let editorSession else {
+            return false
+        }
+        let route = EditorScrollWheelRoutingPolicy.route(
+            command: event.modifierFlags.contains(.command),
+            control: event.modifierFlags.contains(.control),
+            gesture: EditorGestureZoomPolicy.isGestureScroll(event.hasPreciseScrollingDeltas, phase: event.phase)
+        )
         let deltaY: Double
         switch route {
         case .commandZoom:
-            deltaY = -gesture.scrollingDeltaY
+            deltaY = -Double(event.scrollingDeltaY)
         case .pinchZoom:
-            guard let controlDelta = EditorGestureZoomPolicy.controlWheelDelta(for: gesture) else { return false }
+            guard let controlDelta = EditorGestureZoomPolicy.controlWheelDelta(
+                Double(event.scrollingDeltaY), phase: event.phase
+            ) else { return false }
             deltaY = -controlDelta
         case .scroll:
             return false
         }
-        let point = convert(event.locationInWindow, from: nil)
-        editorSession?.handleZoomWheel(
+        let point = zoomPoint(at: convert(event.locationInWindow, from: nil))
+        editorSession.handleZoomWheel(
             // AppKit 向上滚动为正；DOM WheelEvent 向上滚动为负，维持原缩放方向。
             deltaY: deltaY,
             source: route == .commandZoom ? "wheel" : "pinch",
@@ -107,23 +85,8 @@ final class EditorWebView: WKWebView {
         return true
     }
 
-    private func gestureEvent(_ event: NSEvent) -> EditorGestureZoomEvent {
-        let phase: EditorGestureZoomEvent.Phase
-        switch event.phase {
-        case .began: phase = .began
-        case .changed: phase = .changed
-        case .ended: phase = .ended
-        case .cancelled: phase = .cancelled
-        default:
-            // 鼠标滚轮没有阶段；`scrollingDeltaY` 已经是整格增量。
-            phase = .none
-        }
-        return EditorGestureZoomEvent(
-            phase: phase,
-            magnification: Double(event.magnification),
-            scrollingDeltaY: Double(event.scrollingDeltaY),
-            isPrecise: event.hasPreciseScrollingDeltas
-        )
+    private func zoomPoint(at point: NSPoint) -> NSPoint {
+        return bounds.contains(point) ? point : NSPoint(x: bounds.midX, y: bounds.midY)
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -257,7 +220,7 @@ enum EditorAutoscrollPolicy {
 /// （对应 Windows 端 WebView2 + editor.local 虚拟主机映射）。
 final class EditorWebContainerView: NSView, WKNavigationDelegate {
     let webView: WKWebView
-    private weak var session: EditorSession?
+    private let session: EditorSession?
     private var didFinishLoadOnce = false
     private var appearanceChangeDebounce: DispatchWorkItem?
     private var reloadCoverView: NSView?
@@ -304,6 +267,8 @@ final class EditorWebContainerView: NSView, WKNavigationDelegate {
 
         webView.translatesAutoresizingMaskIntoConstraints = false
         webView.navigationDelegate = self
+        // WebKit still recognizes pinches and emits gesture events. The editor
+        // uses their scale for document zoom instead of scaling the viewport.
         webView.allowsMagnification = false
 
         let backing = NSView()

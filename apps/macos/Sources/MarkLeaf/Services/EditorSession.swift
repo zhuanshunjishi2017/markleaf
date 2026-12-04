@@ -296,7 +296,9 @@ final class EditorSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     // 均匀 10% 步进（Windows 为 [50,75,90,100,110,125,150,175,200]，100→125→150 跨度 25% 偏大）
     // 缩放档位表（菜单/状态栏/吸附/步进单一来源，与 Windows ZoomPercentOptions 对齐）。
     static let zoomOptions = [50, 75, 90, 100, 110, 125, 150, 175, 200]
-    /// 触控板捏合：连续缩放值（平滑），手势结束（去抖）后写回设置。
+    /// WebKit 的捏合倍率以本次手势开始时的排版缩放为基准。
+    private var pinchStartZoom: Int?
+    /// Ctrl+滚轮设备的连续缩放值，手势结束（去抖）后写回设置。
     private var continuousZoom: Double = 100
     private var pinchPersistTimer: Timer?
     /// ⌘+滚轮：小 delta 事件累积到阈值（12）跳一档（一次滚轮格 ≈ 一档）。
@@ -756,6 +758,10 @@ final class EditorSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
                 clientY: payload?["clientY"] as? Double
             )
 
+        case "pinchZoom":
+            guard message["documentId"] as? String == documentId, let payload else { break }
+            handlePinchZoom(payload)
+
         case "unsafeEmphasisRequested":
             guard let requestID = message["requestId"] as? String, !requestID.isEmpty else { break }
             let prompt = UnsafeEmphasisPolicy.prompt(for: payload?["kind"] as? String ?? "bold")
@@ -1090,6 +1096,7 @@ final class EditorSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         cancelPendingPasteCommands()
         RecoveryService.shared.delete(documentId: documentId)
         startupRecoveryNotice = nil
+        pinchStartZoom = nil
         documentId = UUID().uuidString.lowercased()
         fileOperationEpoch = UUID()
         hasUnsavedMetadataChanges = false
@@ -1889,7 +1896,7 @@ final class EditorSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
             return
         }
 
-        // 触控板捏合（Ctrl+滚轮）：始终可用，连续平滑缩放。
+        // 为以 Ctrl+滚轮上报手势的设备保留排版缩放通道。
         if let clientX, let clientY {
             pendingZoomAnchorPoint = (x: clientX, y: clientY)
         }
@@ -1902,7 +1909,33 @@ final class EditorSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     func zoomOut() { nextZoom(delta: -1) }
     func resetZoom() { setZoom(100) }
 
+    private func handlePinchZoom(_ payload: [String: Any]) {
+        guard let phase = payload["phase"] as? String,
+              let scale = payload["scale"] as? Double, scale.isFinite, scale > 0 else { return }
+        if phase == "began" {
+            pinchStartZoom = zoomPercent
+            return
+        }
+        guard phase == "changed" || phase == "ended", let startZoom = pinchStartZoom else { return }
+        let target = EditorGestureZoomPolicy.pinchZoom(startPercent: startZoom, scale: scale)
+        if target != zoomPercent {
+            if let x = payload["clientX"] as? Double, let y = payload["clientY"] as? Double, x.isFinite, y.isFinite {
+                pendingZoomAnchorPoint = (x, y)
+            }
+            applyZoomPercent(Double(target), persist: false, synchronizeWindow: false)
+        }
+        if phase == "ended" {
+            pinchStartZoom = nil
+            continuousZoom = Double(zoomPercent)
+            if zoomPercent != startZoom {
+                windowSession?.updateViewState(from: self)
+                SettingsService.shared.update({ $0.zoomPercent = zoomPercent }, broadcasting: false)
+            }
+        }
+    }
+
     func setZoom(_ percent: Int) {
+        pinchStartZoom = nil
         let target = Self.nearestZoom(percent)
         applyZoomPercent(Double(target), persist: true, preservePointerAnchor: true)
         continuousZoom = Double(target)
@@ -1910,6 +1943,7 @@ final class EditorSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
 
     /// 仅应用缩放，不持久化（供偏好设置批量应用）。
     func applyZoom(_ percent: Int) {
+        pinchStartZoom = nil
         applyZoomPercent(Double(percent), persist: false, preservePointerAnchor: false)
         continuousZoom = Double(zoomPercent)
     }
@@ -1918,11 +1952,12 @@ final class EditorSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     private func applyZoomPercent(
         _ percent: Double,
         persist: Bool,
-        preservePointerAnchor: Bool = true
+        preservePointerAnchor: Bool = true,
+        synchronizeWindow: Bool = true
     ) {
         let clamped = min(200, max(50, percent))
         zoomPercent = Int(clamped.rounded())
-        windowSession?.updateViewState(from: self)
+        if synchronizeWindow { windowSession?.updateViewState(from: self) }
         preservePointerAnchorForNextVisualUpdate = preservePointerAnchor
         applyVisualVariables(fontSize: nil, maxWidth: nil)
         statusText = L10n.f("缩放 %d%%", zoomPercent)
@@ -1938,9 +1973,10 @@ final class EditorSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
             SettingsService.shared.update { $0.zoomPercent = zoomPercent }
             return
         }
+        let percent = zoomPercent
         let timer = Timer(timeInterval: 0.3, repeats: false) { [weak self] _ in
-            guard let self else { return }
-            SettingsService.shared.update { $0.zoomPercent = self.zoomPercent }
+            guard let self, self.zoomPercent == percent else { return }
+            SettingsService.shared.update { $0.zoomPercent = percent }
         }
         RunLoop.main.add(timer, forMode: .common)
         pinchPersistTimer = timer

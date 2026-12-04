@@ -41,6 +41,7 @@ export type EditorMessage = {
     | 'mermaidImageExport'
     | 'exportContent'
     | 'zoomWheel'
+    | 'pinchZoom'
     | 'unsafeEmphasisRequested'
     | 'typographyProjectionChanged'
     | 'typographyTrace'

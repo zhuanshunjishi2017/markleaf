@@ -93,9 +93,10 @@ const sourceMount = document.querySelector<HTMLElement>('#source-editor')!
 const sourceToggle = document.querySelector<HTMLButtonElement>('#source-toggle')!
 
 const hostCapabilities = resolveNativeCapabilities(window.chrome?.webview?.hostPlatform)
+const isMacHost = window.chrome?.webview?.hostPlatform === 'macOS'
 const isAndroidHost = window.chrome?.webview?.hostPlatform === 'Android'
 const usesNativeFormatMenu = ['macOS', 'Windows'].includes(window.chrome?.webview?.hostPlatform ?? '')
-document.documentElement.classList.toggle('markleaf-host-macos', window.chrome?.webview?.hostPlatform === 'macOS')
+document.documentElement.classList.toggle('markleaf-host-macos', isMacHost)
 document.documentElement.classList.toggle('markleaf-host-android', window.chrome?.webview?.hostPlatform === 'Android')
 // 部分 Android Chromium WebView 的 vh 视口单位解析为 0（innerHeight 正常），
 // 导致 100vh 布局与浮层 max-height 全部塌陷。用真实像素覆盖 --ml-vh
@@ -2211,6 +2212,48 @@ window.addEventListener('error', (event) => {
 window.addEventListener('unhandledrejection', () => {
   send('error', { message: 'Unhandled frontend promise rejection.' })
 })
+
+if (isMacHost) {
+  // WebKit recognizes the pinch and reports the cumulative scale. Coalesce
+  // layout updates to one per frame and always send the last scale on release.
+  let pinchFrame = 0
+  let queuedPinch: { scale: number; clientX: number; clientY: number } | undefined
+  let pinchDocument: string | undefined
+  const handlePinch = (event: Event) => {
+    if (!event.isTrusted || !('scale' in event) || !('clientX' in event) || !('clientY' in event)) return
+    const { scale, clientX, clientY } = event
+    if (typeof scale !== 'number' || !Number.isFinite(scale) || scale <= 0) return
+    if (typeof clientX !== 'number' || typeof clientY !== 'number') return
+    const point = { scale, clientX, clientY }
+
+    if (event.type === 'gesturechange') {
+      if (pinchDocument !== documentId) return
+      queuedPinch = point
+      if (!pinchFrame) {
+        pinchFrame = window.requestAnimationFrame(() => {
+          pinchFrame = 0
+          if (queuedPinch && pinchDocument === documentId) send('pinchZoom', { phase: 'changed', ...queuedPinch })
+          queuedPinch = undefined
+        })
+      }
+      return
+    }
+
+    window.cancelAnimationFrame(pinchFrame)
+    pinchFrame = 0
+    queuedPinch = undefined
+    if (event.type === 'gesturestart') {
+      pinchDocument = documentId
+      send('pinchZoom', { phase: 'began', ...point })
+    } else {
+      if (pinchDocument === documentId) send('pinchZoom', { phase: 'ended', ...point })
+      pinchDocument = undefined
+    }
+  }
+  for (const type of ['gesturestart', 'gesturechange', 'gestureend']) {
+    window.addEventListener(type, handlePinch, { passive: true })
+  }
+}
 
 // Windows WebView2 与 Linux WebKitGTK 从前端接管 Ctrl+滚轮；macOS 在 WKWebView
 // 子类中原生处理修饰键滚轮，避免全局非 passive 监听器让普通滚动退出 WebKit 异步滚动快路径。
