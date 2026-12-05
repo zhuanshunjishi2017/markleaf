@@ -14,6 +14,8 @@ Updated: 2026-12-05
 - Sample documents now open as editable files, so you can practice directly in the sample.
 - "Adaptive Justification" can now handle content wider than the available width, such as long URLs: an over-wide item takes a line of its own, the line before it may stay short, and the rest of the paragraph is still justified instead of the whole paragraph falling back to normal wrapping.
 - These default shortcuts changed: Paragraph Ctrl+Shift+0, Inline Code Ctrl+Alt+`, Inline Formula Ctrl+Alt+M, Source Mode Ctrl+Alt+U, Zoom In Ctrl+=, Zoom Out Ctrl+-, Reset Zoom Ctrl+0, Close Folder Ctrl+Alt+Q, Insert Footnote Ctrl+Alt+F, Promote Heading Ctrl+Alt+., Demote Heading Ctrl+Alt+,, Minimal Mode Ctrl+Shift+F.
+- With the "Use owner-drawn menu bar" style, clicking the menu bar now opens drop-down menus in the same modern style as "Show menu in tab bar".
+- Removed the "Owner-draw only in dark themes" menu style. Users who had selected it are switched to "Use owner-drawn menu bar"; other menu styles are unaffected.
 
 ### Fixed
 
