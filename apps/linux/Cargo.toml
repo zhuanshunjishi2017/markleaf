@@ -6,7 +6,7 @@ resolver = "2"
 members = ["markleaf"]
 
 [workspace.package]
-version = "1.7.9"
+version = "1.7.10"
 edition = "2021"
 license = "MIT"
 

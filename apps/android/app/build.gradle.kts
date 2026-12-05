@@ -35,7 +35,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = markleafBuildNumber()
-        versionName = "1.7.9"
+        versionName = "1.7.10"
     }
 
     buildTypes {
