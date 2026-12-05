@@ -1,5 +1,24 @@
 # MarkLeaf Changelog
 
+## Version: v1.7.10
+
+Updated: 2026-12-05
+
+### New
+
+- Expanded "Sample Documents" in the Help menu to cover Markdown basics, lists and tasks, tables, images, footnotes and links, alerts, code blocks, formulas, diagrams, YAML basics, YAML advanced, and a Chinese typesetting specimen.
+- Added three shortcuts: New Plain Text File (Ctrl+Alt+N), Export Document (Ctrl+Shift+E), and Apply Format Painter (Ctrl+Alt+V).
+
+### Changed
+
+- Sample documents now open as editable files, so you can practice directly in the sample.
+- "Adaptive Justification" can now handle content wider than the available width, such as long URLs: an over-wide item takes a line of its own, the line before it may stay short, and the rest of the paragraph is still justified instead of the whole paragraph falling back to normal wrapping.
+- These default shortcuts changed: Paragraph Ctrl+Shift+0, Inline Code Ctrl+Alt+`, Inline Formula Ctrl+Alt+M, Source Mode Ctrl+Alt+U, Zoom In Ctrl+=, Zoom Out Ctrl+-, Reset Zoom Ctrl+0, Close Folder Ctrl+Alt+Q, Insert Footnote Ctrl+Alt+F, Promote Heading Ctrl+Alt+., Demote Heading Ctrl+Alt+,, Minimal Mode Ctrl+Shift+F.
+
+### Fixed
+
+- Fixed some paragraphs being laid out again and again after their layout had finished.
+
 ## Version: v1.7.9
 
 Updated: 2026-11-30

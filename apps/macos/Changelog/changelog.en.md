@@ -2,8 +2,20 @@
 
 ## 1.7.10 — 2026-12-01
 
+### New
+
+- Expanded “Samples” in the Help menu to cover Markdown basics, lists and tasks, tables, images, footnotes and links, alerts, code blocks, formulas, diagrams, YAML basics, YAML advanced, and a Chinese typesetting specimen.
+
+### Changed
+
+- Sample documents now open as editable files, so you can practice directly in the sample.
+- “Adaptive Justification” can now handle content wider than the available width, such as long URLs: an over-wide item takes a line of its own, the line before it may stay short, and the rest of the paragraph is still justified instead of the whole paragraph falling back to normal wrapping.
+
 ### Fixed
 
+- Fixed a file requested from Finder or another app with “Open With > MarkLeaf” not opening when the startup action is “Restore Full Session”; only the previous session was shown. The file now opens according to the “When Opening External Files” setting, and the restored tabs are kept.
+- Fixed some paragraphs being laid out again and again after their layout had finished.
+- Fixed the YAML front matter collapse button showing an unrelated glyph.
 - Fixed the list in the “Theme Settings” window jumping to a different scroll position after selecting a color theme or typography style, or when the window regained focus.
 - Fixed editor scrollbars turning into wide legacy scrollers that no longer auto-hide on some macOS versions.
 - Fixed two-finger pinches on trackpads and touchscreens being mistaken for scrolling.
