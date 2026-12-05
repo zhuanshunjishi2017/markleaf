@@ -193,6 +193,12 @@ win_help="$(method_body "$WIN_MENU" BuildHelpMenu)"
 require_text "$win_help" 'AppCommand.OpenSampleMarkdownBasics'
 require_text "$win_help" 'AppCommand.OpenSampleTypography'
 require_text "$MAC_SAMPLE_RESOURCE" '"TypographyProjectionDemo"'
+# 示例文档由浅入深：macOS 枚举与 Windows 帮助菜单必须同序。
+mac_sample_commands="$(sed -n '/var command: String {/,/^    }/p' "$MAC_SAMPLE_RESOURCE" | grep -o 'return "openSample[A-Za-z]*"' | sed 's/return "openSample//; s/"//' | tr '\n' ' ')"
+expected_sample_commands='MarkdownBasics ListsAndTasks Tables Images FootnotesAndLinks Alert CodeBlocks MathFormulas MermaidDiagrams YamlBasic YamlAdvanced Typography '
+[[ "$mac_sample_commands" == "$expected_sample_commands" ]] || fail "macOS sample order must run from basic to advanced"
+win_sample_commands="$(printf '%s\n' "$win_help" | grep -o 'AppCommand\.OpenSample[A-Za-z]*' | sed 's/AppCommand\.OpenSample//' | tr '\n' ' ')"
+[[ "$win_sample_commands" == "$mac_sample_commands" ]] || fail "Windows sample menu order must match macOS"
 require_text "$MAC_CONTEXT" '"setMathNumber"'
 require_text "$MAC_CONTEXT" '"copyHtml"'
 

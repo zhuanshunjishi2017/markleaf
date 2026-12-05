@@ -8,20 +8,22 @@ require_contains() {
   grep -Fq "$2" "$1" || { echo "FAIL: $1 missing '$2'" >&2; exit 1; }
 }
 
-# 菜单里的每个示例都要真的打进了 bundle，清单以 SampleDocumentResource 为准。
-for file in \
-  alert-examples.md \
-  yaml-front-matter-basic.md \
-  yaml-front-matter-advanced.md \
-  markdown-basics.md \
-  lists-and-tasks.md \
-  tables.md \
-  code-blocks.md \
-  math-formulas.md \
-  mermaid-diagrams.md \
-  footnotes-and-links.md \
-  images.md \
-  TypographyProjectionDemo.md; do
+# 菜单里的每个示例都要真的打进了 bundle，清单以 SampleDocumentResource 为准，顺序同菜单。
+SAMPLE_FILES=(
+  markdown-basics.md
+  lists-and-tasks.md
+  tables.md
+  images.md
+  footnotes-and-links.md
+  alert-examples.md
+  code-blocks.md
+  math-formulas.md
+  mermaid-diagrams.md
+  yaml-front-matter-basic.md
+  yaml-front-matter-advanced.md
+  TypographyProjectionDemo.md
+)
+for file in "${SAMPLE_FILES[@]}"; do
   test -s "$SAMPLES/$file" || { echo "FAIL: missing $file" >&2; exit 1; }
 done
 
@@ -51,11 +53,11 @@ require_contains "$SAMPLES/footnotes-and-links.md" '[^1]:'
 require_contains "$SAMPLES/images.md" '![替代文字](地址)'
 
 # 示例文档不绑定具体平台的快捷键，统一用菜单里的操作名。
-if grep -nE '(Command|Cmd|⌘|Ctrl|Control|Option|Alt)\+' "$SAMPLES"/markdown-basics.md "$SAMPLES"/lists-and-tasks.md \
-  "$SAMPLES"/tables.md "$SAMPLES"/code-blocks.md "$SAMPLES"/math-formulas.md "$SAMPLES"/mermaid-diagrams.md \
-  "$SAMPLES"/footnotes-and-links.md "$SAMPLES"/images.md; then
-  echo "FAIL: new samples must name menu actions instead of platform shortcuts" >&2
-  exit 1
-fi
+for file in "${SAMPLE_FILES[@]}"; do
+  if grep -nE '(Command|Cmd|⌘|Ctrl|Control|Option|Alt|Win)\+' "$SAMPLES/$file"; then
+    echo "FAIL: $file must name menu actions instead of platform shortcuts" >&2
+    exit 1
+  fi
+done
 
 echo "PASS"

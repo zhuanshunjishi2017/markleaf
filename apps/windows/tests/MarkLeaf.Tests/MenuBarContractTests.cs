@@ -492,6 +492,69 @@ public sealed class MenuBarContractTests
     }
 
     [TestMethod]
+    public void SampleDocumentsRunFromBasicToAdvanced()
+    {
+        // 与 macOS 的 SampleDocumentResource.allCases 同序，由菜单架构契约测试对照。
+        Loc.Initialize(LocalesDirectory, "zh-CN");
+        var expected = new[]
+        {
+            AppCommand.OpenSampleMarkdownBasics, AppCommand.OpenSampleListsAndTasks, AppCommand.OpenSampleTables,
+            AppCommand.OpenSampleImages, AppCommand.OpenSampleFootnotesAndLinks, AppCommand.OpenSampleAlert,
+            AppCommand.OpenSampleCodeBlocks, AppCommand.OpenSampleMathFormulas, AppCommand.OpenSampleMermaidDiagrams,
+            AppCommand.OpenSampleYamlBasic, AppCommand.OpenSampleYamlAdvanced, AppCommand.OpenSampleTypography,
+        }.Select(command => (uint)command).ToArray();
+        var context = new CommandContext(DocumentAvailable: false, EditorReady: false, ClosedTabsAvailable: false);
+        var shortcuts = new ShortcutManager(new ShortcutSettings());
+        var router = new CommandRouter(shortcuts, command => CommandStateResolver.Resolve(command, context), _ => { });
+        using var service = new NativeMenuService(router, shortcuts, () => [], () => [], () => "serif", () => 100,
+            () => "light", () => false, () => true, () => false, () => "zh-CN", () => Array.Empty<NativeMenuService.DocumentTabMenuEntry>(), () => -1);
+        var help = (nint)typeof(NativeMenuService).GetMethod("BuildHelpMenu", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(service, null)!;
+        try
+        {
+            var samples = FindSubMenu(help, "示例文档");
+            Assert.AreNotEqual(nint.Zero, samples, "帮助菜单应包含“示例文档”子菜单");
+            var ids = Enumerable.Range(0, GetMenuItemCount(samples)).Select(index => GetMenuItemID(samples, index)).ToArray();
+            CollectionAssert.AreEqual(expected, ids, "示例文档应由浅入深排列，并与 macOS 同序");
+        }
+        finally
+        {
+            DestroyMenu(help);
+        }
+    }
+
+    [TestMethod]
+    [DataRow("zh-CN")]
+    [DataRow("en-US")]
+    [DataRow("zh-TW")]
+    [DataRow("ja-JP")]
+    public void SampleDocumentsAreNamedBySubjectOnly(string language)
+    {
+        // 子菜单已经叫「示例文档」，各项只写主题本身，不再重复“示例 / Example / 範例 / 例”，与 macOS 一致。
+        Loc.Initialize(LocalesDirectory, language);
+        var context = new CommandContext(DocumentAvailable: false, EditorReady: false, ClosedTabsAvailable: false);
+        var shortcuts = new ShortcutManager(new ShortcutSettings());
+        var router = new CommandRouter(shortcuts, command => CommandStateResolver.Resolve(command, context), _ => { });
+        using var service = new NativeMenuService(router, shortcuts, () => [], () => [], () => "serif", () => 100,
+            () => "light", () => false, () => true, () => false, () => language, () => Array.Empty<NativeMenuService.DocumentTabMenuEntry>(), () => -1);
+        var help = (nint)typeof(NativeMenuService).GetMethod("BuildHelpMenu", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(service, null)!;
+        try
+        {
+            var samples = FindSubMenu(help, Loc.Get("menu.help.samples"));
+            Assert.AreNotEqual(nint.Zero, samples, "帮助菜单应包含“示例文档”子菜单");
+            var labels = MenuLabels(samples).ToArray();
+            Assert.HasCount(12, labels, "示例文档应包含十二个示例");
+            foreach (var label in labels)
+                Assert.IsFalse(label.Contains('例') || label.Contains("Example"),
+                    $"{language} 的示例文档子菜单不应重复“示例”：{label}");
+        }
+        finally
+        {
+            DestroyMenu(help);
+            Loc.Initialize(LocalesDirectory, "zh-CN");
+        }
+    }
+
+    [TestMethod]
     public void SelfDrawnEmptyWindowMenusUseHostAvailabilityFacts()
     {
         Loc.Initialize(LocalesDirectory, "zh-CN");
