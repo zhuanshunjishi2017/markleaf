@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using MarkLeaf.Native;
+using MarkLeaf.Services.Styles;
 using MarkLeaf.UI.Controls;
 
 namespace MarkLeaf.UI;
@@ -26,6 +27,76 @@ internal sealed partial class MainForm
     private static int MenuBarItemHeight(int dpi)
         => (int)Math.Round(SidebarGdi.FontPixels(SidebarGdi.UiFontPoints, dpi))
            + SidebarGdi.ScaleForDpi(8, dpi);
+
+    /// <summary>
+    /// 「使用自绘菜单栏」样式下，点击顶级菜单弹出与标签页栏相同的自绘菜单，不再进入系统菜单循环。
+    /// 返回 false 表示这条消息应当原样交给系统。
+    /// </summary>
+    private bool TryOpenSelfDrawnMenuBarMenu(ref Message m)
+    {
+        if (!MenuBarInteraction.IsPointerDownOnBar(m.Msg, m.WParam)) return false;
+
+        var style = _settings.Appearance.MenuBarStyle;
+        var point = MenuBarInteraction.ScreenPoint(m.LParam);
+        // 没有菜单栏（全屏、标签页栏菜单）或当前样式使用系统菜单时，仍交给系统处理。
+        if (!MenuBarInteraction.UsesSelfDrawnPopups(style)) return false;
+
+        var items = GetMenuBarItemBounds();
+        var index = MenuBarInteraction.IndexOfItem(items, point);
+        // 没命中菜单项（点了菜单栏右侧空白）或这个菜单没有内容时，仍交给系统处理，避免点击落空。
+        if (index < 0 || !_menuService.HasSelfDrawnTopLevelMenuContent(index))
+        {
+            _logger.Info($"Menu bar press at {point.X},{point.Y} falls back to the system menu: items={items.Count} index={index}.");
+            return false;
+        }
+
+        var anchor = MenuBarInteraction.Anchor(items[index]);
+        // 弹出窗口和重绘菜单栏都推迟到这条非客户区消息处理完之后，避免在菜单栏的绘制过程中重入。
+        BeginInvoke(new Action(() =>
+        {
+            if (IsDisposed || Disposing || !IsHandleCreated) return;
+            // 弹出菜单的深浅跟随当前主题：「使用自绘菜单栏」下菜单栏恒按深色重绘，
+            // 但浅色主题下弹出的菜单应当是浅色的。
+            _ = ShowSelfDrawnTopLevelMenuAsync(
+                index, anchor, items, ColorThemeService.IsActiveThemeDark(), SetOpenMenuBarItem);
+        }));
+        return true;
+    }
+
+    /// <summary>菜单栏各顶级项的屏幕坐标，顺序与顶级菜单索引一致（文件、编辑、插入、格式、视图、帮助）。</summary>
+    private IReadOnlyList<Rectangle> GetMenuBarItemBounds()
+    {
+        var menu = IsHandleCreated && !IsDisposed ? NativeMethods.GetMenu(Handle) : 0;
+        var count = menu == 0 ? 0 : NativeMethods.GetMenuItemCount(menu);
+        if (count <= 0) return Array.Empty<Rectangle>();
+
+        var items = new Rectangle[count];
+        for (var position = 1; position <= count; position++)
+        {
+            var info = new MenuBarDarkMode.MenuBarInfo { CbSize = Marshal.SizeOf<MenuBarDarkMode.MenuBarInfo>() };
+            // 缺任何一项的坐标都会让后面的索引错位，整体放弃，改走系统菜单。
+            if (!MenuBarDarkMode.GetMenuBarInfo(Handle, MenuBarDarkMode.ObjidMenuId, position, ref info))
+            {
+                return Array.Empty<Rectangle>();
+            }
+
+            items[position - 1] = Rectangle.FromLTRB(
+                info.RcBar.Left, info.RcBar.Top, info.RcBar.Right, info.RcBar.Bottom);
+        }
+
+        return items;
+    }
+
+    /// <summary>自绘菜单弹出期间让对应的菜单栏项保持高亮；传 -1 表示没有打开的菜单。</summary>
+    private void SetOpenMenuBarItem(int index)
+    {
+        if (_openMenuBarIndex == index) return;
+        _openMenuBarIndex = index;
+        if (IsHandleCreated && !IsDisposed)
+        {
+            NativeMethods.DrawMenuBar(Handle);
+        }
+    }
 
     /// <summary>
     /// 拦截菜单项测量,把项高固定为应用自己的基准。不拦截时系统按系统菜单字体
@@ -130,11 +201,13 @@ internal sealed partial class MainForm
             var isSelected = (state & MenuBarDarkMode.OdsSelected) != 0;
             var isHot = (state & MenuBarDarkMode.OdsHotLight) != 0;
             var isDisabled = (state & (MenuBarDarkMode.OdsGrayed | MenuBarDarkMode.OdsDisabled)) != 0;
+            // 自绘菜单弹出期间系统不会选中对应的菜单栏项，由这里保持高亮。
+            var isOpen = di.Umi.IPosition == _openMenuBarIndex;
 
             using var g = Graphics.FromHdc(di.Um.Hdc);
 
             g.FillRectangle(
-                isSelected || isHot ? _menuHighlightBrush : _menuBgBrush,
+                isSelected || isHot || isOpen ? _menuHighlightBrush : _menuBgBrush,
                 rc.Left, rc.Top, rc.Right - rc.Left, rc.Bottom - rc.Top);
 
             var itemText = GetMenuItemText(di.Um.HMenu, di.Umi.IPosition);

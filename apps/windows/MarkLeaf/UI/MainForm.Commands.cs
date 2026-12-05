@@ -6,6 +6,7 @@ using MarkLeaf.App;
 using MarkLeaf.Commands;
 using MarkLeaf.Documents;
 using MarkLeaf.Editor;
+using MarkLeaf.Native;
 using MarkLeaf.Services;
 using MarkLeaf.Services.ExternalLinks;
 using MarkLeaf.Services.Updates;
@@ -654,16 +655,27 @@ internal sealed partial class MainForm
     }
 
     private async void ShowTopLevelMainMenu(int menuIndex, Point screenLocation)
+        => await ShowSelfDrawnTopLevelMenuAsync(
+            menuIndex, screenLocation, _documentTabBar.GetTopLevelMenuScreenBounds(),
+            _menuDarkMode, _documentTabBar.SetOpenTopLevelMenuIndex);
+
+    /// <summary>
+    /// 依次显示自绘的顶级菜单：鼠标越过相邻的菜单项时接着显示下一个，直到选中命令或菜单关闭。
+    /// 标签页栏菜单和自绘菜单栏共用这一流程，菜单项范围和深浅配色由调用方给出。
+    /// </summary>
+    private async Task ShowSelfDrawnTopLevelMenuAsync(
+        int menuIndex, Point screenLocation, IReadOnlyList<Rectangle> menuBounds, bool darkMode,
+        Action<int> setOpenIndex)
     {
-        var bounds = _documentTabBar.GetTopLevelMenuScreenBounds();
+        var run = ++_selfDrawnMenuRun;
         var currentIndex = menuIndex;
         try
         {
-            while (currentIndex >= 0 && currentIndex < bounds.Count)
+            while (currentIndex >= 0 && currentIndex < menuBounds.Count)
             {
-                _documentTabBar.SetOpenTopLevelMenuIndex(currentIndex);
+                setOpenIndex(currentIndex);
                 var (commandId, nextMenuIndex) = await _menuService.ShowSelfDrawnTopLevelMenuAsync(
-                    this, currentIndex, screenLocation, DeviceDpi, _menuDarkMode, bounds);
+                    this, currentIndex, screenLocation, DeviceDpi, darkMode, menuBounds);
                 if (commandId is not null)
                 {
                     HandlePopupMenuCommand(commandId);
@@ -671,12 +683,13 @@ internal sealed partial class MainForm
                 }
                 if (nextMenuIndex < 0 || nextMenuIndex == currentIndex) return;
                 currentIndex = nextMenuIndex;
-                screenLocation = _documentTabBar.GetTopLevelMenuScreenLocation(currentIndex);
+                screenLocation = MenuBarInteraction.Anchor(menuBounds[currentIndex]);
             }
         }
         finally
         {
-            _documentTabBar.SetOpenTopLevelMenuIndex(-1);
+            // 菜单开着时又点了另一个菜单项，上一轮要等新一轮开始后才收尾，只让最新的一轮清除高亮。
+            if (run == _selfDrawnMenuRun) setOpenIndex(-1);
         }
     }
 

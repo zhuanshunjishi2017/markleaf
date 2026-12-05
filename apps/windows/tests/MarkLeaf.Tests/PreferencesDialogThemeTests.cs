@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using MarkLeaf.Native;
+using MarkLeaf.Services;
 using MarkLeaf.Services.Settings;
 using MarkLeaf.Services.Styles;
 using MarkLeaf.UI.Dialogs;
@@ -129,6 +130,55 @@ public sealed class PreferencesDialogThemeTests
         StyleService.Initialize(styles);
         ColorThemeService.Initialize(styles);
     }
+
+    [STATestMethod]
+    [DataRow("zh-CN")]
+    [DataRow("zh-TW")]
+    [DataRow("en-US")]
+    [DataRow("ja-JP")]
+    public void MenuStyleComboListsTheThreeRemainingStylesAndMapsThemToTheirValues(string language)
+    {
+        // 枚举数值是 1/2/3，下拉框索引是 0/1/2；二者靠 MenuStyleOptions 对应，不能直接强转。
+        // 已移除的「仅在深色主题下自绘菜单栏」不能再出现在下拉框里。
+        InitializeStyles();
+        Loc.Initialize(LocalesDirectory, language);
+        try
+        {
+            foreach (var (style, expectedIndex) in new[]
+            {
+                (MenuBarStyle.Always, 0),
+                (MenuBarStyle.System, 1),
+                (MenuBarStyle.TabBar, 2),
+            })
+            {
+                var settings = new AppSettings();
+                settings.Appearance.MenuBarStyle = style;
+                using var dialog = new PreferencesDialog(settings);
+                var combo = Field<ComboBox>(dialog, "_menuStyleCombo");
+
+                Assert.HasCount(3, combo.Items, $"[{language}] 菜单样式应只剩三项");
+                Assert.AreEqual(expectedIndex, combo.SelectedIndex, $"[{language}] 加载 {style} 时应选中第 {expectedIndex} 项");
+                Assert.IsFalse(combo.Items.Cast<string>().Any(label => label.Length == 0),
+                    $"[{language}] 每一项都应有本地化文本");
+
+                // 对话框在自己的副本上编辑，点「确定」时才写回传入的设置；这里读它的副本。
+                for (var index = 0; index < combo.Items.Count; index++)
+                {
+                    combo.SelectedIndex = index;
+                    typeof(PreferencesDialog)
+                        .GetMethod("CommitControlsToSettings", BindingFlags.Instance | BindingFlags.NonPublic)!
+                        .Invoke(dialog, null);
+                    var edited = Field<AppSettings>(dialog, "_settings");
+                    Assert.AreEqual(new[] { MenuBarStyle.Always, MenuBarStyle.System, MenuBarStyle.TabBar }[index],
+                        edited.Appearance.MenuBarStyle, $"[{language}] 选中第 {index} 项后写回的样式");
+                }
+            }
+        }
+        finally { Loc.Initialize(LocalesDirectory, "zh-CN"); }
+    }
+
+    private static string LocalesDirectory => Path.Combine(
+        Path.GetDirectoryName(typeof(Program).Assembly.Location)!, "Resources", "Locales");
 
     private static T Field<T>(object instance, string name) =>
         (T)instance.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(instance)!;

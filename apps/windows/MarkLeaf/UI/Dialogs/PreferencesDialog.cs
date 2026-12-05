@@ -120,6 +120,14 @@ internal sealed class PreferencesDialog : Form
     { DropDownStyle = ComboBoxStyle.DropDownList };
     private readonly CheckBox _autoHideScrollbarsCheck;
     private readonly CheckBox _showCodeHighlightCheck;
+    /// <summary>「菜单样式」下拉框的选项，顺序即显示顺序。枚举数值与这里的索引不相等，读写设置都经由它换算。</summary>
+    private static readonly (MenuBarStyle Style, string Key)[] MenuStyleOptions =
+    [
+        (MenuBarStyle.Always, "prefs.appearance.menuStyle.alwaysOwnerDraw"),
+        (MenuBarStyle.System, "prefs.appearance.menuStyle.system"),
+        (MenuBarStyle.TabBar, "prefs.appearance.menuStyle.tabBar"),
+    ];
+
     private readonly ComboBox _menuStyleCombo = new()
     { DropDownStyle = ComboBoxStyle.DropDownList };
     private readonly CheckBox _showMenuKeyboardShortcutsCheck;
@@ -219,10 +227,8 @@ internal sealed class PreferencesDialog : Form
             .ToArray();
         foreach (var (_, displayName) in _darkThemeOptions)
             _defaultDarkThemeCombo.Items.Add(displayName);
-        _menuStyleCombo.Items.Add(Loc.Get("prefs.appearance.menuStyle.darkOnly"));
-        _menuStyleCombo.Items.Add(Loc.Get("prefs.appearance.menuStyle.alwaysOwnerDraw"));
-        _menuStyleCombo.Items.Add(Loc.Get("prefs.appearance.menuStyle.system"));
-        _menuStyleCombo.Items.Add(Loc.Get("prefs.appearance.menuStyle.tabBar"));
+        foreach (var (_, key) in MenuStyleOptions)
+            _menuStyleCombo.Items.Add(Loc.Get(key));
 
         _startupAction.Items.Add(Loc.Get("prefs.file.startupAction.newFile"));
         _startupAction.Items.Add(Loc.Get("prefs.file.startupAction.lastWorkspace"));
@@ -1434,7 +1440,7 @@ internal sealed class PreferencesDialog : Form
         _showCodeHighlightCheck.Checked = appearance.ShowCodeHighlight;
         _followSystemCheck.Checked = appearance.FollowSystemColorMode;
         _themeCombo.Enabled = !appearance.FollowSystemColorMode;
-        _menuStyleCombo.SelectedIndex = (int)appearance.MenuBarStyle;
+        _menuStyleCombo.SelectedIndex = Array.FindIndex(MenuStyleOptions, option => option.Style == appearance.MenuBarStyle);
         _showMenuKeyboardShortcutsCheck.Checked = appearance.ShowMenuKeyboardShortcuts;
         _showMenuMnemonicsCheck.Checked = appearance.ShowMenuMnemonics;
         _statusBarSettings = appearance.StatusBar.Clone();
@@ -1615,7 +1621,7 @@ internal sealed class PreferencesDialog : Form
             appearance.DefaultDarkThemeId = _darkThemeOptions[_defaultDarkThemeCombo.SelectedIndex].Id;
         }
         if (_menuStyleCombo.SelectedIndex >= 0)
-            appearance.MenuBarStyle = (MenuBarStyle)_menuStyleCombo.SelectedIndex;
+            appearance.MenuBarStyle = MenuStyleOptions[_menuStyleCombo.SelectedIndex].Style;
         appearance.ShowMenuKeyboardShortcuts = _showMenuKeyboardShortcutsCheck.Checked;
         appearance.ShowMenuMnemonics = _showMenuMnemonicsCheck.Checked;
         appearance.StatusBar = _statusBarSettings.Clone();

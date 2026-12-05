@@ -61,6 +61,9 @@ internal static class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool SetMenu(nint window, nint menu);
 
+    [DllImport("user32.dll")]
+    internal static extern nint GetMenu(nint window);
+
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool DrawMenuBar(nint window);

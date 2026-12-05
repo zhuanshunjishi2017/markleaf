@@ -301,6 +301,24 @@ internal sealed class NativeMenuService : IDisposable
     }
 
     /// <summary>
+    /// 自绘菜单栏收到点击时，先同步确认这个顶级菜单有内容可显示；没有内容时调用方改走系统菜单，
+    /// 避免点击落空。内容与 <see cref="ShowSelfDrawnTopLevelMenuAsync"/> 取自同一构建器。
+    /// </summary>
+    internal bool HasSelfDrawnTopLevelMenuContent(int menuIndex)
+    {
+        try
+        {
+            return BuildSelfDrawnTopLevelMenu(menuIndex).Secondary.Count > 0;
+        }
+        catch (Exception error)
+        {
+            // 这里在窗口消息处理中同步执行，不能让异常冒出去；构建失败时交给系统菜单兜底。
+            Diagnose($"Self-drawn top-level menu probe failed: {error.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>
     /// 用自绘菜单渲染一个顶级菜单（文件/编辑/…）。菜单内容仍取自现有构建器，
     /// 返回选中的命令 ID；鼠标越过其它顶级标签时返回切换目标。
     /// </summary>

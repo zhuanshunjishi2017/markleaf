@@ -574,4 +574,71 @@ public sealed class JsonSettingsServiceTests
             Directory.Delete(root, true);
         }
     }
+
+    [TestMethod]
+    [DataRow(AppSettings.CurrentSchemaVersion, 0, MenuBarStyle.Always)]
+    [DataRow(AppSettings.CurrentSchemaVersion, 1, MenuBarStyle.Always)]
+    [DataRow(AppSettings.CurrentSchemaVersion, 2, MenuBarStyle.System)]
+    [DataRow(AppSettings.CurrentSchemaVersion, 3, MenuBarStyle.TabBar)]
+    [DataRow(2, 0, MenuBarStyle.Always)]
+    [DataRow(2, 1, MenuBarStyle.Always)]
+    [DataRow(2, 2, MenuBarStyle.System)]
+    [DataRow(2, 3, MenuBarStyle.TabBar)]
+    [DataRow(1, 0, MenuBarStyle.Always)]
+    [DataRow(1, 1, MenuBarStyle.Always)]
+    [DataRow(1, 2, MenuBarStyle.System)]
+    [DataRow(1, 3, MenuBarStyle.TabBar)]
+    public async Task Load_MapsSavedMenuBarStylesOntoTheRemainingOptions(int schemaVersion, int savedStyle, MenuBarStyle expected)
+    {
+        // 0 是已移除的「仅在深色主题下自绘菜单栏」，按替代选项处理；1/2/3 的含义不能变，
+        // 否则升级后用户的菜单样式会被悄悄换掉。
+        var root = Path.Combine(Path.GetTempPath(), "markleaf-tests", Guid.NewGuid().ToString("N"));
+        var file = Path.Combine(root, "settings.json");
+        Directory.CreateDirectory(root);
+        await File.WriteAllTextAsync(file, $$"""
+            {
+              "schemaVersion": {{schemaVersion}},
+              "appearance": { "menuBarStyle": {{savedStyle}} }
+            }
+            """);
+
+        try
+        {
+            var settings = await new JsonSettingsService(file, new TestLogger()).LoadAsync();
+
+            Assert.AreEqual(AppSettings.CurrentSchemaVersion, settings.SchemaVersion);
+            Assert.AreEqual(expected, settings.Appearance.MenuBarStyle);
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    [TestMethod]
+    [DataRow(7)]
+    [DataRow(-1)]
+    public async Task Load_UnknownMenuBarStyle_FallsBackToTheOwnerDrawnMenuBar(int savedStyle)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "markleaf-tests", Guid.NewGuid().ToString("N"));
+        var file = Path.Combine(root, "settings.json");
+        Directory.CreateDirectory(root);
+        await File.WriteAllTextAsync(file, $$"""
+            {
+              "schemaVersion": {{AppSettings.CurrentSchemaVersion}},
+              "appearance": { "menuBarStyle": {{savedStyle}} }
+            }
+            """);
+
+        try
+        {
+            var settings = await new JsonSettingsService(file, new TestLogger()).LoadAsync();
+
+            Assert.AreEqual(MenuBarStyle.Always, settings.Appearance.MenuBarStyle);
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
 }

@@ -62,12 +62,16 @@ public enum FileImageHandling
     CopyToAssets,
 }
 
+/// <summary>
+/// 菜单样式。数值会写入 settings.json，已有的取值不能改动。
+/// 0 曾表示「仅在深色主题下自绘菜单栏」，该选项已移除；读取到 0 或其他未知值时，
+/// 设置服务按「使用自绘菜单栏」处理。
+/// </summary>
 public enum MenuBarStyle
 {
-    DarkThemeOnly,
-    Always,
-    System,
-    TabBar,
+    Always = 1,
+    System = 2,
+    TabBar = 3,
 }
 
 public enum TitleBarTextStyle

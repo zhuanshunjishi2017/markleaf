@@ -150,6 +150,8 @@ internal sealed partial class MainForm : Form
     private SolidBrush _menuDisabledBrush = new(Color.FromArgb(0x6D, 0x6D, 0x6D));
     private Font? _menuBarTextFont;
     private int _menuBarItemHeight;
+    private int _openMenuBarIndex = -1;
+    private int _selfDrawnMenuRun;
     private Font _statusBarTextFont = new(
         SystemFonts.MessageBoxFont?.FontFamily ?? FontFamily.GenericSansSerif,
         8F,
@@ -462,6 +464,10 @@ internal sealed partial class MainForm : Form
             return;
         }
         if (_menuService.HandleContextMenuMessage(ref message))
+        {
+            return;
+        }
+        if (TryOpenSelfDrawnMenuBarMenu(ref message))
         {
             return;
         }

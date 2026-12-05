@@ -93,13 +93,6 @@ internal sealed class DocumentTabBar : Control
     public IReadOnlyList<Rectangle> GetTopLevelMenuScreenBounds()
         => _expandedMenuBounds.Select(rectangle => new Rectangle(PointToScreen(rectangle.Location), rectangle.Size)).ToArray();
 
-    public Point GetTopLevelMenuScreenLocation(int menuIndex)
-    {
-        if (menuIndex < 0 || menuIndex >= _expandedMenuBounds.Count) return Point.Empty;
-        var bounds = _expandedMenuBounds[menuIndex];
-        return PointToScreen(new Point(bounds.Left, bounds.Bottom));
-    }
-
     public void SetOpenTopLevelMenuIndex(int menuIndex)
     {
         _pressedExpandedMenuIndex = menuIndex;

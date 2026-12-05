@@ -298,6 +298,7 @@ public sealed class JsonSettingsService : ISettingsService
 
     private static AppSettings MigrateVersion1(AppSettings settings)
     {
+        NormalizeMenuBarStyle(settings.Appearance ??= new AppearanceSettings());
         var window = settings.MainWindow ?? new WindowSettings();
         window.Width = WindowPlacementCalculator.ToLogicalPixels(window.Width, window.Dpi);
         window.Height = WindowPlacementCalculator.ToLogicalPixels(window.Height, window.Dpi);
@@ -319,6 +320,7 @@ public sealed class JsonSettingsService : ISettingsService
 
     private static AppSettings MigrateVersion2(AppSettings settings)
     {
+        NormalizeMenuBarStyle(settings.Appearance ??= new AppearanceSettings());
         settings.Workspace ??= new WorkspaceSettings();
         settings.Image ??= new ImageSettings();
         NormalizeImage(settings.Image);
@@ -345,6 +347,8 @@ public sealed class JsonSettingsService : ISettingsService
         settings.Appearance ??= new AppearanceSettings();
         if (!Enum.IsDefined(settings.Appearance.TitleBarTextStyle))
             settings.Appearance.TitleBarTextStyle = TitleBarTextStyle.FileNameAndAppName;
+        // 0 是已移除的「仅在深色主题下自绘菜单栏」，按它的替代选项处理；其他未知值同样落到安全值。
+        NormalizeMenuBarStyle(settings.Appearance);
         settings.Appearance.StatusBar ??= new StatusBarSettings();
         NormalizeStatusBar(settings.Appearance.StatusBar);
         settings.General ??= new GeneralSettings();
@@ -385,6 +389,13 @@ public sealed class JsonSettingsService : ISettingsService
         {
             shortcuts.Overrides[nameof(Commands.AppCommand.ToggleFocusMode)] = "Shift+F11";
         }
+    }
+
+    /// <summary>0 是已移除的「仅在深色主题下自绘菜单栏」，按它的替代选项处理；其他未知值同样落到安全值。</summary>
+    private static void NormalizeMenuBarStyle(AppearanceSettings appearance)
+    {
+        if (!Enum.IsDefined(appearance.MenuBarStyle))
+            appearance.MenuBarStyle = MenuBarStyle.Always;
     }
 
     private static void NormalizeImage(ImageSettings image)

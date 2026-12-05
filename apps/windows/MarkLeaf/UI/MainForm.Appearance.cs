@@ -259,6 +259,7 @@ internal sealed partial class MainForm
             _menuDisabledBrush.Dispose();
             _menuDisabledBrush = new SolidBrush(menuDisabled);
         }
+        // 「在标签页栏显示菜单」没有原生菜单栏，这里的结果只用于弹出菜单的深浅配色，跟随当前主题。
         _menuDarkMode = _settings.Appearance.MenuBarStyle switch
         {
             Services.Settings.MenuBarStyle.Always => true,
