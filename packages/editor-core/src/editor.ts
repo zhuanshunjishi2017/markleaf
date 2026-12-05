@@ -345,7 +345,19 @@ const MarkdownFrontMatter = Node.create({
 
       const toggleIcon = document.createElement('span')
       toggleIcon.className = 'markleaf-front-matter-toggle-icon'
-      toggleIcon.textContent = '\ue946'
+      // 信息图标（Segoe 的 Info）：macOS/Android 没有 Segoe 图标字体，私有区码位会回退成
+      // 无关的系统字形，所以用内联 SVG；Windows 保留 Segoe 图标，同代码块复制按钮。
+      if (document.documentElement.classList.contains('markleaf-host-macos')
+        || document.documentElement.classList.contains('markleaf-host-android')) {
+        toggleIcon.innerHTML =
+          '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">' +
+          '<circle cx="8" cy="8" r="6.25" stroke="currentColor" stroke-width="1.5"/>' +
+          '<path d="M8 7.25V11.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>' +
+          '<circle cx="8" cy="4.75" r="0.9" fill="currentColor"/>' +
+          '</svg>'
+      } else {
+        toggleIcon.textContent = '\ue946'
+      }
 
       const toggleError = document.createElement('span')
       toggleError.className = 'markleaf-front-matter-toggle-error'
