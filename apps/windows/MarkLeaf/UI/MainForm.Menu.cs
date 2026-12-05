@@ -36,6 +36,8 @@ internal sealed partial class MainForm
         try
         {
             var info = Marshal.PtrToStructure<MenuBarDarkMode.UahMeasureMenuItem>(m.LParam);
+            var text = GetMenuItemText(info.Um.HMenu, info.Umi.IPosition);
+            info.Mis.ItemWidth = Math.Max(info.Mis.ItemWidth, MeasureMenuBarItemWidth(text));
             info.Mis.ItemHeight = MenuBarItemHeight(DeviceDpi);
             Marshal.StructureToPtr(info, m.LParam, false);
             m.Result = 1;
@@ -45,6 +47,24 @@ internal sealed partial class MainForm
             base.WndProc(ref m);
         }
     }
+
+    /// <summary>
+    /// 菜单项宽度(像素): 文字按绘制时的字体和对齐方式量出,左右各留固定空白。
+    /// 这个消息里系统不一定会填好宽度(有的环境给 0),只改高度会把宽度 0 原样交还给系统,
+    /// 菜单栏就只剩一片背景。取系统给的宽度与这里量出的较大者,不会比原来更窄。
+    /// </summary>
+    private int MeasureMenuBarItemWidth(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return 0;
+        var size = TextRenderer.MeasureText(
+            text,
+            _menuBarTextFont ?? SystemFonts.MenuFont!,
+            Size.Empty,
+            TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+        return size.Width + SidebarGdi.ScaleForDpi(MenuBarItemHorizontalPadding, DeviceDpi);
+    }
+
+    private const int MenuBarItemHorizontalPadding = 16;
 
     private void OverpaintMenuSeparator()
     {
