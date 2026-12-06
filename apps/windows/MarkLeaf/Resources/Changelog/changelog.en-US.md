@@ -16,7 +16,7 @@ Updated: 2026-12-05
 - These default shortcuts changed: Paragraph Ctrl+Shift+0, Inline Code Ctrl+Alt+`, Inline Formula Ctrl+Alt+M, Source Mode Ctrl+Alt+U, Zoom In Ctrl+=, Zoom Out Ctrl+-, Reset Zoom Ctrl+0, Close Folder Ctrl+Alt+Q, Insert Footnote Ctrl+Alt+F, Promote Heading Ctrl+Alt+., Demote Heading Ctrl+Alt+,, Minimal Mode Ctrl+Shift+F.
 - With the "Use owner-drawn menu bar" style, clicking the menu bar now opens drop-down menus in the same modern style as "Show menu in tab bar".
 - Removed the "Owner-draw only in dark themes" menu style. Users who had selected it are switched to "Use owner-drawn menu bar"; other menu styles are unaffected.
-- The tables in the "Code Formatters" and "MarkLeaf Keyboard Shortcuts" windows now share one style: a bold header, full grid lines, and colours that follow the current theme.
+- The tables in the "Code Formatters" and "MarkLeaf Keyboard Shortcuts" windows now share one style.
 
 ### Fixed
 
