@@ -40,8 +40,8 @@ public sealed class CodeFormatterDialogLayoutTests
         {
             using var dialog = new CodeFormatterSettingsDialog(new CodeFormatterSettings(), () => {});
             dialog.Show();
-            var list = Field<ListView>(dialog, "_toolList");
-            list.Items[0].Selected = true;
+            var list = Field<DataGridView>(dialog, "_toolList");
+            list.Rows[0].Selected = true;
             Application.DoEvents();
             var link = Field<LinkLabel>(dialog, "_websiteLink");
             // This test owns the dialog; show the optional control independently
@@ -79,21 +79,55 @@ public sealed class CodeFormatterDialogLayoutTests
         {
             using var dialog = new CodeFormatterSettingsDialog(new CodeFormatterSettings(), () => {});
             dialog.Show();
-            var list = Field<ListView>(dialog, "_toolList");
+            var list = Field<DataGridView>(dialog, "_toolList");
             var sqlDialect = Field<ComboBox>(dialog, "_sqlDialectCombo");
             var probe = Field<Button>(dialog, "_probeButton");
-            list.Items[0].Selected = true;
+            list.Rows[0].Selected = true;
             Application.DoEvents();
             Assert.IsFalse(sqlDialect.Visible);
 
-            list.Items.Cast<ListViewItem>().Single(item => (string)item.Tag! == "sqlfluff").Selected = true;
+            list.Rows.Cast<DataGridViewRow>().Single(row => (string?)row.Tag == "sqlfluff").Selected = true;
             Application.DoEvents();
             Assert.IsTrue(sqlDialect.Visible);
             Assert.AreSame(probe.Parent, sqlDialect.Parent);
             var pathRow = Assert.IsInstanceOfType<TableLayoutPanel>(probe.Parent);
             Assert.AreEqual(pathRow.GetColumn(probe) + 1, pathRow.GetColumn(sqlDialect));
             Assert.IsGreaterThan(2.0 * dialog.ClientSize.Height / 3.0,
-                Field<ListView>(dialog, "_toolList").Height);
+                Field<DataGridView>(dialog, "_toolList").Height);
+        }
+        finally { Loc.Initialize(Locales, "zh-CN"); }
+    }
+
+    [STATestMethod]
+    [TestCategory("InteractiveDesktop")]
+    public void WindowOpensWithNoToolSelectedUntilTheUserPicksOne()
+    {
+        if (!Environment.UserInteractive) Assert.Inconclusive("Requires the interactive Windows desktop.");
+        Loc.Initialize(Locales, "zh-CN");
+        try
+        {
+            using var dialog = new CodeFormatterSettingsDialog(new CodeFormatterSettings(), () => {});
+            var list = Field<DataGridView>(dialog, "_toolList");
+            var browse = Field<Button>(dialog, "_browseButton");
+            var path = Field<TextBox>(dialog, "_pathTextBox");
+            // Creating the grid's handle makes it select its first row by itself. The dialog must
+            // undo that on first show: no highlighted row, empty path, disabled actions.
+            dialog.Shown += (_, _) =>
+            {
+                Application.DoEvents();
+                dialog.Close();
+            };
+            dialog.ShowDialog();
+            Assert.AreEqual(0, list.SelectedRows.Count, "No tool may be selected when the window opens");
+            Assert.IsNull(list.CurrentCell, "No row may be current when the window opens");
+            Assert.AreEqual(string.Empty, path.Text, "The path box must be empty when the window opens");
+            Assert.IsFalse(browse.Enabled, "Browse needs a selected tool");
+
+            // Picking a row is the user's selection and must stick.
+            list.Rows[2].Selected = true;
+            Application.DoEvents();
+            Assert.HasCount(1, list.SelectedRows);
+            Assert.IsTrue(browse.Enabled);
         }
         finally { Loc.Initialize(Locales, "zh-CN"); }
     }

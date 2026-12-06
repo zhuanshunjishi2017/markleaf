@@ -17,7 +17,7 @@ internal sealed class CodeFormatterSettingsDialog : Form
 {
     private readonly CodeFormatterSettings _settings;
     private readonly Action _onChanged;
-    private readonly ListView _toolList = new();
+    private readonly DataGridView _toolList = new();
     private readonly TextBox _pathTextBox = new();
     private readonly ComboBox _sqlDialectCombo = new() { DropDownStyle = ComboBoxStyle.DropDownList };
     private readonly Button _browseButton = new();
@@ -27,6 +27,7 @@ internal sealed class CodeFormatterSettingsDialog : Form
     private readonly Button _restoreDefaultsButton = new();
     private readonly Label _statusLabel = new();
     private bool _suppressSqlDialectChanged;
+    private bool _selectionClearedOnFirstShow;
 
     public CodeFormatterSettingsDialog(CodeFormatterSettings settings, Action onChanged)
     {
@@ -50,7 +51,7 @@ internal sealed class CodeFormatterSettingsDialog : Form
             ColumnCount = 2,
             RowCount = 3,
             // The tool list owns the flexible height; AutoSize here would let
-            // ListView's tiny preferred height collapse it and push all unused
+            // the list's tiny preferred height collapse it and push all unused
             // vertical space into the path row.
             AutoSize = false,
         };
@@ -80,15 +81,22 @@ internal sealed class CodeFormatterSettingsDialog : Form
         };
 
         _toolList.Dock = DockStyle.Fill;
-        _toolList.View = View.Details;
-        _toolList.FullRowSelect = true;
-        _toolList.HideSelection = false;
+        _toolList.ReadOnly = true;
+        _toolList.AllowUserToAddRows = false;
+        _toolList.AllowUserToDeleteRows = false;
+        _toolList.AllowUserToResizeRows = false;
+        _toolList.RowHeadersVisible = false;
+        _toolList.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
         _toolList.MultiSelect = false;
-        _toolList.HeaderStyle = ColumnHeaderStyle.Nonclickable;
-        _toolList.Columns.Add(Loc.Get("codeFormatter.column.tool"), this.ScaleForDpi(150));
-        _toolList.Columns.Add(Loc.Get("codeFormatter.column.languages"), this.ScaleForDpi(210));
-        _toolList.Columns.Add(Loc.Get("codeFormatter.column.status"), this.ScaleForDpi(130));
-        _toolList.SelectedIndexChanged += (_, _) => OnSelectedToolChanged();
+        _toolList.BorderStyle = BorderStyle.None;
+        _toolList.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize;
+        // 列宽按原来三列的比例分摊并铺满，窗口比列宽之和宽时右侧不留空白。
+        _toolList.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+        AddToolColumn("codeFormatter.column.tool", 150F, "Tool");
+        AddToolColumn("codeFormatter.column.languages", 210F, "Languages");
+        AddToolColumn("codeFormatter.column.status", 130F, "Status");
+        _toolList.SelectionChanged += OnToolListSelectionChanged;
+        _toolList.EnableDoubleBuffering();
         layout.Controls.Add(_toolList, 0, 0);
         layout.SetColumnSpan(_toolList, 2);
 
@@ -199,14 +207,32 @@ internal sealed class CodeFormatterSettingsDialog : Form
         DarkModeService.SetWindowDarkTitleBar(this);
     }
 
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        // Creating the grid's handle makes it select its first row by itself, before Load, and that
+        // raises a selection change: the window would open with the first tool highlighted and the
+        // Browse button enabled although nobody chose anything. The list control this grid replaced
+        // had no such behaviour, so the window used to open with no row selected. Nothing can have
+        // been picked before the window was first shown, so that selection is cleared here once;
+        // every selection afterwards is the user's and is left alone.
+        if (_selectionClearedOnFirstShow)
+        {
+            return;
+        }
+
+        _selectionClearedOnFirstShow = true;
+        _toolList.ClearSelection();
+        _toolList.CurrentCell = null;
+        OnSelectedToolChanged();
+    }
+
     private void ApplyTheme()
     {
         var colors = ColorThemeService.GetActiveColors();
         var foreground = colors.GetValueOrDefault("text-primary", SystemColors.ControlText);
         DarkModeService.ApplyDialogDarkMode(this, DialogColors.Secondary, foreground);
-        _toolList.BackColor = DialogColors.Primary;
-        _toolList.ForeColor = foreground;
-        _toolList.BorderStyle = BorderStyle.None;
+        DialogTableStyle.Apply(_toolList, colors);
         _statusLabel.ForeColor = colors.GetValueOrDefault("text-secondary", foreground);
         _websiteLink.LinkColor = colors.GetValueOrDefault("theme-dark", SystemColors.HotTrack);
         _websiteLink.ActiveLinkColor = foreground;
@@ -220,11 +246,24 @@ internal sealed class CodeFormatterSettingsDialog : Form
         "oracle", "postgres", "redshift", "snowflake", "sparksql", "sqlite", "trino", "tsql",
     ];
 
+    private void AddToolColumn(string headerKey, float weight, string name)
+    {
+        _toolList.Columns.Add(new DataGridViewTextBoxColumn
+        {
+            HeaderText = Loc.Get(headerKey),
+            Name = name,
+            FillWeight = weight,
+            SortMode = DataGridViewColumnSortMode.NotSortable,
+        });
+    }
+
     private ExternalCodeFormatterTool? SelectedTool()
     {
-        return _toolList.SelectedItems.Count == 0
+        // A grid that was just refilled makes its first row current by itself; an unselected
+        // list is what keeps the path box empty and the buttons disabled when the window opens.
+        return _toolList.SelectedRows.Count == 0
             ? null
-            : ExternalCodeFormatterCatalog.Tools.FirstOrDefault(tool => tool.Id == (string)_toolList.SelectedItems[0].Tag!);
+            : ExternalCodeFormatterCatalog.Tools.FirstOrDefault(tool => tool.Id == (string?)_toolList.SelectedRows[0].Tag);
     }
 
     internal void RestoreDefaults()
@@ -240,15 +279,18 @@ internal sealed class CodeFormatterSettingsDialog : Form
             _suppressSqlDialectChanged = false;
         }
         RefreshToolList();
-        OnSelectedToolChanged();
         _onChanged();
     }
 
     private void RefreshToolList()
     {
         var selectedId = SelectedTool()?.Id;
-        _toolList.BeginUpdate();
-        _toolList.Items.Clear();
+        // Clearing and refilling makes the grid select rows that carry no Tag yet. SuspendLayout
+        // does not stop events, so detach the handler for the whole refill; the selection is
+        // restored once, on a complete list.
+        _toolList.SelectionChanged -= OnToolListSelectionChanged;
+        _toolList.SuspendLayout();
+        _toolList.Rows.Clear();
         foreach (var tool in ExternalCodeFormatterCatalog.Tools)
         {
             var custom = _settings.ToolPaths.TryGetValue(tool.Id, out var path) && !string.IsNullOrWhiteSpace(path);
@@ -259,21 +301,31 @@ internal sealed class CodeFormatterSettingsDialog : Form
                 ExternalCodeFormatterAvailability.Available => Loc.Get("codeFormatter.status.available"),
                 _ => Loc.Get("codeFormatter.status.notInstalled"),
             };
-            var item = new ListViewItem(tool.DisplayName)
+            var index = _toolList.Rows.Add(tool.DisplayName, string.Join(", ", tool.Languages), status);
+            _toolList.Rows[index].Tag = tool.Id;
+        }
+
+        // No remembered selection means none: clear the row the grid made current by itself.
+        _toolList.ClearSelection();
+        _toolList.CurrentCell = null;
+        foreach (DataGridViewRow row in _toolList.Rows)
+        {
+            if ((string?)row.Tag == selectedId)
             {
-                Tag = tool.Id,
-            };
-            item.SubItems.Add(string.Join(", ", tool.Languages));
-            item.SubItems.Add(status);
-            _toolList.Items.Add(item);
-            if (tool.Id == selectedId)
-            {
-                item.Selected = true;
+                row.Selected = true;
+                _toolList.CurrentCell = row.Cells[0];
             }
         }
 
-        _toolList.EndUpdate();
+        _toolList.SelectionChanged += OnToolListSelectionChanged;
+        _toolList.ResumeLayout();
+        // The list used to raise a selection event when it restored the selection, which is how the
+        // path row learned about it after a path was cleared or browsed. Restoring does not raise
+        // one any more, so refresh the row here for every caller.
+        OnSelectedToolChanged();
     }
+
+    private void OnToolListSelectionChanged(object? sender, EventArgs e) => OnSelectedToolChanged();
 
     private void OnSelectedToolChanged()
     {

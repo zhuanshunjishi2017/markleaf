@@ -1,6 +1,8 @@
 using MarkLeaf.Commands;
 using MarkLeaf.Services;
 using MarkLeaf.UI.Controls;
+using MarkLeaf.Native;
+using MarkLeaf.Services.Styles;
 
 namespace MarkLeaf.UI.Dialogs;
 
@@ -90,7 +92,28 @@ internal sealed class ShortcutDialog : Form
         Controls.Add(layout);
 
         _grid.CellDoubleClick += (_, _) => StartRecording();
+        ApplyTheme();
         ReloadGrid();
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        DarkModeService.SetWindowDarkTitleBar(this);
+    }
+
+    /// <summary>
+    /// 表格配色跟随当前主题，与「代码格式化器」窗口的表格共用 <see cref="DialogTableStyle"/>：
+    /// 粗体表头、每一格完整框线、选中行取主题的选中色。不这样做时 DataGridView 始终是系统的浅色样式，
+    /// 深色主题下会在窗口里嵌一块白表格。
+    /// </summary>
+    private void ApplyTheme()
+    {
+        var colors = ColorThemeService.GetActiveColors();
+        var foreground = colors.GetValueOrDefault("text-primary", SystemColors.ControlText);
+        DarkModeService.ApplyDialogDarkMode(this, DialogColors.Secondary, foreground);
+        _statusLabel.ForeColor = colors.GetValueOrDefault("text-secondary", foreground);
+        DialogTableStyle.Apply(_grid, colors);
     }
 
     private DataGridView BuildGrid()
@@ -106,22 +129,8 @@ internal sealed class ShortcutDialog : Form
             ReadOnly = true,
             SelectionMode = DataGridViewSelectionMode.FullRowSelect,
             MultiSelect = false,
-            BackgroundColor = SystemColors.Window,
             BorderStyle = BorderStyle.None,
             ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize,
-            ColumnHeadersDefaultCellStyle = new DataGridViewCellStyle
-            {
-                Font = new Font(Font, FontStyle.Bold),
-                BackColor = SystemColors.Control,
-                ForeColor = SystemColors.ControlText,
-                SelectionBackColor = SystemColors.Control,
-                SelectionForeColor = SystemColors.ControlText,
-            },
-            DefaultCellStyle = new DataGridViewCellStyle
-            {
-                SelectionBackColor = SystemColors.Highlight,
-                SelectionForeColor = SystemColors.HighlightText,
-            },
         };
 
         var shortcutColumn = new DataGridViewTextBoxColumn
