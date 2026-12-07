@@ -1,8 +1,8 @@
 // 导出 HTML 的宿主侧处理(对齐 macOS ExportLocalImageEmbedder 与 PDFGenerator 的样式注入):
 // 本地图片内联成 data URI、打印用样式注入、PDF 页数统计。纯逻辑,不依赖 GTK。
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use crate::editor::scheme::{guess_mime, percent_decode};
+use crate::editor::scheme::{guess_mime, local_image_path};
 
 pub struct Embedded {
     pub html: String,
@@ -178,59 +178,6 @@ fn local_image_uri(src: &str, document_dir: Option<&Path>) -> Option<String> {
 /// 是否是需要宿主内联的本地来源(用于失败计数;远程与内嵌图片不算)。
 fn is_local_source(src: &str) -> bool {
     !(src.starts_with("data:") || src.starts_with("http:") || src.starts_with("https:") || src.starts_with("blob:"))
-}
-
-/// 解析本地图片路径:`markleaf-asset://local/image?path=<编码>`、`file:` URL、绝对或
-/// 相对路径(相对路径按文档目录解析)。
-fn local_image_path(src: &str, document_dir: Option<&Path>) -> Option<PathBuf> {
-    const ASSET: &str = "markleaf-asset://";
-    if let Some(rest) = src.strip_prefix(ASSET) {
-        let (endpoint, query) = rest.split_once('?')?;
-        if endpoint != "local/image" {
-            return None;
-        }
-        let raw = query
-            .split('&')
-            .find_map(|pair| pair.strip_prefix("path="))
-            .filter(|value| !value.is_empty())?;
-        let decoded = percent_decode(raw);
-        if decoded.is_empty() {
-            return None;
-        }
-        return Some(resolve(document_dir, Path::new(&decoded)));
-    }
-    if let Some(rest) = src.strip_prefix("file://") {
-        return Some(PathBuf::from(rest));
-    }
-    if has_scheme(src) || src.is_empty() {
-        return None;
-    }
-    Some(resolve(document_dir, Path::new(src)))
-}
-
-/// `scheme:` 形式(字母开头,其后为字母数字或 + - .,16 个字符内出现冒号)。
-fn has_scheme(src: &str) -> bool {
-    let mut chars = src.char_indices();
-    match chars.next() {
-        Some((_, first)) if first.is_ascii_alphabetic() => {}
-        _ => return false,
-    }
-    for (_, ch) in chars.take(15) {
-        if ch == ':' {
-            return true;
-        }
-        if !(ch.is_ascii_alphanumeric() || matches!(ch, '+' | '-' | '.')) {
-            return false;
-        }
-    }
-    false
-}
-
-fn resolve(document_dir: Option<&Path>, path: &Path) -> PathBuf {
-    match document_dir {
-        Some(dir) if !path.is_absolute() && !path.as_os_str().is_empty() => dir.join(path),
-        _ => path.to_path_buf(),
-    }
 }
 
 /// 标准 base64(带填充)。

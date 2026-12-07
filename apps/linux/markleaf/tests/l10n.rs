@@ -214,6 +214,6 @@ fn supplement_entries_are_all_used() {
 fn supplement_queries_report_membership() {
     assert!(supplement_has("没有可导出的文档"));
     assert!(!supplement_has("文件"), "「文件」在桌面表里,不在补充表");
-    assert_eq!(desktop_lookup("en-US", "文件").as_deref(), Some("File"), "只查桌面表");
+    assert_eq!(desktop_lookup("en-US", "文件"), Some("File"), "只查桌面表");
     assert_eq!(desktop_lookup("en-US", "没有可导出的文档"), None);
 }

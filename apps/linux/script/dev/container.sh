@@ -5,6 +5,7 @@
 #   container.sh test [cargo 参数...]    # cargo test
 #   container.sh clippy [cargo 参数...]  # cargo clippy
 #   container.sh smoke [cargo 参数...]   # xvfb-run cargo run --bin smoke
+#   container.sh probe [场景名...]        # xvfb-run cargo run --bin probe
 #   container.sh run <命令...>           # 容器内执行任意命令
 # 环境:MARKLEAF_DEV_IMAGE(默认 markleaf-linux-dev:24.04)、
 #      MARKLEAF_DEV_ENGINE(docker|podman,自动探测)。
@@ -43,11 +44,12 @@ case "$cmd" in
   build)  inside=(cargo build "$@") ;;
   test)   inside=(cargo test "$@") ;;
   clippy) inside=(cargo clippy "$@") ;;
-  # 冒烟经 run_smoke.sh:手动 Xvfb + 沙箱豁免(xvfb-run 包装脚本在容器
+  # 冒烟与探针经 run_smoke.sh:手动 Xvfb + 沙箱豁免(xvfb-run 包装脚本在容器
   # TTY 下会卡在 Xvfb 启动后;容器无 user namespace,WebKit 沙箱需豁免)。
-  smoke)  inside=(bash /repo/apps/linux/script/dev/run_smoke.sh "$@") ;;
+  smoke)  inside=(bash /repo/apps/linux/script/dev/run_smoke.sh smoke "$@") ;;
+  probe)  inside=(bash /repo/apps/linux/script/dev/run_smoke.sh probe "$@") ;;
   run)    inside=("$@") ;;
-  *) echo "用法: container.sh build|test|smoke|clippy|run [args...]" >&2; exit 2 ;;
+  *) echo "用法: container.sh build|test|smoke|probe|clippy|run [args...]" >&2; exit 2 ;;
 esac
 
 exec "$ENGINE" run --rm -t \

@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
-# 容器内无头冒烟:手动起 Xvfb(绕开 xvfb-run 包装脚本在容器 TTY 下的挂起问题),
-# 设置 DISPLAY 与 WebKit 沙箱豁免(容器无 user namespace),运行冒烟后回收 Xvfb。
+# 容器内无头运行(smoke / probe):手动起 Xvfb(绕开 xvfb-run 包装脚本在容器 TTY
+# 下的挂起问题),设置 DISPLAY 与 WebKit 沙箱豁免(容器无 user namespace),
+# 跑完指定的 bin 后回收 Xvfb。
+# 用法: run_smoke.sh <bin 名> [参数...]
 set -u
 
+bin="${1:-smoke}"
+[ $# -gt 0 ] && shift
 DISPLAY_ID=${MARKLEAF_SMOKE_DISPLAY:-:97}
 Xvfb "$DISPLAY_ID" -screen 0 1024x768x24 -nolisten tcp &
 xvfb_pid=$!
@@ -18,7 +22,7 @@ export WEBKIT_DISABLE_DMABUF_RENDERER=1
 export GSK_RENDERER=cairo
 
 set +e
-cargo run --bin smoke "$@"
+cargo run --bin "$bin" -- "$@"
 rc=$?
 
 kill "$xvfb_pid" 2>/dev/null || true

@@ -1045,6 +1045,7 @@ impl AppWindow {
                 .recovered_markdown = recovered_markdown;
         }
         self.update_tab_title(&state);
+        self.sync_image_root(&state);
         self.refresh_status_bar_content(&state);
         // 打开文档时在工作区树中定位选中(对齐 macOS revealWorkspacePath)。
         let path_for_reveal = state.document.borrow().path.clone();
@@ -1517,6 +1518,7 @@ impl AppWindow {
                 document.path = Some(path);
                 document.disk = DocumentSnapshot::default();
             }
+            this.sync_image_root(&state);
             this.save_tab(&state);
         });
     }
@@ -2089,6 +2091,13 @@ impl AppWindow {
         state.page.set_title(&format!("{name}{marker}"));
     }
 
+    /// 把标签当前的文档目录登记给图片 scheme(相对路径的图片按它解析)。
+    /// 文档路径变化的每个点都要调用:建标签、另存为、工作区重命名。
+    fn sync_image_root(&self, state: &Rc<TabState>) {
+        let document_dir = state.document.borrow().path.as_deref().and_then(Path::parent).map(Path::to_path_buf);
+        crate::editor::scheme::image_roots().set(state.webview.widget(), document_dir);
+    }
+
     fn wire_tab_view(self: &Rc<Self>) {
         let this = self.clone();
         self.tabs.borrow().connect_close_page(move |view, page| {
@@ -2163,6 +2172,8 @@ impl AppWindow {
                     .find(|s| s.page == *page)
                     .cloned();
                 if let Some(state) = matched {
+                    // 标签已移除:撤掉图片目录的登记,免得原生指针被新 WebView 复用后指到旧目录。
+                    crate::editor::scheme::image_roots().remove(state.webview.widget());
                     if state.startup_cover.is_visible() && !state.document.borrow().pending_save {
                         state.webview.widget().stop_loading();
                     }
@@ -3045,6 +3056,7 @@ impl AppWindow {
                 document.disk.path = new_abs.to_path_buf();
             }
             self.update_tab_title(state);
+            self.sync_image_root(state);
             // 恢复快照(若存在)同步 path 与显示名,避免还原时打开旧路径。
             let document_id = state.document.borrow().document_id.clone();
             let (_config, state_dir) = crate::app::storage_dirs();

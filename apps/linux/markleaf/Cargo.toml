@@ -18,6 +18,11 @@ path = "src/bin/diag.rs"
 name = "smoke"
 path = "src/bin/smoke.rs"
 
+# 无头探针(xvfb 下运行:按场景断言宿主行为,如文档图片经 scheme 加载)
+[[bin]]
+name = "probe"
+path = "src/bin/probe.rs"
+
 [dependencies]
 gtk = { workspace = true }
 adw = { workspace = true }
