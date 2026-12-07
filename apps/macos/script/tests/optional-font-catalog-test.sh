@@ -13,6 +13,7 @@ cp "$ROOT_DIR/script/tests/OptionalFontCatalogTest.swift" "$BUILD_DIR/main.swift
 
 xcrun swiftc \
   "$ROOT_DIR/Sources/MarkLeaf/Services/OptionalFontCatalog.swift" \
+  "$ROOT_DIR/Sources/MarkLeaf/Services/OptionalFontCatalog+Generated.swift" \
   "$BUILD_DIR/main.swift" \
   -o "$BUILD_DIR/optional-font-catalog-test"
 

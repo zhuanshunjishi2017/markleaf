@@ -35,8 +35,13 @@ expect(OptionalFontCatalog.pack(id: "computer-modern")?.isInstallable == true,
        "包含 OFL 的 Computer Modern 字体包应可安装")
 expect(OptionalFontCatalog.pack(id: "lxgw-wenkai")?.isInstallable == true,
        "包含 OFL 的霞鹜文楷字体包应可安装")
-expect(OptionalFontCatalog.pack(id: "old-typeface")?.isInstallable == false,
-       "缺少随包许可证的旧字形包不得静默安装")
+let oldTypeface = OptionalFontCatalog.pack(id: "old-typeface")!
+expect(oldTypeface.isInstallable, "条款出处明确的汇文/朝华字体包应可安装")
+expect(oldTypeface.licenseFileName == nil && oldTypeface.licenseName != nil && oldTypeface.licenseURL != nil,
+       "汇文/朝华包不随附许可证文件，条款以作者授权页为准")
+expect(oldTypeface.licenseURL?.absoluteString == "https://huozi.cool/", "汇文/朝华包的条款出处应是作者的字体站")
+expect(oldTypeface.sha256 == "9ba9685369fd22f199fc45987f30cc5a44da5b41c4facd002e66ef10e9d997ad",
+       "汇文/朝华包的摘要必须固定到已审计的 Release 资产")
 
 let computerModern = OptionalFontCatalog.pack(id: "computer-modern")!
 expect(OptionalFontCatalog.assetURL(for: computerModern).absoluteString ==
@@ -118,14 +123,35 @@ do {
 }
 
 do {
-    let disabled = OptionalFontCatalog.pack(id: "old-typeface")!
-    _ = try OptionalFontCatalog.validatedArchiveEntries([], for: disabled)
+    // 没有许可证名和出处的包（比如将来接入、条款还没核清的字体）仍在归档处理前被拒绝
+    let withheld = OptionalFontPack(
+        id: "withheld", styleID: "fixture-style", displayName: "Withheld", assetName: "", sha256: "",
+        licenseName: nil, licenseURL: nil, licenseFileName: nil, files: [])
+    _ = try OptionalFontCatalog.validatedArchiveEntries([], for: withheld)
     fputs("FAIL: 不可安装字体包必须在归档处理前被拒绝\n", stderr)
     exit(1)
 } catch OptionalFontCatalogError.unavailablePack {
     // expected
 } catch {
     fputs("FAIL: 不可安装字体包应返回 unavailablePack，实际为 \(error)\n", stderr)
+    exit(1)
+}
+
+// 不随附许可证文件的字体包（汇文/朝华）：条目名逐个核对于 1.7.2 的包。
+do {
+    let entries = ["MarkLeaf-fontpack-OldTypeface/"] + oldTypeface.files.map { "MarkLeaf-fontpack-OldTypeface/\($0.fileName)" }
+    let validated = try OptionalFontCatalog.validatedArchiveEntries(entries, for: oldTypeface)
+    expect(validated.fontEntries.count == 7, "汇文/朝华包的 7 个字体都应匹配上")
+    expect(validated.licenseEntry == nil, "汇文/朝华包没有许可证条目")
+    expect(oldTypeface.files.map(\.fileName) == [
+        "朝華標題A.ttf", "朝華打字機.ttf", "汇文仿宋V1.002.TTF", "汇文港黑V1.001.TTF",
+        "汇文明朝体.OTF", "汇文正楷V1.001.TTF", "京華老宋体V3.0.TTF",
+    ], "汇文/朝华包的文件名应与 Windows 目录列出的 7 个文件相同")
+    expect(oldTypeface.files.map(\.postScriptNames) == [["ZhaohuaMinA-Bold"], ["ZhaohuaTypeWriter-Light"],
+           ["HuiwenFangsong-Regular"], ["HuiwenHKHei-Regular"], ["Huiwen-mincho"],
+           ["HuiwenZhengkai-Regular"], ["KingHwaOldSong"]], "汇文/朝华包的 PostScript 名称应与字体内部一致")
+} catch {
+    fputs("FAIL: 不随附许可证文件的字体包不应被拒绝：\(error)\n", stderr)
     exit(1)
 }
 

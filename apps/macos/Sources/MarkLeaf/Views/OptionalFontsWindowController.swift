@@ -226,7 +226,8 @@ final class OptionalFontsWindowController: NSWindowController, NSWindowDelegate,
 
     private func beginInstall(packs selectedPacks: [OptionalFontPack]) {
         guard !isBusy, !selectedPacks.isEmpty else { return }
-        let names = selectedPacks.map { "• \($0.displayName) — \($0.licenseName ?? "")" }.joined(separator: "\n")
+        // 许可证名跟着目录走，不在代码里写死；「活字库免费商用授权」有译文，OFL 本身各语言相同
+        let names = selectedPacks.map { "• \($0.displayName) — \(L10n.t($0.licenseName ?? ""))" }.joined(separator: "\n")
         let alert = NSAlert()
         alert.alertStyle = .informational
         alert.messageText = L10n.t("安装字体")

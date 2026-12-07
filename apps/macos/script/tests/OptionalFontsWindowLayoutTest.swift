@@ -8,6 +8,16 @@ enum L10n {
     }
 }
 
+// 窗口用到的滚动条样式助手（CompactOverlayScrollView）会读全局设置；这里只需要它能编译通过。
+struct LayoutTestSettings {
+    var autoHideScrollbars = false
+}
+
+final class SettingsService {
+    static let shared = SettingsService()
+    let settings = LayoutTestSettings()
+}
+
 func expect(_ condition: @autoclosure () -> Bool, _ message: String) {
     guard condition() else {
         fputs("FAIL: \(message)\n", stderr)

@@ -6,6 +6,9 @@ struct OptionalFontFile: Equatable {
     let postScriptNames: [String]
 }
 
+/// licenseFileName 是字体包里随附的许可证文件的名字，安装时随字体一起解出来；
+/// 为 nil 表示包里没有许可证文件（1.7.2 的汇文/朝华包就是），条款只以 licenseURL
+/// 指向的作者授权页为准。
 struct OptionalFontPack: Equatable, Identifiable {
     let id: String
     let styleID: String
@@ -42,15 +45,16 @@ struct OptionalFontPack: Equatable, Identifiable {
         self.unavailableReason = unavailableReason
     }
 
+    /// 安装的依据是「有许可证名、有条款出处」；包里是否随附许可证文件不影响
     var isInstallable: Bool {
-        unavailableReason == nil && licenseName != nil && licenseURL != nil
-            && licenseFileName != nil && !files.isEmpty
+        unavailableReason == nil && licenseName != nil && licenseURL != nil && !files.isEmpty
     }
 }
 
 struct ValidatedOptionalFontArchive: Equatable {
     let fontEntries: [String: String]
-    let licenseEntry: String
+    /// 字体包没有随附许可证文件时为 nil
+    let licenseEntry: String?
 }
 
 enum OptionalFontCatalogError: Error, Equatable {
@@ -64,87 +68,13 @@ enum OptionalFontCatalogError: Error, Equatable {
 }
 
 enum OptionalFontCatalog {
-    static let releaseTag = "1.7.2"
+    /// 1.7.2 的 Release 页面；字体包是这个 Release 的资产。
     static let releaseURL = URL(
         string: "https://github.com/zhuanshunjishi2017/markleaf/releases/tag/\(releaseTag)"
     )!
-    private static let oflURL = URL(
-        string: "https://openfontlicense.org/open-font-license-official-text/"
-    )!
 
-    static let packs: [OptionalFontPack] = [
-        OptionalFontPack(
-            id: "computer-modern",
-            styleID: "latex",
-            displayName: "Computer Modern",
-            assetName: "MarkLeaf-fontpack-computer-modern.zip",
-            sha256: "0d98d62459a131271d3bcf8b0a3e7831b49f4487fdd1eeddfef471b97408dc0a",
-            licenseName: "SIL Open Font License 1.1",
-            licenseURL: oflURL,
-            licenseFileName: "SIL Open Font License.txt",
-            files: [
-                font("CMU Sans Serif", "cmunss.ttf", "CMUSansSerif"),
-                font("CMU Sans Serif Oblique", "cmunsi.ttf", "CMUSansSerif-Oblique"),
-                font("CMU Sans Serif Bold", "cmunsx.ttf", "CMUSansSerif-Bold"),
-                font("CMU Sans Serif Bold Oblique", "cmunso.ttf", "CMUSansSerif-BoldOblique"),
-                font("CMU Sans Serif Demi Condensed", "cmunssdc.ttf", "CMUSansSerif-DemiCondensed"),
-                font("CMU Serif Roman", "cmunrm.ttf", "CMUSerif-Roman"),
-                font("CMU Serif Italic", "cmunti.ttf", "CMUSerif-Italic"),
-                font("CMU Serif Bold", "cmunbx.ttf", "CMUSerif-Bold"),
-                font("CMU Serif Bold Italic", "cmunbi.ttf", "CMUSerif-BoldItalic"),
-                font("CMU Serif Upright Italic", "cmunui.ttf", "CMUSerif-UprightItalic"),
-                font("CMU Serif Roman Slanted", "cmunsl.ttf", "CMUSerif-RomanSlanted"),
-                font("CMU Serif Bold Slanted", "cmunbl.ttf", "CMUSerif-BoldSlanted"),
-                font("CMU Classical Serif Italic", "cmunci.ttf", "CMUClassicalSerif-Italic"),
-                font("CMU Typewriter Light", "cmunbtl.ttf", "CMUTypewriter-Light"),
-                font("CMU Typewriter Light Oblique", "cmunbto.ttf", "CMUTypewriter-LightOblique"),
-                font("CMU Typewriter Regular", "cmuntt.ttf", "CMUTypewriter-Regular"),
-                font("CMU Typewriter Italic", "cmunit.ttf", "CMUTypewriter-Italic"),
-                font("CMU Typewriter Bold", "cmuntb.ttf", "CMUTypewriter-Bold"),
-                font("CMU Typewriter Bold Italic", "cmuntx.ttf", "CMUTypewriter-BoldItalic"),
-                font("CMU Typewriter Variable", "cmunvt.ttf", "CMUTypewriterVariable"),
-                font("CMU Typewriter Variable Italic", "cmunvi.ttf", "CMUTypewriterVariable-Italic"),
-                font("CMU Bright Roman", "cmunbmr.ttf", "CMUBright-Roman"),
-                font("CMU Bright Oblique", "cmunbmo.ttf", "CMUBright-Oblique"),
-                font("CMU Bright SemiBold", "cmunbsr.ttf", "CMUBright-SemiBold"),
-                font("CMU Bright SemiBold Oblique", "cmunbso.ttf", "CMUBright-SemiBoldOblique"),
-                font("CMU Concrete Roman", "cmunorm.ttf", "CMUConcrete-Roman"),
-                font("CMU Concrete Italic", "cmunoti.ttf", "CMUConcrete-Italic"),
-                font("CMU Concrete Bold", "cmunobx.ttf", "CMUConcrete-Bold"),
-                font("CMU Concrete Bold Italic", "cmunobi.ttf", "CMUConcrete-BoldItalic"),
-            ]
-        ),
-        OptionalFontPack(
-            id: "lxgw-wenkai",
-            styleID: "notebook",
-            displayName: "霞鹜文楷",
-            assetName: "MarkLeaf-fontpack-lxgw-wenkai.zip",
-            sha256: "3b596205423d838ccd0965bfa2c7e8b6ebcb9d9284e1809e234ad1d5f441adef",
-            licenseName: "SIL Open Font License 1.1",
-            licenseURL: oflURL,
-            licenseFileName: "OFL.txt",
-            files: [
-                font("LXGW WenKai Light", "LXGWWenKai-Light.ttf", "LXGWWenKai-Light"),
-                font("LXGW WenKai Medium", "LXGWWenKai-Medium.ttf", "LXGWWenKai-Medium"),
-                font("LXGW WenKai Regular", "LXGWWenKai-Regular.ttf", "LXGWWenKai-Regular"),
-                font("LXGW WenKai Mono Light", "LXGWWenKaiMono-Light.ttf", "LXGWWenKaiMono-Light"),
-                font("LXGW WenKai Mono Medium", "LXGWWenKaiMono-Medium.ttf", "LXGWWenKaiMono-Medium"),
-                font("LXGW WenKai Mono Regular", "LXGWWenKaiMono-Regular.ttf", "LXGWWenKaiMono-Regular"),
-            ]
-        ),
-        OptionalFontPack(
-            id: "old-typeface",
-            styleID: "retro-print",
-            displayName: "汇文/朝华字体",
-            assetName: "MarkLeaf-fontpack-old-typeface.zip",
-            sha256: "9ba9685369fd22f199fc45987f30cc5a44da5b41c4facd002e66ef10e9d997ad",
-            licenseName: nil,
-            licenseURL: nil,
-            licenseFileName: nil,
-            files: [],
-            unavailableReason: "字体包未附带完整许可证，MarkLeaf 暂不提供自动安装。"
-        ),
-    ]
+    // releaseTag 和 packs 来自 OptionalFontCatalog+Generated.swift：
+    // 由三端共用的 packages/optional-fonts/catalog.json 生成，不要在这里手写。
 
     static func pack(id: String) -> OptionalFontPack? {
         packs.first(where: { $0.id == id })
@@ -167,9 +97,7 @@ enum OptionalFontCatalog {
         guard pack.isInstallable else {
             throw OptionalFontCatalogError.unavailablePack(pack.id)
         }
-        guard let expectedLicense = pack.licenseFileName else {
-            throw OptionalFontCatalogError.unavailablePack(pack.id)
-        }
+        let expectedLicense = pack.licenseFileName
 
         let expected = Set(pack.files.map(\.fileName))
         var matched: [String: String] = [:]
@@ -179,7 +107,7 @@ enum OptionalFontCatalog {
             try validateArchivePath(rawEntry)
             if rawEntry.hasSuffix("/") { continue }
             let fileName = (rawEntry as NSString).lastPathComponent
-            if fileName == expectedLicense {
+            if let expectedLicense, fileName == expectedLicense {
                 guard licenseEntry == nil else {
                     throw OptionalFontCatalogError.duplicateLicenseFile(expectedLicense)
                 }
@@ -201,22 +129,11 @@ enum OptionalFontCatalog {
         guard missing.isEmpty else {
             throw OptionalFontCatalogError.missingFontFiles(missing)
         }
-        guard let licenseEntry else {
+        // 声明了随附许可证文件的，归档里必须有且只有一个；没有声明的（汇文/朝华）不要求
+        if licenseEntry == nil, let expectedLicense {
             throw OptionalFontCatalogError.missingLicenseFile(expectedLicense)
         }
         return ValidatedOptionalFontArchive(fontEntries: matched, licenseEntry: licenseEntry)
-    }
-
-    private static func font(
-        _ displayName: String,
-        _ fileName: String,
-        _ postScriptName: String
-    ) -> OptionalFontFile {
-        OptionalFontFile(
-            displayName: displayName,
-            fileName: fileName,
-            postScriptNames: [postScriptName]
-        )
     }
 
     private static func validateArchivePath(_ entry: String) throws {

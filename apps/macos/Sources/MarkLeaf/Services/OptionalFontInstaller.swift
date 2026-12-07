@@ -20,43 +20,9 @@ protocol OptionalFontRegistering {
 }
 
 enum OptionalFontArchiveError: Error {
-    case commandFailed
-    case invalidEntryList
-}
-
-struct SystemZipArchive: OptionalFontArchiveProviding {
-    func listEntries(in archiveURL: URL) throws -> [String] {
-        let output = try run(arguments: ["-Z1", archiveURL.path])
-        guard let text = String(data: output, encoding: .utf8) else {
-            throw OptionalFontArchiveError.invalidEntryList
-        }
-        return text.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
-    }
-
-    func extract(entry: String, from archiveURL: URL, to destinationURL: URL) throws {
-        let output = try run(arguments: ["-p", archiveURL.path, entry])
-        try FileManager.default.createDirectory(
-            at: destinationURL.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        try output.write(to: destinationURL, options: .atomic)
-    }
-
-    private func run(arguments: [String]) throws -> Data {
-        let process = Process()
-        let output = Pipe()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
-        process.arguments = arguments
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        try process.run()
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else {
-            throw OptionalFontArchiveError.commandFailed
-        }
-        return data
-    }
+    /// 归档不是字体包读取器认得的 ZIP（残缺、加密、Zip64，或条目内容与目录不符）。
+    case malformed(String)
+    case entryNotFound(String)
 }
 
 enum OptionalFontInstallerError: Error {
@@ -137,11 +103,14 @@ struct OptionalFontInstallerCore {
                 throw OptionalFontInstallerError.unexpectedPostScriptNames(font.fileName)
             }
         }
-        try archive.extract(
-            entry: validated.licenseEntry,
-            from: archiveURL,
-            to: stage.appendingPathComponent("LICENSE.txt")
-        )
+        // 字体包随附了许可证文件的，和字体放在同一个安装目录
+        if let licenseEntry = validated.licenseEntry {
+            try archive.extract(
+                entry: licenseEntry,
+                from: archiveURL,
+                to: stage.appendingPathComponent("LICENSE.txt")
+            )
+        }
 
         let versionRoot = storageRoot.appendingPathComponent(OptionalFontCatalog.releaseTag, isDirectory: true)
         let finalRoot = finalRoot(for: pack)
@@ -279,7 +248,7 @@ final class OptionalFontInstaller {
         let resolvedRoot = storageRoot ?? Self.defaultStorageRoot()
         self.core = OptionalFontInstallerCore(
             storageRoot: resolvedRoot,
-            archive: SystemZipArchive(),
+            archive: OptionalFontZipArchive(),
             metadata: CoreTextFontMetadata(),
             registrar: CoreTextFontRegistrar()
         )
