@@ -1,0 +1,84 @@
+{
+  "releaseTag": "1.7.2",
+  "packs": [
+    {
+      "id": "computer-modern",
+      "styleId": "latex",
+      "displayName": "Computer Modern",
+      "assetName": "MarkLeaf-fontpack-computer-modern.zip",
+      "sha256": "0d98d62459a131271d3bcf8b0a3e7831b49f4487fdd1eeddfef471b97408dc0a",
+      "license": { "name": "SIL Open Font License 1.1", "url": "https://openfontlicense.org/open-font-license-official-text/", "fileName": "SIL Open Font License.txt" },
+      "comment": [
+        "CMU Sans/Bright/Concrete、Slanted、Classical Italic 和变宽打字机没有对应的 CSS 描述符：latex.css 的无衬线回退是 Helvetica，Slanted、Classical Italic 又与 Italic 撞描述符。这些字体照样安装（完整性校验要求清单里的文件齐全），只是 css 留空，安卓不为它们生成 @font-face。"
+      ],
+      "files": [
+        { "displayName": "CMU Sans Serif", "fileName": "cmunss.ttf", "postScriptNames": ["CMUSansSerif"] },
+        { "displayName": "CMU Sans Serif Oblique", "fileName": "cmunsi.ttf", "postScriptNames": ["CMUSansSerif-Oblique"] },
+        { "displayName": "CMU Sans Serif Bold", "fileName": "cmunsx.ttf", "postScriptNames": ["CMUSansSerif-Bold"] },
+        { "displayName": "CMU Sans Serif Bold Oblique", "fileName": "cmunso.ttf", "postScriptNames": ["CMUSansSerif-BoldOblique"] },
+        { "displayName": "CMU Sans Serif Demi Condensed", "fileName": "cmunssdc.ttf", "postScriptNames": ["CMUSansSerif-DemiCondensed"] },
+        { "displayName": "CMU Serif Roman", "fileName": "cmunrm.ttf", "postScriptNames": ["CMUSerif-Roman"], "css": { "families": ["CMU Serif", "Computer Modern", "Latin Modern Roman"] } },
+        { "displayName": "CMU Serif Italic", "fileName": "cmunti.ttf", "postScriptNames": ["CMUSerif-Italic"], "css": { "families": ["CMU Serif", "Computer Modern", "Latin Modern Roman"], "style": "italic" } },
+        { "displayName": "CMU Serif Bold", "fileName": "cmunbx.ttf", "postScriptNames": ["CMUSerif-Bold"], "css": { "families": ["CMU Serif", "Computer Modern", "Latin Modern Roman"], "weight": "bold" } },
+        { "displayName": "CMU Serif Bold Italic", "fileName": "cmunbi.ttf", "postScriptNames": ["CMUSerif-BoldItalic"], "css": { "families": ["CMU Serif", "Computer Modern", "Latin Modern Roman"], "weight": "bold", "style": "italic" } },
+        { "displayName": "CMU Serif Upright Italic", "fileName": "cmunui.ttf", "postScriptNames": ["CMUSerif-UprightItalic"] },
+        { "displayName": "CMU Serif Roman Slanted", "fileName": "cmunsl.ttf", "postScriptNames": ["CMUSerif-RomanSlanted"] },
+        { "displayName": "CMU Serif Bold Slanted", "fileName": "cmunbl.ttf", "postScriptNames": ["CMUSerif-BoldSlanted"] },
+        { "displayName": "CMU Classical Serif Italic", "fileName": "cmunci.ttf", "postScriptNames": ["CMUClassicalSerif-Italic"] },
+        { "displayName": "CMU Typewriter Light", "fileName": "cmunbtl.ttf", "postScriptNames": ["CMUTypewriter-Light"], "css": { "families": ["CMU Typewriter Text", "Computer Modern Typewriter", "Latin Modern Mono"], "weight": "300" } },
+        { "displayName": "CMU Typewriter Light Oblique", "fileName": "cmunbto.ttf", "postScriptNames": ["CMUTypewriter-LightOblique"], "css": { "families": ["CMU Typewriter Text", "Computer Modern Typewriter", "Latin Modern Mono"], "weight": "300", "style": "italic" } },
+        { "displayName": "CMU Typewriter Regular", "fileName": "cmuntt.ttf", "postScriptNames": ["CMUTypewriter-Regular"], "css": { "families": ["CMU Typewriter Text", "Computer Modern Typewriter", "Latin Modern Mono"] } },
+        { "displayName": "CMU Typewriter Italic", "fileName": "cmunit.ttf", "postScriptNames": ["CMUTypewriter-Italic"], "css": { "families": ["CMU Typewriter Text", "Computer Modern Typewriter", "Latin Modern Mono"], "style": "italic" } },
+        { "displayName": "CMU Typewriter Bold", "fileName": "cmuntb.ttf", "postScriptNames": ["CMUTypewriter-Bold"], "css": { "families": ["CMU Typewriter Text", "Computer Modern Typewriter", "Latin Modern Mono"], "weight": "bold" } },
+        { "displayName": "CMU Typewriter Bold Italic", "fileName": "cmuntx.ttf", "postScriptNames": ["CMUTypewriter-BoldItalic"], "css": { "families": ["CMU Typewriter Text", "Computer Modern Typewriter", "Latin Modern Mono"], "weight": "bold", "style": "italic" } },
+        { "displayName": "CMU Typewriter Variable", "fileName": "cmunvt.ttf", "postScriptNames": ["CMUTypewriterVariable"] },
+        { "displayName": "CMU Typewriter Variable Italic", "fileName": "cmunvi.ttf", "postScriptNames": ["CMUTypewriterVariable-Italic"] },
+        { "displayName": "CMU Bright Roman", "fileName": "cmunbmr.ttf", "postScriptNames": ["CMUBright-Roman"] },
+        { "displayName": "CMU Bright Oblique", "fileName": "cmunbmo.ttf", "postScriptNames": ["CMUBright-Oblique"] },
+        { "displayName": "CMU Bright SemiBold", "fileName": "cmunbsr.ttf", "postScriptNames": ["CMUBright-SemiBold"] },
+        { "displayName": "CMU Bright SemiBold Oblique", "fileName": "cmunbso.ttf", "postScriptNames": ["CMUBright-SemiBoldOblique"] },
+        { "displayName": "CMU Concrete Roman", "fileName": "cmunorm.ttf", "postScriptNames": ["CMUConcrete-Roman"] },
+        { "displayName": "CMU Concrete Italic", "fileName": "cmunoti.ttf", "postScriptNames": ["CMUConcrete-Italic"] },
+        { "displayName": "CMU Concrete Bold", "fileName": "cmunobx.ttf", "postScriptNames": ["CMUConcrete-Bold"] },
+        { "displayName": "CMU Concrete Bold Italic", "fileName": "cmunobi.ttf", "postScriptNames": ["CMUConcrete-BoldItalic"] }
+      ]
+    },
+    {
+      "id": "lxgw-wenkai",
+      "styleId": "notebook",
+      "displayName": "霞鹜文楷",
+      "assetName": "MarkLeaf-fontpack-lxgw-wenkai.zip",
+      "sha256": "3b596205423d838ccd0965bfa2c7e8b6ebcb9d9284e1809e234ad1d5f441adef",
+      "license": { "name": "SIL Open Font License 1.1", "url": "https://openfontlicense.org/open-font-license-official-text/", "fileName": "OFL.txt" },
+      "files": [
+        { "displayName": "LXGW WenKai Light", "fileName": "LXGWWenKai-Light.ttf", "postScriptNames": ["LXGWWenKai-Light"], "css": { "families": ["LXGW WenKai", "霞鹜文楷"], "weight": "300" } },
+        { "displayName": "LXGW WenKai Medium", "fileName": "LXGWWenKai-Medium.ttf", "postScriptNames": ["LXGWWenKai-Medium"], "css": { "families": ["LXGW WenKai", "霞鹜文楷"], "weight": "500" } },
+        { "displayName": "LXGW WenKai Regular", "fileName": "LXGWWenKai-Regular.ttf", "postScriptNames": ["LXGWWenKai-Regular"], "css": { "families": ["LXGW WenKai", "霞鹜文楷"] } },
+        { "displayName": "LXGW WenKai Mono Light", "fileName": "LXGWWenKaiMono-Light.ttf", "postScriptNames": ["LXGWWenKaiMono-Light"], "css": { "families": ["LXGW WenKai Mono"], "weight": "300" } },
+        { "displayName": "LXGW WenKai Mono Medium", "fileName": "LXGWWenKaiMono-Medium.ttf", "postScriptNames": ["LXGWWenKaiMono-Medium"], "css": { "families": ["LXGW WenKai Mono"], "weight": "500" } },
+        { "displayName": "LXGW WenKai Mono Regular", "fileName": "LXGWWenKaiMono-Regular.ttf", "postScriptNames": ["LXGWWenKaiMono-Regular"], "css": { "families": ["LXGW WenKai Mono"] } }
+      ]
+    },
+    {
+      "id": "old-typeface",
+      "styleId": "retro-print",
+      "displayName": "汇文/朝华字体",
+      "assetName": "MarkLeaf-fontpack-old-typeface.zip",
+      "sha256": "9ba9685369fd22f199fc45987f30cc5a44da5b41c4facd002e66ef10e9d997ad",
+      "license": { "name": "活字库免费商用授权（huozi.cool）", "url": "https://huozi.cool/", "fileName": null },
+      "comment": [
+        "这个包里没有随附许可证文件，字体内部也没有许可证字段。授权依据是作者（特里王）在活字库上的「字体授权」页：这几个字体列为免费商用，各字体的发布文章写明可以复制传播、嵌入软件应用，但不得单独或打包出售。站点是单页应用，授权页没有可直达的地址，许可证链接只能指到首页。",
+        "文件名、PostScript 名称逐个核对于 1.7.2 的包。归档里的条目名是 GBK 编码且没有 UTF-8 标志，系统的 zip 读取器读不出这些名字，三端都靠自己的归档读取器按字节解码。"
+      ],
+      "files": [
+        { "displayName": "朝华标题 A", "fileName": "朝華標題A.ttf", "postScriptNames": ["ZhaohuaMinA-Bold"], "css": { "families": ["ZhaohuaMinA", "朝华标题A"], "weight": "bold" } },
+        { "displayName": "朝华打字机", "fileName": "朝華打字機.ttf", "postScriptNames": ["ZhaohuaTypeWriter-Light"], "css": { "families": ["ZhaohuaTypeWriter", "朝华打字机"], "weight": "300" } },
+        { "displayName": "汇文仿宋 V1.002", "fileName": "汇文仿宋V1.002.TTF", "postScriptNames": ["HuiwenFangsong-Regular"], "css": { "families": ["Huiwen-Fangsong", "汇文仿宋"], "weight": "500" } },
+        { "displayName": "汇文港黑 V1.001", "fileName": "汇文港黑V1.001.TTF", "postScriptNames": ["HuiwenHKHei-Regular"], "css": { "families": ["Huiwen-HKHei", "汇文港黑"], "weight": "500" } },
+        { "displayName": "汇文明朝体", "fileName": "汇文明朝体.OTF", "postScriptNames": ["Huiwen-mincho"], "css": { "families": ["Huiwen-mincho"] } },
+        { "displayName": "汇文正楷 V1.001", "fileName": "汇文正楷V1.001.TTF", "postScriptNames": ["HuiwenZhengkai-Regular"], "css": { "families": ["Huiwen-ZhengKai", "汇文正楷"], "weight": "500" } },
+        { "displayName": "京华老宋体 V3.0", "fileName": "京華老宋体V3.0.TTF", "postScriptNames": ["KingHwaOldSong"], "css": { "families": ["KingHwaOldSong"] } }
+      ]
+    }
+  ]
+}

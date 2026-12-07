@@ -1,0 +1,184 @@
+{
+  "_doc": [
+    "可选字体包归档读取器（macOS OptionalFontZipArchive、安卓 FontPackArchive、Windows OptionalFontZipArchive）共用的测试样本。",
+    "build 是 build.mjs 构造样本的配方，expect 是三端测试的判据，两者分开写，免得判据只是配方的回声。",
+    "expect.error 为 true：打开归档就必须失败。expect.entries 里带 data 的条目必须能解出同样的内容；",
+    "不带 data 的（目录条目，或列在 extractFails 里的）解出来必须失败。"
+  ],
+  "cases": [
+    {
+      "name": "stored-utf8-flagged",
+      "build": { "entries": [{ "name": "alpha.txt", "data": "hello, zip" }] },
+      "expect": { "entries": [{ "name": "alpha.txt", "data": "hello, zip" }] }
+    },
+    {
+      "name": "utf8-names-without-the-flag",
+      "build": {
+        "entries": [
+          { "name": "README.md", "data": "plain ascii", "flagged": false },
+          { "name": "京華老宋体V3.0.TTF", "data": "utf-8 bytes without the flag", "flagged": false, "method": "deflate" }
+        ]
+      },
+      "expect": {
+        "entries": [
+          { "name": "README.md", "data": "plain ascii" },
+          { "name": "京華老宋体V3.0.TTF", "data": "utf-8 bytes without the flag" }
+        ]
+      }
+    },
+    {
+      "name": "gbk-names-without-the-flag",
+      "_doc": "1.7.2 汇文/朝华包的形状：条目名 GBK、没有标志、Deflate，局部头和中央目录的扩展字段不一样长。",
+      "build": {
+        "entries": [
+          { "name": "MarkLeaf-fontpack-OldTypeface/", "directory": true, "flagged": false },
+          {
+            "name": "MarkLeaf-fontpack-OldTypeface/朝華標題A.ttf",
+            "nameHex": "4d61726b4c6561662d666f6e747061636b2d4f6c6454797065666163652fb3afc84198cbee7d412e747466",
+            "data": "title face", "flagged": false, "method": "deflate", "localExtra": "00000000", "centralExtra": ""
+          },
+          {
+            "name": "MarkLeaf-fontpack-OldTypeface/京華老宋体V3.0.TTF",
+            "nameHex": "4d61726b4c6561662d666f6e747061636b2d4f6c6454797065666163652fbea9c841c0cfcbcecce556332e302e545446",
+            "data": "old song", "flagged": false, "method": "deflate", "localExtra": "", "centralExtra": "0000"
+          }
+        ]
+      },
+      "expect": {
+        "entries": [
+          { "name": "MarkLeaf-fontpack-OldTypeface/" },
+          { "name": "MarkLeaf-fontpack-OldTypeface/朝華標題A.ttf", "data": "title face" },
+          { "name": "MarkLeaf-fontpack-OldTypeface/京華老宋体V3.0.TTF", "data": "old song" }
+        ]
+      }
+    },
+    {
+      "name": "gbk-and-flagged-utf8-side-by-side",
+      "build": {
+        "entries": [
+          { "name": "朝華打字機.ttf", "nameHex": "b3afc841b4f2d7d699432e747466", "data": "gbk", "flagged": false },
+          { "name": "汇文明朝体.OTF", "data": "utf-8", "flagged": true }
+        ]
+      },
+      "expect": {
+        "entries": [
+          { "name": "朝華打字機.ttf", "data": "gbk" },
+          { "name": "汇文明朝体.OTF", "data": "utf-8" }
+        ]
+      }
+    },
+    {
+      "name": "archive-comment-hides-a-fake-end-record",
+      "_doc": "尾部记录后面跟着注释，注释里又有一个尾部记录的签名。它的注释长度对不上文件结尾，必须被跳过。",
+      "build": {
+        "entries": [{ "name": "alpha.txt", "data": "hello" }],
+        "commentHex": "504b0506000000000000000000000000000000000700"
+      },
+      "expect": { "entries": [{ "name": "alpha.txt", "data": "hello" }] }
+    },
+    {
+      "name": "not-a-zip",
+      "build": { "rawHex": "6e6f7468696e672068657265" },
+      "expect": { "error": true }
+    },
+    {
+      "name": "end-record-cut-off",
+      "build": { "entries": [{ "name": "alpha.txt", "data": "hello" }], "patch": "drop-tail" },
+      "expect": { "error": true }
+    },
+    {
+      "name": "compressed-size-runs-into-the-central-directory",
+      "_doc": "中央目录把压缩后大小多报了 64 字节：数据只是伸进了后面的中央目录，还没有越过文件末尾。读取器在打开时放行，解的时候因为长度对不上才失败。",
+      "build": { "entries": [{ "name": "alpha.txt", "data": "hello" }], "patch": "oversized-compressed-size" },
+      "expect": { "entries": [{ "name": "alpha.txt" }], "extractFails": ["alpha.txt"] }
+    },
+    {
+      "name": "entry-data-past-the-end-of-the-file",
+      "build": { "entries": [{ "name": "alpha.txt", "data": "hello" }], "patch": "huge-compressed-size" },
+      "expect": { "error": true }
+    },
+    {
+      "name": "local-header-signature-wrong",
+      "build": { "entries": [{ "name": "alpha.txt", "data": "hello" }], "patch": "bad-local-signature" },
+      "expect": { "error": true }
+    },
+    {
+      "name": "central-directory-signature-wrong",
+      "build": { "entries": [{ "name": "alpha.txt", "data": "hello" }], "patch": "bad-central-signature" },
+      "expect": { "error": true }
+    },
+    {
+      "name": "central-directory-larger-than-its-entries",
+      "build": { "entries": [{ "name": "alpha.txt", "data": "hello" }], "patch": "oversized-directory" },
+      "expect": { "error": true }
+    },
+    {
+      "name": "central-directory-smaller-than-its-entries",
+      "build": { "entries": [{ "name": "alpha.txt", "data": "hello" }], "patch": "undersized-directory" },
+      "expect": { "error": true }
+    },
+    {
+      "name": "zip64-entry-size",
+      "build": { "entries": [{ "name": "alpha.txt", "data": "hello" }], "patch": "zip64-entry-size" },
+      "expect": { "error": true }
+    },
+    {
+      "name": "zip64-end-record",
+      "build": { "entries": [{ "name": "alpha.txt", "data": "hello" }], "patch": "zip64-end-record" },
+      "expect": { "error": true }
+    },
+    {
+      "name": "encrypted-entry",
+      "build": { "entries": [{ "name": "alpha.txt", "data": "hello", "encrypted": true }] },
+      "expect": { "error": true }
+    },
+    {
+      "name": "multi-volume",
+      "build": { "entries": [{ "name": "alpha.txt", "data": "hello" }], "multiVolume": true },
+      "expect": { "error": true }
+    },
+    {
+      "name": "flagged-name-that-is-not-utf8",
+      "build": {
+        "entries": [{ "name": "朝華打字機.ttf", "nameHex": "b3afc841b4f2d7d699432e747466", "data": "x", "flagged": true }]
+      },
+      "expect": { "error": true }
+    },
+    {
+      "name": "name-that-is-neither-utf8-nor-gb18030",
+      "build": { "entries": [{ "name": "?", "nameHex": "ffff", "data": "x" }] },
+      "expect": { "error": true }
+    },
+    {
+      "name": "empty-entry-name",
+      "build": { "entries": [{ "name": "", "data": "x" }] },
+      "expect": { "error": true }
+    },
+    {
+      "name": "crc-mismatch",
+      "build": { "entries": [{ "name": "alpha.txt", "data": "hello" }], "patch": "crc-plus-one" },
+      "expect": { "entries": [{ "name": "alpha.txt" }], "extractFails": ["alpha.txt"] }
+    },
+    {
+      "name": "size-mismatch",
+      "build": { "entries": [{ "name": "alpha.txt", "data": "hello" }], "patch": "size-plus-one" },
+      "expect": { "entries": [{ "name": "alpha.txt" }], "extractFails": ["alpha.txt"] }
+    },
+    {
+      "name": "corrupt-deflate",
+      "build": { "entries": [{ "name": "alpha.txt", "data": "the quick brown fox jumps over the lazy dog", "method": "deflate" }], "patch": "garble-deflate" },
+      "expect": { "entries": [{ "name": "alpha.txt" }], "extractFails": ["alpha.txt"] }
+    },
+    {
+      "name": "deflate-stream-cut-short",
+      "_doc": "压缩数据比完整的 Deflate 流短，但各处记的长度彼此一致：只能靠解出来不够长发现。",
+      "build": { "entries": [{ "name": "alpha.txt", "data": "the quick brown fox jumps over the lazy dog", "method": "deflate", "cutDeflate": true }] },
+      "expect": { "entries": [{ "name": "alpha.txt" }], "extractFails": ["alpha.txt"] }
+    },
+    {
+      "name": "unsupported-compression-method",
+      "build": { "entries": [{ "name": "alpha.txt", "data": "hello", "method": 12 }] },
+      "expect": { "entries": [{ "name": "alpha.txt" }], "extractFails": ["alpha.txt"] }
+    }
+  ]
+}

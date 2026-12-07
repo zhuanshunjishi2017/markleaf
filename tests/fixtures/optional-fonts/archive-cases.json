@@ -1,0 +1,132 @@
+{
+  "_doc": [
+    "可选字体包的归档条目校验（macOS validatedArchiveEntries、安卓 validateArchiveEntries、Windows ValidatedArchiveEntries）共用的用例。",
+    "packs 是用例用到的字体包定义，每个用例用 pack 指明是哪一个（省略为 default）。entries 是归档里的条目名清单。",
+    "expect.fonts 是通过校验的字体文件名（次序无关）；licenseEntry 是归档里许可证文件的路径，null 表示没有。",
+    "expect.error 是错误种类，argument 是出错对象的列表（missingFonts 按清单给出的次序已排好序）。"
+  ],
+  "packs": {
+    "default": {
+      "id": "vector",
+      "styleId": "vector",
+      "displayName": "Vector Pack",
+      "assetName": "MarkLeaf-fontpack-vector.zip",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "license": { "name": "Vector License", "url": "https://example.invalid/vector-license", "fileName": "LICENSE.txt" },
+      "files": [
+        { "displayName": "Alpha", "fileName": "alpha.ttf", "postScriptNames": ["VectorAlpha"] },
+        { "displayName": "Beta", "fileName": "beta.otf", "postScriptNames": ["VectorBeta"] },
+        { "displayName": "Gamma", "fileName": "汇文向量.TTF", "postScriptNames": ["VectorGamma"] }
+      ]
+    },
+    "withoutLicenseFile": {
+      "id": "vector-nolicense",
+      "styleId": "vector",
+      "displayName": "Vector Pack Without A Bundled License",
+      "assetName": "MarkLeaf-fontpack-vector.zip",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "license": { "name": "Vector License", "url": "https://example.invalid/vector-license", "fileName": null },
+      "files": [
+        { "displayName": "Alpha", "fileName": "alpha.ttf", "postScriptNames": ["VectorAlpha"] },
+        { "displayName": "Beta", "fileName": "beta.otf", "postScriptNames": ["VectorBeta"] }
+      ]
+    },
+    "withheld": {
+      "id": "vector-withheld",
+      "styleId": "vector",
+      "displayName": "Withheld Pack",
+      "assetName": "MarkLeaf-fontpack-vector.zip",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "license": null,
+      "files": [
+        { "displayName": "Alpha", "fileName": "alpha.ttf", "postScriptNames": ["VectorAlpha"] }
+      ],
+      "unavailableReason": "这个字体包的条款还没有出处。"
+    }
+  },
+  "cases": [
+    {
+      "name": "exact-match",
+      "entries": ["alpha.ttf", "beta.otf", "汇文向量.TTF", "LICENSE.txt"],
+      "expect": { "fonts": ["alpha.ttf", "beta.otf", "汇文向量.TTF"], "licenseEntry": "LICENSE.txt" }
+    },
+    {
+      "name": "nested-directories-and-non-font-files",
+      "entries": ["pack/", "pack/fonts/alpha.ttf", "pack/fonts/beta.otf", "pack/汇文向量.TTF", "pack/doc/LICENSE.txt", "pack/README.md", "pack/notes.txt"],
+      "expect": { "fonts": ["alpha.ttf", "beta.otf", "汇文向量.TTF"], "licenseEntry": "pack/doc/LICENSE.txt" }
+    },
+    {
+      "name": "unexpected-font-file",
+      "entries": ["alpha.ttf", "beta.otf", "汇文向量.TTF", "LICENSE.txt", "extra.ttf"],
+      "expect": { "error": "unexpectedFont", "argument": ["extra.ttf"] }
+    },
+    {
+      "name": "missing-font-files",
+      "entries": ["alpha.ttf", "LICENSE.txt"],
+      "expect": { "error": "missingFonts", "argument": ["beta.otf", "汇文向量.TTF"] }
+    },
+    {
+      "name": "duplicate-font-file",
+      "entries": ["alpha.ttf", "nested/alpha.ttf", "beta.otf", "汇文向量.TTF", "LICENSE.txt"],
+      "expect": { "error": "duplicateFont", "argument": ["alpha.ttf"] }
+    },
+    {
+      "name": "missing-license-file",
+      "entries": ["alpha.ttf", "beta.otf", "汇文向量.TTF"],
+      "expect": { "error": "missingLicense", "argument": ["LICENSE.txt"] }
+    },
+    {
+      "name": "duplicate-license-file",
+      "entries": ["alpha.ttf", "beta.otf", "汇文向量.TTF", "LICENSE.txt", "doc/LICENSE.txt"],
+      "expect": { "error": "duplicateLicense", "argument": ["LICENSE.txt"] }
+    },
+    {
+      "name": "parent-directory-in-path",
+      "entries": ["../alpha.ttf", "beta.otf", "汇文向量.TTF", "LICENSE.txt"],
+      "expect": { "error": "unsafeEntry", "argument": ["../alpha.ttf"] }
+    },
+    {
+      "name": "absolute-path",
+      "entries": ["/etc/alpha.ttf", "beta.otf", "汇文向量.TTF", "LICENSE.txt"],
+      "expect": { "error": "unsafeEntry", "argument": ["/etc/alpha.ttf"] }
+    },
+    {
+      "name": "backslash-in-path",
+      "entries": ["..\\alpha.ttf", "beta.otf", "汇文向量.TTF", "LICENSE.txt"],
+      "expect": { "error": "unsafeEntry", "argument": ["..\\alpha.ttf"] }
+    },
+    {
+      "name": "drive-letter-in-path",
+      "entries": ["C:/Fonts/alpha.ttf", "beta.otf", "汇文向量.TTF", "LICENSE.txt"],
+      "expect": { "error": "unsafeEntry", "argument": ["C:/Fonts/alpha.ttf"] }
+    },
+    {
+      "name": "nul-byte-in-path",
+      "entries": ["alpha.ttf\u0000", "beta.otf", "汇文向量.TTF", "LICENSE.txt"],
+      "expect": { "error": "unsafeEntry", "argument": ["alpha.ttf\u0000"] }
+    },
+    {
+      "name": "dot-component-in-path",
+      "entries": ["pack/./alpha.ttf", "beta.otf", "汇文向量.TTF", "LICENSE.txt"],
+      "expect": { "error": "unsafeEntry", "argument": ["pack/./alpha.ttf"] }
+    },
+    {
+      "name": "pack-without-a-bundled-license-file",
+      "pack": "withoutLicenseFile",
+      "entries": ["alpha.ttf", "beta.otf"],
+      "expect": { "fonts": ["alpha.ttf", "beta.otf"], "licenseEntry": null }
+    },
+    {
+      "name": "pack-without-a-bundled-license-still-needs-every-font",
+      "pack": "withoutLicenseFile",
+      "entries": ["alpha.ttf", "LICENSE.txt"],
+      "expect": { "error": "missingFonts", "argument": ["beta.otf"] }
+    },
+    {
+      "name": "pack-that-is-not-installable",
+      "pack": "withheld",
+      "entries": ["alpha.ttf", "LICENSE.txt"],
+      "expect": { "error": "unavailable", "argument": ["vector-withheld"] }
+    }
+  ]
+}

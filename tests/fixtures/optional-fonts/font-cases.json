@@ -1,0 +1,15 @@
+{
+  "_doc": [
+    "从字体文件里读 PostScript 名称（name 表的 nameID 6）的用例，安卓 FontNameReader 和 Windows FontNameReader 共用。",
+    "macOS 用 CoreText 读名称，不走这条路径。样本由 build.mjs 按这里的 kind 生成：只有 sfnt 头和 name 表的最小字体。"
+  ],
+  "cases": [
+    { "file": "windows-and-macintosh-records.ttf", "kind": "windows-and-macintosh", "postScriptName": "AlphaTest" },
+    { "file": "macintosh-record-only.ttf", "kind": "macintosh-only", "postScriptName": "MacOnlyName" },
+    { "file": "name-table-after-padding.ttf", "kind": "padded", "postScriptName": "PaddedName" },
+    { "file": "cff-open-type.otf", "kind": "cff", "postScriptName": "CffName" },
+    { "file": "no-post-script-name.ttf", "kind": "no-name-id-6", "postScriptName": null },
+    { "file": "truncated-after-the-header.ttf", "kind": "truncated", "postScriptName": null },
+    { "file": "not-a-font.ttf", "kind": "not-a-font", "postScriptName": null }
+  ]
+}

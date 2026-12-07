@@ -18,6 +18,8 @@
     "package:vscode": "corepack pnpm build:vscode && corepack pnpm --dir apps/vscode package",
     "build:document-core": "corepack pnpm --dir packages/editor-core build:document",
     "build:kernel": "corepack pnpm --dir packages/editor-core build",
-    "build:products": "corepack pnpm --dir packages/editor-core build:renderer && corepack pnpm --dir packages/editor-web build && corepack pnpm build:vscode"
+    "build:products": "corepack pnpm --dir packages/editor-core build:renderer && corepack pnpm --dir packages/editor-web build && corepack pnpm build:vscode",
+    "gen:optional-fonts": "node packages/optional-fonts/generate.mjs",
+    "check:optional-fonts": "node packages/optional-fonts/generate.mjs --check"
   }
 }
