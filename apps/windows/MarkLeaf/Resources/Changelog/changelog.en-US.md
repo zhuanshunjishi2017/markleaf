@@ -8,6 +8,8 @@ Updated: 2026-12-05
 
 - Expanded "Sample Documents" in the Help menu to cover Markdown basics, lists and tasks, tables, images, footnotes and links, alerts, code blocks, formulas, diagrams, YAML basics, YAML advanced, and a Chinese typesetting specimen.
 - Added three shortcuts: New Plain Text File (Ctrl+Alt+N), Export Document (Ctrl+Shift+E), and Apply Format Painter (Ctrl+Alt+V).
+- The "Install Optional Fonts" window adds "Uninstall Selected" and "View License". Before anything is downloaded, MarkLeaf lists the license of each selected font pack and asks you to confirm. Uninstalling removes only the fonts MarkLeaf installed; fonts that were already on the system are left alone.
+- When the current typography style is missing a font pack, the "Install Optional Fonts" window now points out which one.
 
 ### Changed
 
@@ -16,11 +18,15 @@ Updated: 2026-12-05
 - These default shortcuts changed: Paragraph Ctrl+Shift+0, Inline Code Ctrl+Alt+`, Inline Formula Ctrl+Alt+M, Source Mode Ctrl+Alt+U, Zoom In Ctrl+=, Zoom Out Ctrl+-, Reset Zoom Ctrl+0, Close Folder Ctrl+Alt+Q, Insert Footnote Ctrl+Alt+F, Promote Heading Ctrl+Alt+., Demote Heading Ctrl+Alt+,, Minimal Mode Ctrl+Shift+F.
 - With the "Use owner-drawn menu bar" style, clicking the menu bar now opens drop-down menus in the same modern style as "Show menu in tab bar".
 - Removed the "Owner-draw only in dark themes" menu style. Users who had selected it are switched to "Use owner-drawn menu bar"; other menu styles are unaffected.
-- The tables in the "Code Formatters" and "MarkLeaf Keyboard Shortcuts" windows now share one style.
+- The tables in the "Code Formatters", "MarkLeaf Keyboard Shortcuts" and "Install Optional Fonts" windows now share one style.
+- Font files that are still in use at uninstall time and cannot be removed right away are deleted the next time MarkLeaf starts.
+- The Welcome document now opens read-only.
 
 ### Fixed
 
 - Fixed some paragraphs being laid out again and again after their layout had finished.
+- Fixed the Huiwen/Zhaohua fonts used by the "印刷品(铅字排印)" style: installing them reported success, but none of the fonts were actually installed. The file names inside the font pack are GBK-encoded, and the old extraction could not read them.
+- Fixed the missing-font marks on the typography styles in "Theme Settings" not updating after installing or uninstalling fonts from that window, until "Theme Settings" was reopened.
 
 ## Version: v1.7.9
 
