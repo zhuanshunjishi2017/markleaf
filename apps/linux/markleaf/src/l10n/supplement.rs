@@ -40,6 +40,8 @@ pub const ENTRIES: &[(&str, &str, &str, &str)] = &[
     ("新建 Markdown 文档", "新增 Markdown 文件", "New Markdown Document", "Markdown ドキュメントを新規作成"),
     ("新建文件夹…", "新增資料夾…", "New Folder…", "新規フォルダ…"),
     ("新建纯文本文件", "新增純文字檔案", "New Plain Text File", "プレーンテキストファイルを新規作成"),
+    ("名称不能为空", "名稱不能為空", "The name cannot be empty", "名前を空にすることはできません"),
+    ("名称不能包含路径分隔符", "名稱不能包含路徑分隔符", "The name cannot contain a path separator", "名前にパス区切り文字を含めることはできません"),
     ("无 HOME 目录，无法定位回收站", "沒有 HOME 目錄，無法定位回收桶", "No HOME directory; the Trash cannot be located", "HOME ディレクトリがないため、ゴミ箱を見つけられません"),
     ("无法导出 PDF：%@", "無法匯出 PDF：%@", "Cannot export PDF: %@", "PDF を書き出せません：%@"),
     ("无法导出 PDF：打印没有生成文件", "無法匯出 PDF：列印沒有產生檔案", "Cannot export PDF: printing produced no file", "PDF を書き出せません：印刷でファイルが生成されませんでした"),

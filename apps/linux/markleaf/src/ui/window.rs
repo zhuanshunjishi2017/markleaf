@@ -22,6 +22,8 @@ use crate::documents::encoding::{apply_newline, detect_newline, detect, encode};
 use crate::documents::store::{read_document, write_document, DocumentSnapshot, WriteError};
 use crate::editor::webview::{EditorWebView, WebContext};
 use crate::export::render::RenderBay;
+use crate::ui::dialogs::Prompt;
+use crate::workspace::mutation::NewFileKind;
 use crate::ui::export_dialog;
 use webkit::prelude::WebViewExt;
 use crate::ui::menus;
@@ -2998,42 +3000,15 @@ impl AppWindow {
             .set_text(text);
     }
 
-    /// 输入对话框(单行 Entry,确认回调拿到文本)。
+    /// 输入对话框(单行,确认回调拿到去掉首尾空白的文本);取消或关闭不做任何事。
     fn prompt_text_input(
         self: &Rc<Self>,
         title: &str,
         initial: &str,
         on_confirm: impl Fn(String) + 'static,
     ) {
-        let dialog = gtk::Dialog::builder()
-            .title(title)
-            .transient_for(&self.window)
-            .modal(true)
-            .default_width(360)
-            .build();
-        dialog.add_button(&self.tr_text("取消"), gtk::ResponseType::Cancel);
-        dialog.add_button(&self.tr_text("确定"), gtk::ResponseType::Apply);
-        let entry = gtk::Entry::builder()
-            .text(initial)
-            .margin_top(12)
-            .margin_bottom(12)
-            .margin_start(16)
-            .margin_end(16)
-            .build();
-        dialog.content_area().append(&entry);
-        let dialog_for_entry = dialog.clone();
-        let entry_for_activate = entry.clone();
-        entry.connect_activate(move |_| {
-            dialog_for_entry.response(gtk::ResponseType::Apply);
-        });
-        dialog.connect_response(move |dialog, response| {
-            if response == gtk::ResponseType::Apply {
-                on_confirm(entry_for_activate.text().to_string());
-            }
-            dialog.close();
-        });
-        dialog.present();
-        entry.grab_focus();
+        let lang = self.lang.clone();
+        crate::ui::dialogs::prompt_text(&self.window, Prompt::new(title, initial, &lang), on_confirm);
     }
 
     /// 重命名后同步已打开标签:路径、磁盘基线、标题、恢复快照 path 字段。
@@ -3084,15 +3059,20 @@ impl AppWindow {
             }
             return;
         };
-        let directory = self.active_tab().and_then(|tab| {
+        // 工具栏按钮直接新建:用缺省名(同名自动加序号)。
+        // directory 是「当前标签所在目录相对工作区根的路径」,建在工作区根下。
+        let relative_dir = self.active_tab().and_then(|tab| {
             let document = tab.document.borrow();
             let path = document.path.as_deref()?;
-            path.strip_prefix(&root).ok()?;
-            path.parent().map(Path::to_path_buf)
+            let relative = path.strip_prefix(&root).ok()?;
+            Some(relative.parent().map(Path::to_string_lossy).map(|dir| dir.into_owned()).unwrap_or_default())
         });
-        let directory = directory.as_deref().unwrap_or(&root);
-        let result = crate::workspace::mutation::create_markdown(directory, "");
-        self.finish_workspace_file_creation(&root, result);
+        let relative_dir = relative_dir.unwrap_or_default();
+        let result = crate::workspace::mutation::create_file(&root, &relative_dir, None, NewFileKind::Markdown);
+        match result {
+            Ok(path) => self.finish_workspace_file_creation(&root, path),
+            Err(err) => self.set_status(&self.tr_fmt("创建文件失败：%@", &[&err])),
+        }
     }
 
     /// 新建工作区文档(相对目录;空 = 根)。
@@ -3102,32 +3082,30 @@ impl AppWindow {
         let default_name = self.tr_text(if markdown { "未命名.md" } else { "未命名.txt" });
         let this = self.clone();
         let dir_relative = dir_relative.to_string();
+        let kind = if markdown { NewFileKind::Markdown } else { NewFileKind::PlainText };
+        // 用户输入的名字经 new_file_name 定形:已带 md/markdown/txt 就原样用,否则补扩展名;
+        // 同名已存在时报错(对齐 macOS)。
         self.prompt_text_input(&self.tr_text("新建文件"), &default_name, move |name| {
-            if name.is_empty() {
-                return;
-            }
             let relative_dir = if dir_relative.is_empty() {
                 String::new()
             } else {
                 format!("{dir_relative}/")
             };
-            let result = if markdown {
-                crate::workspace::mutation::create_markdown(&root, &relative_dir)
-            } else {
-                crate::workspace::mutation::create_plain_text(&root, &relative_dir)
-            };
-            this.finish_workspace_file_creation(&root, result);
+            let result = crate::workspace::mutation::create_file(&root, &relative_dir, Some(&name), kind);
+            match result {
+                Ok(path) => {
+                    let file_name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+                    this.set_status(&this.tr_fmt("已创建文件 %@", &[&file_name]));
+                    this.finish_workspace_file_creation(&root, path);
+                }
+                Err(err) => this.set_status(&this.tr_fmt("创建文件失败：%@", &[&err])),
+            }
         });
     }
 
-    fn finish_workspace_file_creation(self: &Rc<Self>, root: &Path, result: std::io::Result<PathBuf>) {
-        match result {
-            Ok(path) => {
-                self.sidebar.set_workspace_root(Some(root.to_path_buf()));
-                self.open_document_in_tab(&path);
-            }
-            Err(err) => self.set_status(&self.tr_fmt("创建文件失败：%@", &[&err])),
-        }
+    fn finish_workspace_file_creation(self: &Rc<Self>, root: &Path, path: PathBuf) {
+        self.sidebar.set_workspace_root(Some(root.to_path_buf()));
+        self.open_document_in_tab(&path);
     }
 
     /// 新建工作区文件夹(相对目录;空 = 根)。
@@ -3376,7 +3354,7 @@ fn popover_from_box(child: &gtk::Box) -> gtk::Popover {
                 &document_id,
                 0,
                 // 「路径⏎图片」是内核 insertImage 的协议文本(alt 文本),各端一致,不走翻译。
-                serde_json::json!({ "command": "insertImage", "text": format!("{relative}\n图片") }),
+                serde_json::json!({ "command": "insertImage", "text": crate::bridge::command_payload::insert_image_text(&relative) }),
                 None,
             ));
             this.set_status(&this.tr_text("图片已插入文档"));

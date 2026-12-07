@@ -43,29 +43,110 @@ fn ensure_parent(target: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// 在相对目录(空 = 根)下新建 Markdown 文件;同名自动追加序号。
-/// 默认文件名经界面语言翻译(对齐 macOS 的「未命名.md」/「Untitled.md」)。
-pub fn create_markdown(root: &Path, dir_relative: &str) -> std::io::Result<PathBuf> {
+/// 名字不可用的情形;文案经 [`std::fmt::Display`] 按进程级语言给出。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameError {
+    /// 去掉首尾空白后为空。
+    Empty,
+    /// 含路径分隔符、NUL,或是 `.` / `..`:不是单个文件或文件夹的名字。
+    NotSingleSegment,
+    /// 同名文件或文件夹已存在。
+    AlreadyExists,
+}
+
+impl NameError {
+    fn message_key(self) -> &'static str {
+        match self {
+            NameError::Empty => "名称不能为空",
+            NameError::NotSingleSegment => "名称不能包含路径分隔符",
+            NameError::AlreadyExists => "同名文件或文件夹已存在。",
+        }
+    }
+}
+
+impl std::fmt::Display for NameError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", crate::l10n::t(self.message_key()))
+    }
+}
+
+impl std::error::Error for NameError {}
+
+impl From<NameError> for std::io::Error {
+    fn from(error: NameError) -> Self {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, error)
+    }
+}
+
+/// 校验用户输入的单个名字(文件或文件夹):去掉首尾空白,非空,且是单个路径段。
+/// 不含 `/` 与 NUL,也不是 `.` / `..`。Ok 返回规范化后的名字。
+pub fn single_segment_name(raw: &str) -> Result<String, NameError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(NameError::Empty);
+    }
+    // 反斜杠在 Linux 上是合法的文件名字符,不是分隔符,保留。
+    if trimmed.contains(['/', '\0']) || trimmed == "." || trimmed == ".." {
+        return Err(NameError::NotSingleSegment);
+    }
+    Ok(trimmed.to_string())
+}
+
+/// 新文档的类型(决定缺省扩展名与初始内容)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NewFileKind {
+    Markdown,
+    PlainText,
+}
+
+impl NewFileKind {
+    pub fn extension(self) -> &'static str {
+        match self {
+            NewFileKind::Markdown => "md",
+            NewFileKind::PlainText => "txt",
+        }
+    }
+}
+
+/// 按用户输入定文件名(对齐 macOS workspaceFileName):已经带 md / markdown / txt
+/// 扩展名就原样用,否则补上该类型的扩展名。
+pub fn new_file_name(requested: &str, kind: NewFileKind) -> Result<String, NameError> {
+    let name = single_segment_name(requested)?;
+    let has_known_extension = std::path::Path::new(&name)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "md" | "markdown" | "txt"));
+    Ok(if has_known_extension { name } else { format!("{name}.{}", kind.extension()) })
+}
+
+/// 在相对目录(空 = 根)下新建文件。
+/// `requested` 是用户输入的名字(Some)或缺省名(None);用户输入的名字按 [`new_file_name`]
+/// 定形,同名已存在时报错;缺省名同名自动追加序号。
+pub fn create_file(root: &Path, dir_relative: &str, requested: Option<&str>, kind: NewFileKind) -> std::io::Result<PathBuf> {
     let dir = resolve(root, dir_relative);
-    let target = unique_path(&dir.join(crate::l10n::t("未命名.md")));
+    let target = match requested {
+        // 用户给了名字:同名已存在就报错,不替用户改名(对齐 macOS)。
+        Some(input) => {
+            let target = dir.join(new_file_name(input, kind)?);
+            if target.exists() {
+                return Err(NameError::AlreadyExists.into());
+            }
+            target
+        }
+        None => unique_path(&dir.join(crate::l10n::t(match kind {
+            NewFileKind::Markdown => "未命名.md",
+            NewFileKind::PlainText => "未命名.txt",
+        }))),
+    };
     ensure_parent(&target)?;
-    fs::write(&target, "# \n")?;
+    fs::write(&target, if kind == NewFileKind::Markdown { "# \n" } else { "" })?;
     Ok(target)
 }
 
-/// 在相对目录下新建纯文本文件。
-pub fn create_plain_text(root: &Path, dir_relative: &str) -> std::io::Result<PathBuf> {
-    let dir = resolve(root, dir_relative);
-    let target = unique_path(&dir.join(crate::l10n::t("未命名.txt")));
-    ensure_parent(&target)?;
-    fs::write(&target, "")?;
-    Ok(target)
-}
-
-/// 在相对目录下新建文件夹。
+/// 在相对目录下新建文件夹;名字先过 [`single_segment_name`]。
 pub fn create_folder(root: &Path, dir_relative: &str, name: &str) -> std::io::Result<PathBuf> {
     let dir = resolve(root, dir_relative);
-    let target = unique_path(&dir.join(name));
+    let target = unique_path(&dir.join(single_segment_name(name)?));
     fs::create_dir_all(&target)?;
     Ok(target)
 }
@@ -77,7 +158,8 @@ pub fn rename_entry(root: &Path, relative: &str, new_name: &str) -> std::io::Res
         .parent()
         .map(|p| p.to_path_buf())
         .unwrap_or_else(|| root.to_path_buf());
-    let target = unique_path(&parent.join(new_name));
+    // 名字必须单个路径段:否则 `../x` 会把文件挪出所在目录。
+    let target = unique_path(&parent.join(single_segment_name(new_name)?));
     fs::rename(&source, &target)?;
     let root_str = root.to_string_lossy();
     let new_abs = target.to_string_lossy();
@@ -173,4 +255,126 @@ fn percent_encode(path: &str) -> String {
 /// 读取文本文件内容(复制文件内容用)。
 pub fn read_text(root: &Path, relative: &str) -> std::io::Result<String> {
     fs::read_to_string(resolve(root, relative))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 每个测试自己的临时工作区根;Drop 时清理。
+    struct Root(PathBuf);
+
+    impl Root {
+        fn new(tag: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("markleaf-mutation-{tag}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).expect("建临时目录");
+            Root(dir)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Root {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn single_segment_names_trim_and_reject_separators() {
+        assert_eq!(single_segment_name("  notes.md ").as_deref(), Ok("notes.md"));
+        assert_eq!(single_segment_name("中文 名.txt").as_deref(), Ok("中文 名.txt"));
+        // 反斜杠在 Linux 上是普通字符。
+        assert_eq!(single_segment_name(r"a\b.md").as_deref(), Ok(r"a\b.md"));
+        for empty in ["", "   ", "\t\n"] {
+            assert_eq!(single_segment_name(empty), Err(NameError::Empty), "{empty:?}");
+        }
+        // 含分隔符、NUL,或是目录别名:都不是单个名字。
+        for bad in ["a/b.md", "../x.md", "..", ".", "a\0b"] {
+            assert_eq!(single_segment_name(bad), Err(NameError::NotSingleSegment), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn new_file_names_keep_known_extensions_and_add_missing_ones() {
+        // 没有 md / markdown / txt 扩展名就补上该类型的扩展名。
+        assert_eq!(new_file_name("notes", NewFileKind::Markdown).as_deref(), Ok("notes.md"));
+        assert_eq!(new_file_name("notes", NewFileKind::PlainText).as_deref(), Ok("notes.txt"));
+        // 已带任一种已知扩展名就原样用(大小写不敏感)。
+        for kept in ["notes.md", "notes.MD", "notes.markdown", "notes.txt"] {
+            assert_eq!(new_file_name(kept, NewFileKind::Markdown).as_deref(), Ok(kept), "{kept}");
+        }
+        // 其它扩展名不算:照补。
+        assert_eq!(new_file_name("notes.docx", NewFileKind::Markdown).as_deref(), Ok("notes.docx.md"));
+        assert_eq!(new_file_name("", NewFileKind::Markdown), Err(NameError::Empty));
+    }
+
+    #[test]
+    fn create_file_uses_the_requested_name() {
+        let root = Root::new("create-file");
+        let path = create_file(root.path(), "", Some("我的笔记"), NewFileKind::Markdown).expect("新建");
+        assert_eq!(path, root.path().join("我的笔记.md"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "# \n");
+
+        let path = create_file(root.path(), "", Some("readme"), NewFileKind::PlainText).expect("新建");
+        assert_eq!(path, root.path().join("readme.txt"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "");
+
+        // 相对目录下的文件。
+        let path = create_file(root.path(), "docs", Some("a.md"), NewFileKind::Markdown).expect("新建");
+        assert_eq!(path, root.path().join("docs").join("a.md"));
+    }
+
+    #[test]
+    fn create_file_refuses_duplicates_and_escapes() {
+        let root = Root::new("create-file-refuse");
+        create_file(root.path(), "", Some("a"), NewFileKind::Markdown).expect("新建");
+        // 同名已存在:报错,不替用户改名(对齐 macOS)。
+        assert_eq!(
+            create_file(root.path(), "", Some("a.md"), NewFileKind::Markdown).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidInput
+        );
+        assert!(!root.path().join("a-2.md").exists());
+
+        // 带分隔符的名字被拒,不会在工作区之外或子目录里冒出文件。
+        assert!(create_file(root.path(), "", Some("../escape"), NewFileKind::Markdown).is_err());
+        assert!(create_file(root.path(), "", Some("sub/inner"), NewFileKind::Markdown).is_err());
+        assert!(!root.path().parent().unwrap().join("escape.md").exists());
+        assert!(!root.path().join("sub").exists());
+    }
+
+    #[test]
+    fn create_file_without_a_request_numbers_the_default_name() {
+        let root = Root::new("create-default");
+        let first = create_file(root.path(), "", None, NewFileKind::Markdown).expect("新建");
+        let second = create_file(root.path(), "", None, NewFileKind::Markdown).expect("新建");
+        assert_ne!(first, second, "缺省名同名自动加序号");
+        assert!(first.is_file() && second.is_file());
+    }
+
+    #[test]
+    fn rename_and_folder_stay_inside_the_workspace() {
+        let root = Root::new("rename");
+        let source = create_file(root.path(), "docs", Some("a"), NewFileKind::Markdown).expect("新建");
+        let relative = "docs/a.md";
+
+        // 同目录内改名。
+        rename_entry(root.path(), relative, "b.md").expect("改名");
+        assert!(root.path().join("docs").join("b.md").exists());
+        assert!(!source.exists());
+
+        // 带分隔符的名字被拒:文件不会被挪出所在目录。
+        let err = rename_entry(root.path(), "docs/b.md", "../../escaped.md").unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+        assert!(root.path().join("docs").join("b.md").exists());
+        assert!(!root.path().parent().unwrap().join("escaped.md").exists());
+
+        // 文件夹同理。
+        assert!(create_folder(root.path(), "", "../folder").is_err());
+        assert!(!root.path().parent().unwrap().join("folder").exists());
+        assert_eq!(create_folder(root.path(), "", "folder").expect("新建文件夹"), root.path().join("folder"));
+    }
 }

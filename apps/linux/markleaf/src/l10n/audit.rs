@@ -551,8 +551,9 @@ pub fn cjk_literals(sources: &[(String, String)]) -> Vec<CjkLiteral> {
 }
 
 /// 需要处理的硬编码界面文案:既不是键,也不属于允许原文的位置。
-/// 协议文本(`insertImage` 的「路径⏎图片」)按值放行,清单在 `PROTOCOL_LITERALS`。
-pub const PROTOCOL_LITERALS: [&str; 1] = ["{relative}\n图片"];
+/// 协议文本(`insertImage` 的「路径⏎图片」)按值放行,清单在 `PROTOCOL_LITERALS`;
+/// 它只应出现在 `bridge::command_payload::insert_image_text` 这一处定义里。
+pub const PROTOCOL_LITERALS: [&str; 1] = ["{markdown_path}\n图片"];
 
 pub fn hardcoded(sources: &[(String, String)]) -> Vec<CjkLiteral> {
     cjk_literals(sources)
@@ -785,9 +786,12 @@ mod tests {
 
     #[test]
     fn protocol_literals_can_be_allowlisted() {
-        let sources = vec![("ui/x.rs".to_string(), "let text = format!(\"{relative}\\n图片\");".to_string())];
+        let sources = vec![("ui/x.rs".to_string(), "let text = format!(\"{markdown_path}\\n图片\");".to_string())];
         assert_eq!(cjk_literals(&sources)[0].role, Role::Hardcoded);
         assert!(hardcoded(&sources).is_empty(), "协议文本按值放行");
+        // 只有那一个确切的值被放行;别的「…图片」字面量仍然算硬编码。
+        let other = vec![("ui/x.rs".to_string(), "let text = format!(\"{name} 图片\");".to_string())];
+        assert_eq!(hardcoded(&other).len(), 1);
     }
 
     #[test]
