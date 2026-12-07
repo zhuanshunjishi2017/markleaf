@@ -23,6 +23,9 @@
   <ItemGroup>
     <Content Include="..\..\..\..\tests\fixtures\workspace-text.json" Link="workspace-text.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\setup\markleaf.iss" Link="Setup\markleaf.iss" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 三端共用的可选字体测试样本和清单；读取处见 OptionalFontTestSupport.Fixtures -->
+    <Content Include="..\..\..\..\tests\fixtures\optional-fonts\**\*" Exclude="..\..\..\..\tests\fixtures\optional-fonts\build.mjs" Link="OptionalFonts\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\..\..\packages\optional-fonts\catalog.json" Link="OptionalFonts\catalog.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <Target Name="RemoveUnusedWebView2WpfReference" BeforeTargets="ResolveAssemblyReferences">

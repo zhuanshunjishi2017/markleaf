@@ -167,7 +167,7 @@ internal sealed partial class MainForm
 
     private void ShowOptionalFonts()
     {
-        using var dialog = new OptionalFontsDialog();
+        using var dialog = new OptionalFontsDialog(_markdownStyle);
         ShowModal(() => dialog.ShowDialog(this));
     }
 

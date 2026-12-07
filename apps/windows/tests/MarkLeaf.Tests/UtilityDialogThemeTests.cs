@@ -44,60 +44,46 @@ public sealed class UtilityDialogThemeTests
             dialog.Refresh();
             Application.DoEvents();
             DwmFlush();
-            if (kind == "fonts")
+            // All three lists are painted by one style (DialogTableStyle). PrintWindow asks
+            // the control for its own content; CopyFromScreen reads whatever is on the screen,
+            // which is unreliable while the desktop is in use.
+            var grid = Field<DataGridView>(dialog, kind == "formatter" ? "_toolList" : "_grid");
+            grid.ClearSelection();
+            grid.CurrentCell = null;
+            using var image = Print(grid);
+            var header = grid.GetCellDisplayRectangle(1, -1, false);
+            var firstRow = grid.GetCellDisplayRectangle(1, 0, false);
+            var trace = $"{kind}: grid {grid.Width}x{grid.Height}, header ({header.X},{header.Y},{header.Width}x{header.Height}), "
+                + $"row ({firstRow.X},{firstRow.Y},{firstRow.Width}x{firstRow.Height}), image {image.Width}x{image.Height}";
+            if (Environment.GetEnvironmentVariable("MARKLEAF_EXPORT_QA_OUTPUT") is { } traceOutput)
             {
-                var grid = Field<DataGridView>(dialog, "_grid");
-                var header = grid.GetCellDisplayRectangle(1, -1, false);
-                using var image = Capture(grid);
-                Assert.AreEqual(dark, image.GetPixel(header.Right - 10, header.Top + header.Height / 2).GetBrightness() < .5f,
-                    "The actual header must use the dialog theme");
-                Assert.IsGreaterThan(grid.Columns["installed"]!.Width * 1.5, (double)grid.Columns["font"]!.Width,
-                    "Font names need more space than the short installed state");
-                Assert.AreEqual(grid.Rows[0].Cells[1].Value?.ToString(), grid.Rows[0].Cells[1].ToolTipText);
+                Directory.CreateDirectory(traceOutput);
+                image.Save(Path.Combine(traceOutput, $"{kind}-grid-{dark}.png"));
             }
-            else
+            // Text starts right at the column edge, so no single pixel is safely background:
+            // take the most common colour across the band instead.
+            Assert.AreEqual(DialogColors.Secondary.ToArgb(), DominantColour(image, header), trace + " — the header must use the window colour");
+            Assert.AreEqual(DialogColors.Primary.ToArgb(), DominantColour(image, firstRow), trace + " — rows must use the list colour");
+            var secondRow = grid.GetCellDisplayRectangle(1, 1, false);
+            AssertTableLinesFollowTheTheme(image, header, firstRow, secondRow, trace);
+            // Only the formatter has a path field; it must not keep a white frame in the dark theme.
+            if (dark && kind == "formatter")
             {
-                // The shortcuts and the formatter lists are painted by the same style. PrintWindow asks
-                // the control for its own content; CopyFromScreen reads whatever is on the screen,
-                // which is unreliable while the desktop is in use.
-                var grid = Field<DataGridView>(dialog, kind == "shortcuts" ? "_grid" : "_toolList");
-                grid.ClearSelection();
-                grid.CurrentCell = null;
-                using var image = Print(grid);
-                var header = grid.GetCellDisplayRectangle(1, -1, false);
-                var firstRow = grid.GetCellDisplayRectangle(1, 0, false);
-                var trace = $"{kind}: grid {grid.Width}x{grid.Height}, header ({header.X},{header.Y},{header.Width}x{header.Height}), "
-                    + $"row ({firstRow.X},{firstRow.Y},{firstRow.Width}x{firstRow.Height}), image {image.Width}x{image.Height}";
-                if (Environment.GetEnvironmentVariable("MARKLEAF_EXPORT_QA_OUTPUT") is { } traceOutput)
+                using var path = Capture(Field<TextBox>(dialog, "_pathTextBox"));
+                var bright = 0;
+                for (var x = 4; x < path.Width - 4; x++)
                 {
-                    Directory.CreateDirectory(traceOutput);
-                    image.Save(Path.Combine(traceOutput, $"{kind}-grid-{dark}.png"));
+                    if (path.GetPixel(x, 0).GetBrightness() > .8f) bright++;
+                    if (path.GetPixel(x, path.Height - 1).GetBrightness() > .8f) bright++;
                 }
-                // Text starts right at the column edge, so no single pixel is safely background:
-                // take the most common colour across the band instead.
-                Assert.AreEqual(DialogColors.Secondary.ToArgb(), DominantColour(image, header), trace + " — the header must use the window colour");
-                Assert.AreEqual(DialogColors.Primary.ToArgb(), DominantColour(image, firstRow), trace + " — rows must use the list colour");
-                var secondRow = grid.GetCellDisplayRectangle(1, 1, false);
-                AssertTableLinesFollowTheTheme(image, header, firstRow, secondRow, trace);
-                // Only the formatter has a path field; it must not keep a white frame in the dark theme.
-                if (dark && kind == "formatter")
-                {
-                    using var path = Capture(Field<TextBox>(dialog, "_pathTextBox"));
-                    var bright = 0;
-                    for (var x = 4; x < path.Width - 4; x++)
-                    {
-                        if (path.GetPixel(x, 0).GetBrightness() > .8f) bright++;
-                        if (path.GetPixel(x, path.Height - 1).GetBrightness() > .8f) bright++;
-                    }
-                    Assert.IsLessThan(path.Width / 4, bright, "The path field must not have a white frame");
-                }
+                Assert.IsLessThan(path.Width / 4, bright, "The path field must not have a white frame");
             }
             if (Environment.GetEnvironmentVariable("MARKLEAF_EXPORT_QA_OUTPUT") is { } output)
             {
                 // Printed, not read off the screen: the export must contain only this application's window.
                 Directory.CreateDirectory(output);
-                using var image = Print(dialog);
-                image.Save(Path.Combine(output, $"{kind}-{dark}.png"));
+                using var window = Print(dialog);
+                window.Save(Path.Combine(output, $"{kind}-{dark}.png"));
             }
         }
         finally
@@ -198,7 +184,7 @@ public sealed class UtilityDialogThemeTests
     [STATestMethod]
     [DataRow("dark", true)]
     [DataRow("default-light", false)]
-    public void ShortcutAndFormatterListsShareOneTableStyle(string theme, bool dark)
+    public void ShortcutFormatterAndFontListsShareOneTableStyle(string theme, bool dark)
     {
         InitializeStyles();
         var original = ColorThemeService.ActiveThemeId;
@@ -207,41 +193,54 @@ public sealed class UtilityDialogThemeTests
             ColorThemeService.SetActiveTheme(theme);
             using var shortcuts = new ShortcutDialog(new ShortcutManager(new ShortcutSettings()));
             using var formatter = new CodeFormatterSettingsDialog(new CodeFormatterSettings(), () => {});
+            using var fonts = new OptionalFontsDialog();
             Assert.IsFalse(shortcuts.IsHandleCreated);
             Assert.IsFalse(formatter.IsHandleCreated);
+            Assert.IsFalse(fonts.IsHandleCreated);
             var shortcutGrid = Field<DataGridView>(shortcuts, "_grid");
-            var formatterGrid = Field<DataGridView>(formatter, "_toolList");
-            Assert.AreEqual(formatter.BackColor, shortcuts.BackColor, "Both windows must use the same background");
-            // Every colour the two tables paint with must agree: header, rows, selection, lines.
-            foreach (var (name, left, right) in new (string, DataGridViewCellStyle, DataGridViewCellStyle)[]
+            var others = new (string Name, DataGridView Grid)[]
             {
-                ("header", formatterGrid.ColumnHeadersDefaultCellStyle, shortcutGrid.ColumnHeadersDefaultCellStyle),
-                ("row", formatterGrid.DefaultCellStyle!, shortcutGrid.DefaultCellStyle!),
-            })
+                ("formatter", Field<DataGridView>(formatter, "_toolList")),
+                ("fonts", Field<DataGridView>(fonts, "_grid")),
+            };
+            Assert.AreEqual(shortcuts.BackColor, formatter.BackColor, "All three windows must use the same background");
+            Assert.AreEqual(shortcuts.BackColor, fonts.BackColor, "All three windows must use the same background");
+            // Every colour the tables paint with must agree: header, rows, selection, lines.
+            // The font list was once left out of this comparison and styled on its own.
+            foreach (var (name, grid) in others)
             {
-                Assert.AreEqual(left.BackColor, right.BackColor, $"{name} background");
-                Assert.AreEqual(left.ForeColor, right.ForeColor, $"{name} text");
-                Assert.AreEqual(left.SelectionBackColor, right.SelectionBackColor, $"{name} selection");
-                Assert.AreEqual(left.SelectionForeColor, right.SelectionForeColor, $"{name} selected text");
-                Assert.AreEqual(left.Font?.Style, right.Font?.Style, $"{name} font weight");
+                foreach (var (part, left, right) in new (string, DataGridViewCellStyle, DataGridViewCellStyle)[]
+                {
+                    ("header", grid.ColumnHeadersDefaultCellStyle, shortcutGrid.ColumnHeadersDefaultCellStyle),
+                    ("row", grid.DefaultCellStyle!, shortcutGrid.DefaultCellStyle!),
+                })
+                {
+                    Assert.AreEqual(right.BackColor, left.BackColor, $"{name} {part} background");
+                    Assert.AreEqual(right.ForeColor, left.ForeColor, $"{name} {part} text");
+                    Assert.AreEqual(right.SelectionBackColor, left.SelectionBackColor, $"{name} {part} selection");
+                    Assert.AreEqual(right.SelectionForeColor, left.SelectionForeColor, $"{name} {part} selected text");
+                    Assert.AreEqual(right.Font?.Style, left.Font?.Style, $"{name} {part} font weight");
+                }
+                Assert.AreEqual(shortcutGrid.GridColor, grid.GridColor, $"{name} grid line colour");
+                Assert.AreEqual(shortcutGrid.CellBorderStyle, grid.CellBorderStyle, $"{name} cell border style");
+                Assert.AreEqual(shortcutGrid.ColumnHeadersBorderStyle, grid.ColumnHeadersBorderStyle, $"{name} header border style");
+                Assert.IsFalse(grid.EnableHeadersVisualStyles, $"{name}: native light header styling must not override the dialog palette");
             }
-            Assert.AreEqual(formatterGrid.GridColor, shortcutGrid.GridColor, "Grid line colour");
-            Assert.AreEqual(formatterGrid.CellBorderStyle, shortcutGrid.CellBorderStyle, "Cell border style");
-            Assert.IsFalse(shortcutGrid.EnableHeadersVisualStyles, "Native light header styling must not override the dialog palette");
             // The style the user asked to keep: a bold header, and a full border round every cell so
             // that the header and the rows are boxed the same way (the grid's own default).
             Assert.AreEqual(FontStyle.Bold, shortcutGrid.ColumnHeadersDefaultCellStyle.Font?.Style, "The shortcut header must be bold");
             Assert.AreEqual(DataGridViewCellBorderStyle.Single, shortcutGrid.CellBorderStyle, "Every cell must have a full single-line border");
             Assert.AreEqual(DataGridViewHeaderBorderStyle.Single, shortcutGrid.ColumnHeadersBorderStyle, "The header cells must be boxed like the rows");
-            // Both follow the theme, and the selected row stays readable.
-            Assert.AreEqual(dark, shortcutGrid.ColumnHeadersDefaultCellStyle.BackColor.GetBrightness() < .5f);
-            Assert.AreEqual(dark, shortcutGrid.DefaultCellStyle!.BackColor.GetBrightness() < .5f);
-            var rowStyle = shortcutGrid.Rows[0].InheritedStyle;
-            Assert.IsGreaterThan(.4f, Math.Abs(rowStyle.SelectionForeColor.GetBrightness() - rowStyle.SelectionBackColor.GetBrightness()),
-                "Selected rows must remain readable");
-            Assert.AreEqual(dark, formatterGrid.DefaultCellStyle!.BackColor.GetBrightness() < .5f);
-            Assert.IsGreaterThan(0, shortcutGrid.Rows.Count);
-            Assert.IsGreaterThan(0, formatterGrid.Rows.Count);
+            // All follow the theme, and the selected row stays readable.
+            foreach (var grid in new[] { shortcutGrid }.Concat(others.Select(other => other.Grid)))
+            {
+                Assert.AreEqual(dark, grid.ColumnHeadersDefaultCellStyle.BackColor.GetBrightness() < .5f, "The header must follow the theme");
+                Assert.AreEqual(dark, grid.DefaultCellStyle!.BackColor.GetBrightness() < .5f, "The rows must follow the theme");
+                var rowStyle = grid.Rows[0].InheritedStyle;
+                Assert.IsGreaterThan(.4f, Math.Abs(rowStyle.SelectionForeColor.GetBrightness() - rowStyle.SelectionBackColor.GetBrightness()),
+                    "Selected rows must remain readable");
+                Assert.IsGreaterThan(0, grid.Rows.Count);
+            }
         }
         finally { ColorThemeService.SetActiveTheme(original); }
     }

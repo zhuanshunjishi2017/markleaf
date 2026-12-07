@@ -8,6 +8,7 @@ using MarkLeaf.Editor;
 using MarkLeaf.Native;
 using MarkLeaf.Services;
 using MarkLeaf.Services.Logging;
+using MarkLeaf.Services.OptionalFonts;
 using MarkLeaf.Services.Recovery;
 using MarkLeaf.Services.Settings;
 using MarkLeaf.UI.Controls;
@@ -592,6 +593,12 @@ internal sealed partial class MainForm : Form
 
         _logger.Info($"Main window shown at DPI {_effectiveDpi}.");
         WriteWindowReport();
+
+        if (!_options.IsExportCommand)
+        {
+            // 上次卸载时被占用的字体文件留到了现在：占用它们的是上一个进程的编辑器，已经退出
+            OptionalFontInstaller.DeleteLeftoverFontFiles();
+        }
 
         if (_editorHost is null)
         {

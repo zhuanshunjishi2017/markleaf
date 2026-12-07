@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Drawing.Drawing2D;
 using MarkLeaf.Services;
+using MarkLeaf.Services.OptionalFonts;
 using MarkLeaf.Services.Styles;
 using MarkLeaf.UI.Controls;
 
@@ -83,8 +84,10 @@ internal sealed class ColorThemeDialog : Form
             button.Click += (_, _) => SelectTypographyStyle(style.Id);
             button.MissingFontsClick += (_, _) =>
             {
-                using var dialog = new OptionalFontsDialog();
+                using var dialog = new OptionalFontsDialog(_selectedTypographyStyle);
                 dialog.ShowDialog(this);
+                // 安装或卸载之后，各样式缺不缺字体可能变了
+                RefreshMissingFontMarks();
             };
             button.MouseMove += (_, e) =>
             {
@@ -171,12 +174,18 @@ internal sealed class ColorThemeDialog : Form
         if (index == 1 && !_optionalFontsChecked)
         {
             _optionalFontsChecked = true;
-            var missingStyles = OptionalFontsDialog.GetStylesWithMissingFonts();
-            foreach (var button in _styleButtons)
-            {
-                button.HasMissingFonts = missingStyles.Contains(button.Style.Id);
-                button.Invalidate();
-            }
+            RefreshMissingFontMarks();
+        }
+    }
+
+    /// <summary>给缺字体的排版样式打上标记。</summary>
+    private void RefreshMissingFontMarks()
+    {
+        var missingStyles = new OptionalFontInstaller().StylesWithMissingFonts();
+        foreach (var button in _styleButtons)
+        {
+            button.HasMissingFonts = missingStyles.Contains(button.Style.Id);
+            button.Invalidate();
         }
     }
 
