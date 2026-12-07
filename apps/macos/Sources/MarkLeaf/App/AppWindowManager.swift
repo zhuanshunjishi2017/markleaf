@@ -748,7 +748,8 @@ final class AppWindowManager {
         }
     }
 
-    /// 打开可编辑的欢迎文档；每次从应用资源刷新缓存副本，避免修改内置资源。
+    /// 打开欢迎文档：以只读方式打开，与 Windows 一致（可编辑的练习文档是「示例文档」）。
+    /// 每次从应用资源刷新缓存副本，避免修改内置资源。
     func openWelcome() {
         guard let source = WelcomeResource.bundledURL(
             in: Bundle.main,

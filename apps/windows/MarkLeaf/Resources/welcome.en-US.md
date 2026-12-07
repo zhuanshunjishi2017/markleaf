@@ -2,7 +2,7 @@
 
 This is a simple but feature-rich Markdown text editor. It is said that fcz originally developed MarkLeaf simply to make Markdown text layout look like book pages, which is how it got its name.
 
-Nice to meet you. We hope this document will help you quickly become familiar with MarkLeaf. Try editing its content and experimenting with different formats and features.
+Nice to meet you. We hope this document will help you quickly become familiar with MarkLeaf. This document opens read-only; to edit its content and experiment with different formats and features, turn off Read-only Mode in the View menu.
 
 ## What can MarkLeaf do?
 

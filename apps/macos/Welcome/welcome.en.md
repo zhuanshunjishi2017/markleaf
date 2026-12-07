@@ -1,6 +1,6 @@
 # Welcome to MarkLeaf
 
-MarkLeaf is a Markdown editor focused on writing and typography. This is an editable introduction: change anything here and watch the result as you explore the app.
+MarkLeaf is a Markdown editor focused on writing and typography. This document opens read-only and introduces the everyday features. To change anything here and watch the result, turn off Read-Only Mode in the View menu.
 
 ## Start writing
 
