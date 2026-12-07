@@ -1,0 +1,95 @@
+// Linux 专有的界面词条:macOS 两张表里没有的文案写在这里,键是简体中文原文,
+// 占位写法与桌面表相同(%@ / %d / %%)。
+//
+// 每行是 (键, 繁体, English, 日本語)。三种译文必须齐全,也不许收进桌面表已有的键
+// ——tests/l10n.rs 逐条校验;确属有意盖掉 macOS 译文的放 OVERRIDES。
+
+/// Linux 专有词条。
+pub const ENTRIES: &[(&str, &str, &str, &str)] = &[
+    ("%d 个文档均无更改", "%d 個文件均無變更", "No changes in %d documents", "%d 件のドキュメントに変更はありません"),
+    ("%d 个新文档请逐个选择保存位置", "%d 個新文件請逐一選擇儲存位置", "Choose a location for each of %d new documents", "新規ドキュメント %d 件の保存先を順に選択してください"),
+    ("PDF 导出超时", "PDF 匯出逾時", "PDF export timed out", "PDF の書き出しがタイムアウトしました"),
+    ("不保存将丢弃本次编辑内容。", "不儲存將丟棄本次編輯內容。", "Not saving will discard your edits.", "保存しないと、この編集内容は破棄されます。"),
+    ("不支持的像素格式", "不支援的像素格式", "Unsupported pixel format", "サポートされていないピクセル形式"),
+    ("保存全部：%@", "全部儲存：%@", "Save All: %@", "すべて保存：%@"),
+    ("保存并关闭", "儲存並關閉", "Save and Close", "保存して閉じる"),
+    ("写入失败：%@", "寫入失敗：%@", "Write failed: %@", "書き込みに失敗しました：%@"),
+    ("图像导出失败：%@", "圖像匯出失敗：%@", "Image export failed: %@", "画像の書き出しに失敗しました：%@"),
+    ("复制图片失败：%@", "複製圖片失敗：%@", "Failed to copy image: %@", "画像のコピーに失敗しました：%@"),
+    ("导出失败：%@", "匯出失敗：%@", "Export failed: %@", "書き出しに失敗しました：%@"),
+    ("导出超时", "匯出逾時", "Export timed out", "書き出しがタイムアウトしました"),
+    ("导出选区为 HTML…", "匯出選取範圍為 HTML…", "Export Selection as HTML…", "選択範囲を HTML で書き出す…"),
+    ("尚未加载编辑器状态", "尚未載入編輯器狀態", "Editor status not loaded yet", "エディタの状態はまだ読み込まれていません"),
+    ("已保存 %@", "已儲存 %@", "Saved %@", "%@ を保存しました"),
+    ("已关闭只读模式", "已關閉唯讀模式", "Read-only mode off", "読み取り専用モードをオフ"),
+    ("已关闭工作区", "已關閉工作區", "Workspace closed", "ワークスペースを閉じました"),
+    ("已导出图像", "已匯出影像", "Image exported", "画像を書き出しました"),
+    ("已应用样式与配色", "已套用樣式與配色", "Style and color scheme applied", "スタイルと配色を適用しました"),
+    ("已开启只读模式", "已開啟唯讀模式", "Read-only mode on", "読み取り専用モードをオン"),
+    ("已打开 %@", "已開啟 %@", "Opened %@", "%@ を開きました"),
+    ("已显示状态栏", "已顯示狀態列", "Status bar shown", "ステータスバーを表示しました"),
+    ("已移动到 %@", "已移動到 %@", "Moved to %@", "%@ に移動しました"),
+    ("已移动到工作区根", "已移動到工作區根目錄", "Moved to the workspace root", "ワークスペースのルートに移動しました"),
+    ("已请求保存 %d 个", "已請求儲存 %d 個", "Save requested for %d", "%d 件の保存を要求しました"),
+    ("已隐藏状态栏", "已隱藏狀態列", "Status bar hidden", "ステータスバーを隠しました"),
+    ("打印失败：%@", "列印失敗：%@", "Printing failed: %@", "印刷に失敗しました：%@"),
+    ("按名称升序", "依名稱遞增", "Sort by Name (Ascending)", "名前の昇順"),
+    ("按名称降序", "依名稱遞減", "Sort by Name (Descending)", "名前の降順"),
+    ("放弃修改并切换", "放棄修改並切換", "Discard Changes and Switch", "変更を破棄して切り替え"),
+    ("文件夹将连同内容一起删除。", "資料夾將連同內容一起刪除。", "The folder and all its contents will be deleted.", "フォルダとその中身はすべて削除されます。"),
+    ("新建 Markdown 文档", "新增 Markdown 文件", "New Markdown Document", "Markdown ドキュメントを新規作成"),
+    ("新建文件夹…", "新增資料夾…", "New Folder…", "新規フォルダ…"),
+    ("新建纯文本文件", "新增純文字檔案", "New Plain Text File", "プレーンテキストファイルを新規作成"),
+    ("无 HOME 目录，无法定位回收站", "沒有 HOME 目錄，無法定位回收桶", "No HOME directory; the Trash cannot be located", "HOME ディレクトリがないため、ゴミ箱を見つけられません"),
+    ("无法导出 PDF：%@", "無法匯出 PDF：%@", "Cannot export PDF: %@", "PDF を書き出せません：%@"),
+    ("无法导出 PDF：打印没有生成文件", "無法匯出 PDF：列印沒有產生檔案", "Cannot export PDF: printing produced no file", "PDF を書き出せません：印刷でファイルが生成されませんでした"),
+    ("无法导出 PDF：找不到可用的 PDF 打印机", "無法匯出 PDF：找不到可用的 PDF 印表機", "Cannot export PDF: no PDF printer is available", "PDF を書き出せません：利用できる PDF プリンターがありません"),
+    ("无法读取 %@", "無法讀取 %@", "Could not read %@", "%@ を読み込めません"),
+    ("无法读取 %@：%@", "無法讀取 %@：%@", "Could not read %@: %@", "%@ を読み込めません：%@"),
+    ("无目标路径", "沒有目標路徑", "No target path", "保存先のパスがありません"),
+    ("未命名文档无法切换编码", "未命名文件無法切換編碼", "The encoding of an untitled document cannot be changed", "無題のドキュメントのエンコーディングは変更できません"),
+    ("未命名文档无法在工作区定位", "未命名文件無法在工作區定位", "The untitled document cannot be located in the workspace", "無題のドキュメントはワークスペースで見つけられません"),
+    ("未命名文档没有路径", "未命名文件沒有路徑", "The untitled document has no path", "無題のドキュメントにパスがありません"),
+    ("未命名文档请使用「另存为」", "未命名文件請使用「另存新檔」", "Use “Save As” for an untitled document", "無題のドキュメントには「別名で保存」を使ってください"),
+    ("标+", "標+", "H+", "見+"),
+    ("标-", "標-", "H-", "見-"),
+    ("此功能在 Linux 版尚未支持", "此功能在 Linux 版尚未支援", "This feature is not available in the Linux version yet", "この機能は Linux 版ではまだサポートされていません"),
+    ("此功能在 Linux 版尚未支持：%@", "此功能在 Linux 版尚未支援：%@", "This feature is not available in the Linux version yet: %@", "この機能は Linux 版ではまだサポートされていません：%@"),
+    ("没有可导出的文档", "沒有可匯出的文件", "No document to export", "書き出せるドキュメントがありません"),
+    ("没有可重新打开的标签", "沒有可重新開啟的標籤", "No closed tab to reopen", "開き直せるタブはありません"),
+    ("没有打开的文档", "沒有開啟的文件", "No document open", "開いているドキュメントがありません"),
+    ("没有最近项目", "沒有最近項目", "No Recent Items", "最近の項目はありません"),
+    ("版本 %@", "版本 %@", "Version %@", "バージョン %@"),
+    ("确定删除 %@？%@", "確定要刪除 %@？%@", "Delete %@? %@", "%@ を削除しますか？%@"),
+    ("移动失败：%@", "移動失敗：%@", "Failed to move: %@", "移動に失敗しました：%@"),
+    ("请先将文档保存到磁盘后再插入图片", "請先將文件儲存到磁碟後再插入圖片", "Save the document before inserting images", "画像を挿入する前に、ドキュメントを保存してください"),
+    ("读取失败：%@", "讀取失敗：%@", "Failed to read: %@", "読み込みに失敗しました：%@"),
+    ("过滤标题", "篩選標題", "Filter Headings", "見出しを絞り込み"),
+    ("部分快捷键未被应用：%@", "部分快速鍵未套用：%@", "Some shortcuts were not applied: %@", "一部のショートカットは適用されませんでした：%@"),
+    ("错误：%@", "錯誤：%@", "Error: %@", "エラー：%@"),
+    ("预览失败（仍可导出）", "預覽失敗（仍可匯出）", "Preview unavailable. You can still export.", "プレビューを表示できません（書き出しは可能です）"),
+];
+
+/// 有意盖掉桌面表译文的键。
+pub const OVERRIDES: &[(&str, &str, &str, &str)] = &[
+    ("上: %@mm, 下: %@mm\n左: %@mm, 右: %@mm", "上: %@mm、下: %@mm\n左: %@mm、右: %@mm", "Top: %@mm, Bottom: %@mm\nLeft: %@mm, Right: %@mm", "上: %@mm、下: %@mm\n左: %@mm、右: %@mm"),
+];
+
+/// 查补充表(覆盖优先)。语言不在三语种内时返回 None。
+pub fn lookup(language: &str, key: &str) -> Option<&'static str> {
+    let index = match language {
+        "zh-Hant" => 1,
+        "en-US" => 2,
+        "ja-JP" => 3,
+        _ => return None,
+    };
+    let entry = OVERRIDES
+        .iter()
+        .chain(ENTRIES)
+        .find(|entry| entry.0 == key)?;
+    Some(match index {
+        1 => entry.1,
+        2 => entry.2,
+        _ => entry.3,
+    })
+}

@@ -36,8 +36,8 @@ pub enum WriteError {
 impl std::fmt::Display for WriteError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            WriteError::Conflict => write!(f, "文件已被外部修改,保存被拒绝"),
-            WriteError::Io(err) => write!(f, "写入失败:{err}"),
+            WriteError::Conflict => write!(f, "{}", crate::l10n::t("文件已在外部修改")),
+            WriteError::Io(err) => write!(f, "{}", crate::l10n::tf("写入失败：%@", &[err])),
         }
     }
 }

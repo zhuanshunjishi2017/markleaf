@@ -11,6 +11,11 @@ use gtk::{Orientation, ScrolledWindow, SearchEntry, Stack};
 use crate::workspace::model::{scan_workspace, WorkspaceEntry, WorkspaceKind};
 use crate::workspace::search::{search_workspace, SearchMode, SearchHit};
 
+/// 按界面语言查文案(缺键回退原文)。
+fn tr(lang: &str, key: &str) -> String {
+    crate::l10n::lookup(lang, key).unwrap_or(key).to_string()
+}
+
 // TreeView/TreeStore 在 GTK4 已 deprecated(4.10 起)但仍完整可用;
 // M5 打磨迁 ColumnView/ListView(台账已记,当前优先功能闭环)。
 #[allow(deprecated)]
@@ -65,6 +70,8 @@ pub struct Sidebar {
     on_move_entry: RefCell<MoveEntryHandler>,
     /// 当前打开的工作区右键 Popover(防手势重复触发叠加)。
     active_workspace_popover: RefCell<Option<gtk::Popover>>,
+    /// 界面语言(创建时由窗口传入;右键菜单等延迟构建的文案用它)。
+    lang: String,
 }
 
 use std::cell::RefCell;
@@ -110,7 +117,7 @@ impl Sidebar {
         outline_view.add_css_class("markleaf-tree");
         install_sidebar_css();
         let outline_filter_entry = SearchEntry::new();
-        outline_filter_entry.set_placeholder_text(Some("过滤标题"));
+        outline_filter_entry.set_placeholder_text(Some(&tr(lang, "过滤标题")));
         let outline_scroll = ScrolledWindow::new();
         outline_scroll.set_vexpand(true);
         outline_scroll.set_child(Some(&outline_view));
@@ -118,8 +125,8 @@ impl Sidebar {
         outline_page.append(&outline_filter_entry);
         outline_page.append(&outline_scroll);
 
-        stack.add_titled(&workspace_page, Some("workspace"), "工作区");
-        stack.add_titled(&outline_page, Some("outline"), "大纲");
+        stack.add_titled(&workspace_page, Some("workspace"), &tr(lang, "工作区"));
+        stack.add_titled(&outline_page, Some("outline"), &tr(lang, "大纲"));
 
         // 头部:StackSwitcher(工作区/大纲)+ 新建按钮,对齐 macOS 侧栏头部。
         let switcher = gtk::StackSwitcher::new();
@@ -128,8 +135,7 @@ impl Sidebar {
         switcher.set_hexpand(true);
 
         let new_file_button = gtk::Button::from_icon_name("list-add-symbolic");
-        let new_file_label = crate::l10n::tr(lang, "新建 Markdown 文件")
-            .unwrap_or_else(|| "新建 Markdown 文件".into());
+        let new_file_label = tr(lang, "新建 Markdown 文件");
         new_file_button.set_tooltip_text(Some(&new_file_label));
         new_file_button.update_property(&[gtk::accessible::Property::Label(&new_file_label)]);
         new_file_button.add_css_class("flat");
@@ -149,8 +155,8 @@ impl Sidebar {
         let empty_state = gtk::Box::new(Orientation::Vertical, 10);
         empty_state.set_valign(gtk::Align::Center);
         empty_state.set_halign(gtk::Align::Center);
-        let empty_label = gtk::Label::new(Some("暂未打开工作区"));
-        let open_folder_button = gtk::Button::with_label("打开文件夹");
+        let empty_label = gtk::Label::new(Some(&tr(lang, "暂未打开工作区")));
+        let open_folder_button = gtk::Button::with_label(&tr(lang, "打开文件夹"));
         empty_state.append(&empty_label);
         empty_state.append(&open_folder_button);
 
@@ -201,6 +207,7 @@ impl Sidebar {
             on_context_command: RefCell::new(Box::new(|_, _, _| {})),
             on_move_entry: RefCell::new(Box::new(|_, _| {})),
             active_workspace_popover: RefCell::new(None),
+            lang: lang.to_string(),
         });
 
         this.wire_outline_filter(&outline_filter_entry);
@@ -831,9 +838,10 @@ impl Sidebar {
         list.set_margin_start(4);
         list.set_margin_end(4);
         let root_dir = self.current_workspace_root.borrow().clone();
+        let lang = self.lang.as_str();
 
         let add_item = |menu_box: &gtk::Box, label: &str, action: &str, context_relative: &str| {
-            let item = gtk::Button::builder().label(label).has_frame(false).build();
+            let item = gtk::Button::builder().label(tr(lang, label)).has_frame(false).build();
             item.set_halign(gtk::Align::Fill);
             let menu_box_weak = menu_box.downgrade();
             let sidebar = self.clone();
@@ -879,7 +887,7 @@ impl Sidebar {
                 add_item(&list, "新建文件夹", "newFolder", relative);
                 list.append(&gtk::Separator::new(Orientation::Horizontal));
                 add_item(&list, "复制文件夹路径", "copyPath", relative);
-                add_item(&list, "重命名…", "rename", relative);
+                add_item(&list, "重命名", "rename", relative);
                 add_item(&list, "删除", "delete", relative);
             }
             ContextTarget::File(relative) => {
@@ -887,7 +895,7 @@ impl Sidebar {
                 add_item(&list, "复制文件路径", "copyPath", relative);
                 add_item(&list, "复制文件内容", "copyContent", relative);
                 list.append(&gtk::Separator::new(Orientation::Horizontal));
-                add_item(&list, "重命名…", "rename", relative);
+                add_item(&list, "重命名", "rename", relative);
                 add_item(&list, "删除", "delete", relative);
             }
             ContextTarget::Root => {

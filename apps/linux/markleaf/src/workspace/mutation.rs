@@ -44,9 +44,10 @@ fn ensure_parent(target: &Path) -> std::io::Result<()> {
 }
 
 /// 在相对目录(空 = 根)下新建 Markdown 文件;同名自动追加序号。
+/// 默认文件名经界面语言翻译(对齐 macOS 的「未命名.md」/「Untitled.md」)。
 pub fn create_markdown(root: &Path, dir_relative: &str) -> std::io::Result<PathBuf> {
     let dir = resolve(root, dir_relative);
-    let target = unique_path(&dir.join("未命名.md"));
+    let target = unique_path(&dir.join(crate::l10n::t("未命名.md")));
     ensure_parent(&target)?;
     fs::write(&target, "# \n")?;
     Ok(target)
@@ -55,7 +56,7 @@ pub fn create_markdown(root: &Path, dir_relative: &str) -> std::io::Result<PathB
 /// 在相对目录下新建纯文本文件。
 pub fn create_plain_text(root: &Path, dir_relative: &str) -> std::io::Result<PathBuf> {
     let dir = resolve(root, dir_relative);
-    let target = unique_path(&dir.join("未命名.txt"));
+    let target = unique_path(&dir.join(crate::l10n::t("未命名.txt")));
     ensure_parent(&target)?;
     fs::write(&target, "")?;
     Ok(target)
@@ -129,7 +130,7 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
 
 fn move_to_trash(target: &Path) -> std::io::Result<()> {
     let home = std::env::var("HOME")
-        .map_err(|_| std::io::Error::other("无 HOME 目录,无法定位回收站"))?;
+        .map_err(|_| std::io::Error::other(crate::l10n::t("无 HOME 目录，无法定位回收站")))?;
     let trash_root = PathBuf::from(&home).join(".local/share/Trash");
     fs::create_dir_all(trash_root.join("files"))?;
     fs::create_dir_all(trash_root.join("info"))?;

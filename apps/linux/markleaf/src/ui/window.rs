@@ -27,14 +27,14 @@ use webkit::prelude::WebViewExt;
 use crate::ui::menus;
 
 fn install_tab_bar_actions(tab_bar: &adw::TabBar, view: &adw::TabView, lang: &str) {
-    let new_tab_label = crate::l10n::tr(lang, "新建标签").unwrap_or_else(|| "新建标签".into());
+    let new_tab_label = tr_text(lang, "新建标签");
     let new_tab = gtk::Button::from_icon_name("list-add-symbolic");
     new_tab.add_css_class("flat");
     new_tab.set_tooltip_text(Some(&new_tab_label));
     new_tab.update_property(&[gtk::accessible::Property::Label(&new_tab_label)]);
     new_tab.set_action_name(Some("win.newMarkdown"));
 
-    let label = crate::l10n::tr(lang, "所有标签").unwrap_or_else(|| "所有标签".into());
+    let label = tr_text(lang, "所有标签");
     let button = gtk::MenuButton::builder()
         .direction(gtk::ArrowType::Down)
         .has_frame(false)
@@ -93,10 +93,12 @@ fn install_tab_bar_actions(tab_bar: &adw::TabBar, view: &adw::TabView, lang: &st
     tab_bar.set_end_action_widget(Some(&actions));
 }
 
+/// 状态栏下拉菜单。`options` 是可选项(标签与取值相同);`reset` 是分隔线之后的
+/// 附加项(标签可以是翻译后的文案,取值是 `value`)。
 fn install_status_choice_menu(
     button: &gtk::MenuButton,
     options: &[&'static str],
-    reset: Option<(&'static str, &'static str)>,
+    reset: Option<(String, &'static str)>,
     show_other_value: bool,
     select: impl Fn(&str) + 'static,
 ) {
@@ -120,11 +122,17 @@ fn install_status_choice_menu(
         list.append(&current_row);
     }
 
-    for (label, value, track) in options
+    // (显示文本, 取值, 是否参与「当前值」勾选)。附加项不参与勾选。
+    let mut choices: Vec<(String, &'static str, bool)> = options
         .iter()
-        .map(|&value| (value, value, true))
-        .chain(reset.map(|(label, value)| (label, value, false)))
-    {
+        .map(|&value| (value.to_string(), value, true))
+        .collect();
+    if let Some((label, value)) = reset {
+        choices.push((label, value, false));
+    }
+
+    for (label, value, track) in choices {
+        let label = label.as_str();
         if !track {
             list.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         }
@@ -184,6 +192,8 @@ struct TabState {
     recovery_source: RefCell<Option<glib::SourceId>>,
     /// 该标签的 WebView 缩放(zoomWheel 驱动)。
     zoom: std::cell::Cell<f64>,
+    /// 进行中的捏合手势的起点百分比(pinchZoom 的 began 记下、ended 清掉)。
+    pinch_start_zoom: std::cell::Cell<Option<i32>>,
     /// 源码模式镜像(selectionChanged.sourceMode 驱动;大纲跳转分流用)。
     source_mode: std::cell::Cell<bool>,
     /// 页面 ready 携带的自生成占位 documentId(handle_editor_message 捕获,
@@ -350,21 +360,53 @@ pub fn sidebar_width_for_window(saved_width: i32, sidebar_min_width: i32, total_
     saved_width.clamp(min_width, max_width)
 }
 
+/// 捏合缩放后的百分比:起点百分比乘以手势的累计倍率,取整后夹在缩放范围内
+/// (公式对齐 macOS EditorGestureZoomPolicy.pinchZoom,范围取本端的 50%–300%)。
+/// 倍率不是有限正数时保持原样。
+pub fn pinch_zoom_percent(start_percent: i32, scale: f64) -> i32 {
+    if !scale.is_finite() || scale <= 0.0 {
+        return start_percent;
+    }
+    ((start_percent as f64) * scale).round().clamp(50.0, 300.0) as i32
+}
+
 /// 按界面语言查文案(缺键回退原文)。
 fn tr_text(lang: &str, key: &str) -> String {
-    crate::l10n::tr(lang, key).unwrap_or_else(|| key.to_string())
+    crate::l10n::lookup(lang, key).unwrap_or(key).to_string()
+}
+
+/// 按界面语言取带占位的文案(%@ / %d 依次取 args)。
+fn tr_fmt(lang: &str, key: &str, args: &[&dyn std::fmt::Display]) -> String {
+    crate::l10n::trf(lang, key, args)
+}
+
+impl AppWindow {
+    /// 按窗口的界面语言查文案(缺键回退原文)。
+    fn tr_text(&self, key: &str) -> String {
+        tr_text(&self.lang, key)
+    }
+
+    /// 按窗口的界面语言取带占位的文案(%@ / %d 依次取 args)。
+    fn tr_fmt(&self, key: &str, args: &[&dyn std::fmt::Display]) -> String {
+        tr_fmt(&self.lang, key, args)
+    }
+
+    /// 「一级标题」/「Heading 1」这样的段落样式名。
+    fn heading_label(&self, level: u8) -> String {
+        crate::l10n::heading_label(&self.lang, level)
+    }
 }
 
 /// 内核 blockType → 状态栏显示名(对齐 macOS blockTypeDisplayName 精简集)。
-fn block_type_display_name(block_type: &str) -> String {
+fn block_type_display_name(lang: &str, block_type: &str) -> String {
     match block_type {
-        "paragraph" => "段落".into(),
-        "codeBlock" => "代码块".into(),
-        "heading" => "标题".into(),
-        "blockquote" => "引用".into(),
-        "listItem" | "bulletList" | "orderedList" | "taskList" => "列表".into(),
-        "table" => "表格".into(),
-        "mathBlock" => "公式".into(),
+        "paragraph" => tr_text(lang, "段落"),
+        "codeBlock" => tr_text(lang, "代码块"),
+        "heading" => tr_text(lang, "标题"),
+        "blockquote" => tr_text(lang, "引用"),
+        "listItem" | "bulletList" | "orderedList" | "taskList" => tr_text(lang, "列表"),
+        "table" => tr_text(lang, "表格"),
+        "mathBlock" => tr_text(lang, "公式"),
         "mermaid" => "Mermaid".into(),
         "frontMatter" => "Front Matter".into(),
         "" => "—".into(),
@@ -396,6 +438,9 @@ impl AppWindow {
         tab_view.set_vexpand(true);
         let tab_bar = adw::TabBar::builder().view(&tab_view).autohide(false).build();
 
+        // 界面语言:设置显式值或 glib locale 解析(菜单/工具提示/状态文案用)。
+        let lang = crate::l10n::resolve_language(&settings.borrow().display_language);
+
         // 状态栏:左(侧栏按钮+命令状态文本)+弹性+右(字数/块类型/位置/编码/换行/模式/缩放)。
         let status_bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         status_bar.set_margin_start(10);
@@ -404,7 +449,7 @@ impl AppWindow {
         status_bar.set_margin_bottom(3);
 
         let sidebar_toggle_button = gtk::Button::from_icon_name("sidebar-show-symbolic");
-        sidebar_toggle_button.set_tooltip_text(Some("显示/隐藏侧栏"));
+        sidebar_toggle_button.set_tooltip_text(Some(&tr_text(&lang, "显示侧栏")));
         sidebar_toggle_button.add_css_class("flat");
         let status_label = gtk::Label::builder()
             .halign(gtk::Align::Start)
@@ -415,7 +460,7 @@ impl AppWindow {
 
         let character_count_button = gtk::Button::new();
         character_count_button.add_css_class("flat");
-        character_count_button.set_tooltip_text(Some("文档统计"));
+        character_count_button.set_tooltip_text(Some(&tr_text(&lang, "文档统计")));
         let block_type_label = gtk::Label::default();
         let position_label = gtk::Label::default();
 
@@ -426,12 +471,12 @@ impl AppWindow {
                 .tooltip_text(tip)
                 .build()
         };
-        let encoding_button = make_menu_button("", "编码");
-        let newline_button = make_menu_button("", "换行符");
-        let mode_button = gtk::Button::with_label("可视化");
+        let encoding_button = make_menu_button("", &tr_text(&lang, "编码"));
+        let newline_button = make_menu_button("", &tr_text(&lang, "换行符"));
+        let mode_button = gtk::Button::with_label(&tr_text(&lang, "可视化"));
         mode_button.add_css_class("flat");
-        mode_button.set_tooltip_text(Some("切换编辑模式"));
-        let zoom_button = make_menu_button("100%", "设置缩放");
+        mode_button.set_tooltip_text(Some(&tr_text(&lang, "切换编辑模式")));
+        let zoom_button = make_menu_button("100%", &tr_text(&lang, "设置缩放"));
 
         status_bar.append(&sidebar_toggle_button);
         status_bar.append(&status_label);
@@ -457,8 +502,6 @@ impl AppWindow {
         find_box.append(&find_close);
         find_search_bar.set_child(Some(&find_box));
 
-        // 界面语言:设置显式值或 glib locale 解析(菜单/工具提示/状态文案用)。
-        let lang = crate::l10n::resolve_language(&settings.borrow().display_language);
         install_tab_bar_actions(&tab_bar, &tab_view, &lang);
 
         // HeaderBar:打开/保存/菜单/源码切换/缩放。
@@ -490,9 +533,9 @@ impl AppWindow {
             &recent_folders_for_menu,
             has_workspace_for_menu,
         )));
-        let tr_open = crate::l10n::tr(&lang, "打开").unwrap_or_default();
-        let tr_save = crate::l10n::tr(&lang, "保存").unwrap_or_default();
-        let tr_source = crate::l10n::tr(&lang, "源码模式").unwrap_or_default();
+        let tr_open = tr_text(&lang, "打开");
+        let tr_save = tr_text(&lang, "保存");
+        let tr_source = tr_text(&lang, "源码模式");
         open_button.set_tooltip_text(Some(&tr_open));
         save_button.set_tooltip_text(Some(&tr_save));
         source_button.set_tooltip_text(Some(&tr_source));
@@ -609,12 +652,14 @@ impl AppWindow {
                         this_for_move.sidebar.set_workspace_root(Some(root.clone()));
                         let new_abs = root.join(&new_relative);
                         this_for_move.sync_tabs_after_rename(&old_abs, &new_abs);
-                        this_for_move.set_status(&format!(
-                            "已移动到 {}",
-                            if target_dir.is_empty() { "工作区根".into() } else { target_dir.to_string() }
-                        ));
+                        let status = if target_dir.is_empty() {
+                            this_for_move.tr_text("已移动到工作区根")
+                        } else {
+                            this_for_move.tr_fmt("已移动到 %@", &[&target_dir])
+                        };
+                        this_for_move.set_status(&status);
                     }
-                    Err(err) => this_for_move.set_status(&format!("移动失败:{err}")),
+                    Err(err) => this_for_move.set_status(&this_for_move.tr_fmt("移动失败：%@", &[&err.to_string()])),
                 }
             });
         }
@@ -859,11 +904,11 @@ impl AppWindow {
                 }
                 Ok(Err(err)) => {
                     log::warn!("[window] 无法读取 {}: {err}", path_for_msg.display());
-                    this.set_status(&format!("无法读取 {}: {err}", path_for_msg.display()));
+                    this.set_status(&this.tr_fmt("无法读取 %@：%@", &[&path_for_msg.display(), &err]));
                 }
                 Err(_) => {
                     log::warn!("[window] 读取任务 panic:{}", path_for_msg.display());
-                    this.set_status(&format!("无法读取 {}", path_for_msg.display()));
+                    this.set_status(&this.tr_fmt("无法读取 %@", &[&path_for_msg.display()]));
                 }
             }
         });
@@ -969,6 +1014,7 @@ impl AppWindow {
             document: RefCell::new(document),
             recovery_source: RefCell::new(None),
             zoom: std::cell::Cell::new(1.0),
+            pinch_start_zoom: std::cell::Cell::new(None),
             source_mode: std::cell::Cell::new(false),
             frontend_ready_id: RefCell::new(None),
             last_editor_status: RefCell::new(None),
@@ -989,7 +1035,7 @@ impl AppWindow {
         webview.load_editor_page();
         if recovered_markdown.is_none() {
             if let Some(path) = &path {
-                self.set_status(&format!("已打开 {}", path.display()));
+                self.set_status(&self.tr_fmt("已打开 %@", &[&path.display()]));
             }
         } else {
             // 恢复载入:载入恢复内容并置脏(载入 payload 在 stylesApplied 回调读取)。
@@ -1122,7 +1168,7 @@ impl AppWindow {
                 }
                 *flag = false;
                 drop(flag);
-                let key = |k: &str| crate::l10n::tr(&lang, k).unwrap_or_else(|| k.to_string());
+                // 块手柄菜单的标题升降与 Windows 用同一组短标签。
                 let localize = HostMessage {
                     protocol_version: 1,
                     message_type: crate::bridge::messages::HostMessageType::LocalizeFindBar,
@@ -1131,13 +1177,13 @@ impl AppWindow {
                     revision: 0,
                     request_id: None,
                     payload: Some(serde_json::json!({
-                        "alertNote": key("备注"),
-                        "alertTip": key("提示"),
-                        "alertImportant": key("重要"),
-                        "alertWarning": key("警告"),
-                        "alertCaution": key("注意"),
-                        "formatPromoteHeading": key("升为标题"),
-                        "formatDemoteHeading": key("降为标题"),
+                        "alertNote": tr_text(&lang, "备注"),
+                        "alertTip": tr_text(&lang, "提示"),
+                        "alertImportant": tr_text(&lang, "重要"),
+                        "alertWarning": tr_text(&lang, "警告"),
+                        "alertCaution": tr_text(&lang, "注意"),
+                        "formatPromoteHeading": tr_text(&lang, "标+"),
+                        "formatDemoteHeading": tr_text(&lang, "标-"),
                     })),
                 };
                 webview.post_to_editor(&localize);
@@ -1186,16 +1232,9 @@ impl AppWindow {
                 let document_id = message.document_id.clone();
                 if document_id == state.document.borrow().document_id {
                     state.startup_cover.set_visible(false);
-                    self.set_status(&format!(
-                        "已加载 {}",
-                        state
-                            .document
-                            .borrow()
-                            .path
-                            .as_ref()
-                            .map(|p| p.display().to_string())
-                            .unwrap_or_default()
-                    ));
+                    // 打开标签时状态栏已经报过路径(「已打开 %@」);载入完成只报一声,
+                    // 与 macOS 的 statusText = "已加载" 一致。
+                    self.set_status(&self.tr_text("已加载"));
                 }
             }
             EditorMessageType::DirtyChanged => {
@@ -1255,7 +1294,7 @@ impl AppWindow {
                         .map(str::to_string);
                     match html {
                         Some(html) => done(Ok(html)),
-                        None => done(Err(tr_text(self.language(), "导出失败：%@").replace("%@", &tr_text(self.language(), "没有可导出的文档")))),
+                        None => done(Err(self.tr_fmt("导出失败：%@", &[&self.tr_text("没有可导出的文档")]))),
                     }
                 }
             }
@@ -1278,15 +1317,16 @@ impl AppWindow {
                     .unwrap_or(0.0);
                 self.adjust_zoom(state, delta);
             }
+            EditorMessageType::PinchZoom => self.handle_pinch_zoom(state, &message),
             EditorMessageType::Error => {
                 let text = message
                     .payload
                     .as_ref()
                     .and_then(|payload| payload.get("message"))
                     .and_then(|v| v.as_str())
-                    .unwrap_or("未知错误")
-                    .to_string();
-                self.set_status(&format!("错误:{text}"));
+                    .map(str::to_string)
+                    .unwrap_or_else(|| self.tr_text("未知错误"));
+                self.set_status(&self.tr_fmt("错误：%@", &[&text]));
             }
             // outlineSelectionChanged:光标所在标题位置,侧栏大纲就近选中
             // (对齐 macOS outlineSelectionChanged)。
@@ -1353,14 +1393,14 @@ impl AppWindow {
             if let Some(display) = gtk::gdk::Display::default() {
                 display.clipboard().set_text(&markdown);
             }
-            self.set_status("文件内容已复制");
+            self.set_status(&self.tr_text("已复制"));
             return;
         }
         if request_id == "share" {
             if let Some(display) = gtk::gdk::Display::default() {
                 display.clipboard().set_text(&markdown);
             }
-            self.set_status("已复制文件内容");
+            self.set_status(&self.tr_text("已复制"));
             return;
         }
         let document = state.document.borrow();
@@ -1406,7 +1446,7 @@ impl AppWindow {
         let save_target = path.clone();
         let result = match &save_target {
             Some(path) => write_document(path, &bytes, &disk_snapshot).map(|_| path.clone()),
-            None => Err(WriteError::Io(std::io::Error::other("无目标路径"))),
+            None => Err(WriteError::Io(std::io::Error::other(crate::l10n::t("无目标路径")))),
         };
         state.document.borrow_mut().pending_save = false;
         let saved = result.is_ok();
@@ -1422,14 +1462,15 @@ impl AppWindow {
                     .post_to_editor(&HostMessage::mark_saved(&document_id, message.revision));
                 let (_config, state_dir) = crate::app::storage_dirs();
                 discard_recovery(&state_dir.join("recovery"), &document_id);
-                self.set_status(&format!("已保存 {}", path.display()));
+                self.set_status(&self.tr_fmt("已保存 %@", &[&path.display()]));
                 self.update_tab_title(state);
             }
+            // 冲突时的「重新加载 / 另存为 / 覆盖」在 M1.6 接入;先如实说明原因。
             Err(WriteError::Conflict) => {
-                self.set_status("保存被拒绝:文件已被外部修改(冲突)");
+                self.set_status(&self.tr_text("文件已在外部修改"));
             }
             Err(WriteError::Io(err)) => {
-                self.set_status(&format!("保存失败:{err}"));
+                self.set_status(&self.tr_fmt("保存失败：%@", &[&err]));
             }
         }
         if state.close_after_save.replace(false) {
@@ -1455,12 +1496,12 @@ impl AppWindow {
 
     fn run_save_as_dialog(self: &Rc<Self>, state: &Rc<TabState>) {
         let dialog = gtk::FileDialog::new();
-        let initial_name = if state.document.borrow().document_type == "plainText" {
+        let initial_name = self.tr_text(if state.document.borrow().document_type == "plainText" {
             "未命名.txt"
         } else {
             "未命名.md"
-        };
-        dialog.set_initial_name(Some(initial_name));
+        });
+        dialog.set_initial_name(Some(&initial_name));
         let this = self.clone();
         let state = state.clone();
         dialog.save(Some(&self.window), None::<&gio::Cancellable>, move |result| {
@@ -1630,202 +1671,202 @@ impl AppWindow {
 
         // ---- 语义分区(对齐 macOS buildEditorContextMenu) ----
         if read_only && semantic == "math" {
-            add_item(&menu_box, "查看公式源码", "viewMathSource", self, state);
-            add_clip_item(&menu_box, "拷贝", "copy", self, state);
+            add_item(&menu_box, &self.tr_text("查看公式源码"), "viewMathSource", self, state);
+            add_clip_item(&menu_box, &self.tr_text("拷贝"), "copy", self, state);
         } else if semantic == "footnoteDefinition" {
-            add_item(&menu_box, "转到引用", "goToFootnoteReference", self, state);
-            add_item(&menu_box, "更改脚注标识…", "resetFootnoteLabel", self, state);
-            add_item(&menu_box, "删除全部引用", "clearFootnoteReferences", self, state);
-            add_item(&menu_box, "删除脚注及全部引用", "deleteFootnote", self, state);
+            add_item(&menu_box, &self.tr_text("转到引用"), "goToFootnoteReference", self, state);
+            add_item(&menu_box, &self.tr_text("更改脚注标识…"), "resetFootnoteLabel", self, state);
+            add_item(&menu_box, &self.tr_text("删除全部引用"), "clearFootnoteReferences", self, state);
+            add_item(&menu_box, &self.tr_text("删除脚注及全部引用"), "deleteFootnote", self, state);
             add_separator(&menu_box);
-            add_clip_item(&menu_box, "剪切", "cut", self, state);
-            add_clip_item(&menu_box, "拷贝", "copy", self, state);
-            add_clip_item(&menu_box, "粘贴", "paste", self, state);
+            add_clip_item(&menu_box, &self.tr_text("剪切"), "cut", self, state);
+            add_clip_item(&menu_box, &self.tr_text("拷贝"), "copy", self, state);
+            add_clip_item(&menu_box, &self.tr_text("粘贴"), "paste", self, state);
         } else if semantic == "frontMatter" {
-            add_item(&menu_box, "复制元数据", "copyCodeBlock", self, state);
+            add_item(&menu_box, &self.tr_text("复制元数据"), "copyCodeBlock", self, state);
             if !read_only {
                 add_separator(&menu_box);
-                add_item(&menu_box, "移到元数据之后", "exitCode", self, state);
+                add_item(&menu_box, &self.tr_text("移到元数据之后"), "exitCode", self, state);
             }
             add_separator(&menu_box);
-            add_clip_item(&menu_box, "剪切", "cut", self, state);
-            add_clip_item(&menu_box, "拷贝", "copy", self, state);
-            add_clip_item(&menu_box, "粘贴", "paste", self, state);
-            add_clip_item(&menu_box, "全选", "selectAll", self, state);
+            add_clip_item(&menu_box, &self.tr_text("剪切"), "cut", self, state);
+            add_clip_item(&menu_box, &self.tr_text("拷贝"), "copy", self, state);
+            add_clip_item(&menu_box, &self.tr_text("粘贴"), "paste", self, state);
+            add_clip_item(&menu_box, &self.tr_text("全选"), "selectAll", self, state);
         } else if semantic == "table" {
-            add_item(&menu_box, "编辑表格标题", "editTableCaption", self, state);
+            add_item(&menu_box, &self.tr_text("编辑表格标题"), "editTableCaption", self, state);
             add_separator(&menu_box);
-            add_item(&menu_box, "在上方添加行", "addRowBefore", self, state);
-            add_item(&menu_box, "在下方添加行", "addRowAfter", self, state);
-            add_item(&menu_box, "删除当前行", "deleteRow", self, state);
+            add_item(&menu_box, &self.tr_text("在上方添加行"), "addRowBefore", self, state);
+            add_item(&menu_box, &self.tr_text("在下方添加行"), "addRowAfter", self, state);
+            add_item(&menu_box, &self.tr_text("删除当前行"), "deleteRow", self, state);
             add_separator(&menu_box);
-            add_item(&menu_box, "在左侧添加列", "addColumnBefore", self, state);
-            add_item(&menu_box, "在右侧添加列", "addColumnAfter", self, state);
-            add_item(&menu_box, "删除当前列", "deleteColumn", self, state);
+            add_item(&menu_box, &self.tr_text("在左侧添加列"), "addColumnBefore", self, state);
+            add_item(&menu_box, &self.tr_text("在右侧添加列"), "addColumnAfter", self, state);
+            add_item(&menu_box, &self.tr_text("删除当前列"), "deleteColumn", self, state);
             add_separator(&menu_box);
-            let widths = add_submenu(&menu_box, "调整列宽");
-            add_item(&widths, "根据内容调整列宽", "fitTableContents", self, state);
-            add_item(&widths, "平均分配列宽", "distributeTableColumns", self, state);
-            add_item(&widths, "恢复自动列宽", "resetTableWidths", self, state);
-            let align = add_submenu(&menu_box, "对齐");
-            add_item(&align, "左对齐", "alignTableLeft", self, state);
-            add_item(&align, "居中对齐", "alignTableCenter", self, state);
-            add_item(&align, "右对齐", "alignTableRight", self, state);
+            let widths = add_submenu(&menu_box, &self.tr_text("调整列宽"));
+            add_item(&widths, &self.tr_text("根据内容调整列宽"), "fitTableContents", self, state);
+            add_item(&widths, &self.tr_text("平均分配列宽"), "distributeTableColumns", self, state);
+            add_item(&widths, &self.tr_text("恢复自动列宽"), "resetTableWidths", self, state);
+            let align = add_submenu(&menu_box, &self.tr_text("对齐"));
+            add_item(&align, &self.tr_text("左对齐"), "alignTableLeft", self, state);
+            add_item(&align, &self.tr_text("居中对齐"), "alignTableCenter", self, state);
+            add_item(&align, &self.tr_text("右对齐"), "alignTableRight", self, state);
             add_separator(&menu_box);
-            add_clip_item(&menu_box, "剪切", "cut", self, state);
-            add_clip_item(&menu_box, "拷贝", "copy", self, state);
-            add_clip_item(&menu_box, "粘贴", "paste", self, state);
+            add_clip_item(&menu_box, &self.tr_text("剪切"), "cut", self, state);
+            add_clip_item(&menu_box, &self.tr_text("拷贝"), "copy", self, state);
+            add_clip_item(&menu_box, &self.tr_text("粘贴"), "paste", self, state);
             add_separator(&menu_box);
-            add_item(&menu_box, "删除表格", "deleteTable", self, state);
+            add_item(&menu_box, &self.tr_text("删除表格"), "deleteTable", self, state);
         } else if semantic == "mermaid" {
             if read_only {
-                add_item(&menu_box, "查看图表源码", "viewMermaidSource", self, state);
-                add_clip_item(&menu_box, "拷贝", "copy", self, state);
+                add_item(&menu_box, &self.tr_text("查看图表源码"), "viewMermaidSource", self, state);
+                add_clip_item(&menu_box, &self.tr_text("拷贝"), "copy", self, state);
             } else {
-                add_item(&menu_box, "编辑 Mermaid 源码", "editMermaid", self, state);
-                add_clip_item(&menu_box, "拷贝", "copy", self, state);
+                add_item(&menu_box, &self.tr_text("编辑 Mermaid 源码"), "editMermaid", self, state);
+                add_clip_item(&menu_box, &self.tr_text("拷贝"), "copy", self, state);
             }
-            add_item(&menu_box, "重新渲染 Mermaid 图表", "rerenderMermaid", self, state);
-            add_item(&menu_box, "将图表另存为图片", "saveMermaidAs", self, state);
+            add_item(&menu_box, &self.tr_text("重新渲染 Mermaid 图表"), "rerenderMermaid", self, state);
+            add_item(&menu_box, &self.tr_text("将图表另存为图片"), "saveMermaidAs", self, state);
             if !read_only {
                 add_separator(&menu_box);
-                add_item(&menu_box, "删除 Mermaid 图表", "deleteMermaid", self, state);
+                add_item(&menu_box, &self.tr_text("删除 Mermaid 图表"), "deleteMermaid", self, state);
             }
         } else if semantic == "image" {
             // 顺序对齐 Windows ImageContextMenu:更换/标题/缩放/旋转/另存为 + 剪贴板。
-            add_item(&menu_box, "更换图片…", "changeImage", self, state);
-            add_item(&menu_box, "编辑图片标题", "editImageCaption", self, state);
-            let resize = add_submenu(&menu_box, "调整图片大小");
+            add_item(&menu_box, &self.tr_text("更换图片…"), "changeImage", self, state);
+            add_item(&menu_box, &self.tr_text("编辑图片标题"), "editImageCaption", self, state);
+            let resize = add_submenu(&menu_box, &self.tr_text("调整图片大小"));
             add_item(&resize, "50%", "resizeImage50", self, state);
             add_item(&resize, "75%", "resizeImage75", self, state);
             add_item(&resize, "90%", "resizeImage90", self, state);
             add_item(&resize, "100%", "resizeImage100", self, state);
-            add_item(&menu_box, "顺时针旋转图片", "rotateImage", self, state);
-            add_item(&menu_box, "将图片另存为…", "saveImageAs", self, state);
+            add_item(&menu_box, &self.tr_text("顺时针旋转图片"), "rotateImage", self, state);
+            add_item(&menu_box, &self.tr_text("将图片另存为…"), "saveImageAs", self, state);
             add_separator(&menu_box);
-            add_clip_item(&menu_box, "剪切", "cut", self, state);
-            add_clip_item(&menu_box, "拷贝", "copy", self, state);
-            add_clip_item(&menu_box, "粘贴", "paste", self, state);
+            add_clip_item(&menu_box, &self.tr_text("剪切"), "cut", self, state);
+            add_clip_item(&menu_box, &self.tr_text("拷贝"), "copy", self, state);
+            add_clip_item(&menu_box, &self.tr_text("粘贴"), "paste", self, state);
         } else if semantic == "math" {
             // 公式:编辑/编号(块级)/互转/删除。
-            add_item(&menu_box, "编辑公式源码", "editMath", self, state);
+            add_item(&menu_box, &self.tr_text("编辑公式源码"), "editMath", self, state);
             if math_block {
-                add_item(&menu_box, "公式编号…", "setMathNumber", self, state);
+                add_item(&menu_box, &self.tr_text("公式编号…"), "setMathNumber", self, state);
             }
             add_item(
                 &menu_box,
-                if math_block { "转为行内公式" } else { "转为块级公式" },
+                &self.tr_text(if math_block { "转为行内公式" } else { "转为块级公式" }),
                 "convertMath",
                 self,
                 state,
             );
             add_separator(&menu_box);
-            add_item(&menu_box, "删除公式", "deleteMath", self, state);
+            add_item(&menu_box, &self.tr_text("删除公式"), "deleteMath", self, state);
         } else if semantic == "codeBlock" {
             // 代码块:[撤销/重做] 声明代码语言 格式化 复制整段代码 | 转为正文 | 剪贴板/全选。
             if !read_only {
-                add_item(&menu_box, "撤销", "undo", self, state);
-                add_item(&menu_box, "重做", "redo", self, state);
+                add_item(&menu_box, &self.tr_text("撤销"), "undo", self, state);
+                add_item(&menu_box, &self.tr_text("重做"), "redo", self, state);
                 add_separator(&menu_box);
             }
-            add_item(&menu_box, "声明代码语言…", "declareCodeLanguage", self, state);
-            let format_label = if command_enabled("copy") {
+            add_item(&menu_box, &self.tr_text("声明代码语言…"), "declareCodeLanguage", self, state);
+            let format_label = self.tr_text(if command_enabled("copy") {
                 "格式化选中行"
             } else {
                 "格式化代码块"
-            };
-            add_item(&menu_box, format_label, "formatCodeBlock", self, state);
-            add_item(&menu_box, "复制整段代码", "copyCodeBlock", self, state);
+            });
+            add_item(&menu_box, &format_label, "formatCodeBlock", self, state);
+            add_item(&menu_box, &self.tr_text("复制整段代码"), "copyCodeBlock", self, state);
             add_separator(&menu_box);
             if !read_only {
-                add_item(&menu_box, "转为正文", "exitCode", self, state);
+                add_item(&menu_box, &self.tr_text("转为正文"), "exitCode", self, state);
                 add_separator(&menu_box);
             }
-            add_clip_item(&menu_box, "剪切", "cut", self, state);
-            add_clip_item(&menu_box, "拷贝", "copy", self, state);
-            add_clip_item(&menu_box, "粘贴", "paste", self, state);
-            add_clip_item(&menu_box, "全选", "selectAll", self, state);
+            add_clip_item(&menu_box, &self.tr_text("剪切"), "cut", self, state);
+            add_clip_item(&menu_box, &self.tr_text("拷贝"), "copy", self, state);
+            add_clip_item(&menu_box, &self.tr_text("粘贴"), "paste", self, state);
+            add_clip_item(&menu_box, &self.tr_text("全选"), "selectAll", self, state);
         } else if read_only {
-            add_clip_item(&menu_box, "剪切", "cut", self, state);
-            add_clip_item(&menu_box, "拷贝", "copy", self, state);
-            add_clip_item(&menu_box, "粘贴", "paste", self, state);
+            add_clip_item(&menu_box, &self.tr_text("剪切"), "cut", self, state);
+            add_clip_item(&menu_box, &self.tr_text("拷贝"), "copy", self, state);
+            add_clip_item(&menu_box, &self.tr_text("粘贴"), "paste", self, state);
         } else {
             used_ordinary_layout = true;
             // 普通段落(对齐 macOS 默认分支):整理行内代码/历史/剪贴板/插入/段落。
             if command_enabled("normalizeInlineCode") {
-                add_item(&menu_box, "整理行内代码", "normalizeInlineCode", self, state);
+                add_item(&menu_box, &self.tr_text("整理行内代码"), "normalizeInlineCode", self, state);
                 add_separator(&menu_box);
             }
-            add_item(&menu_box, "撤销", "undo", self, state);
-            add_item(&menu_box, "重做", "redo", self, state);
+            add_item(&menu_box, &self.tr_text("撤销"), "undo", self, state);
+            add_item(&menu_box, &self.tr_text("重做"), "redo", self, state);
             add_separator(&menu_box);
-            add_clip_item(&menu_box, "剪切", "cut", self, state);
-            add_clip_item(&menu_box, "拷贝", "copy", self, state);
-            add_clip_item(&menu_box, "粘贴", "paste", self, state);
-            add_clip_item(&menu_box, "粘贴为纯文本", "pastePlainText", self, state);
+            add_clip_item(&menu_box, &self.tr_text("剪切"), "cut", self, state);
+            add_clip_item(&menu_box, &self.tr_text("拷贝"), "copy", self, state);
+            add_clip_item(&menu_box, &self.tr_text("粘贴"), "paste", self, state);
+            add_clip_item(&menu_box, &self.tr_text("粘贴为纯文本"), "pastePlainText", self, state);
             add_separator(&menu_box);
-            add_item(&menu_box, "行内代码", "toggleCode", self, state);
-            add_item(&menu_box, "行内公式", "insertMathInline", self, state);
-            add_item(&menu_box, "插入超链接…", "insertLink", self, state);
-            let images = add_submenu(&menu_box, "插入图片");
-            add_item(&images, "插入本地图片…", "insertImage", self, state);
-            let paragraph = add_submenu(&menu_box, "段落");
-            add_item(&paragraph, "正文", "setParagraph", self, state);
-            let headings = add_submenu(&paragraph, "标题");
-            add_item(&headings, "一级标题", "setHeading1", self, state);
-            add_item(&headings, "二级标题", "setHeading2", self, state);
-            add_item(&headings, "三级标题", "setHeading3", self, state);
-            add_item(&headings, "四级标题", "setHeading4", self, state);
-            add_item(&headings, "五级标题", "setHeading5", self, state);
-            add_item(&headings, "六级标题", "setHeading6", self, state);
-            add_item(&paragraph, "引用", "toggleBlockquote", self, state);
-            add_item(&paragraph, "块级公式", "insertMathBlock", self, state);
-            add_item(&paragraph, "代码块", "toggleCodeBlock", self, state);
-            add_item(&paragraph, "水平线", "insertHorizontalRule", self, state);
-            let alerts = add_submenu(&paragraph, "提示框");
-            add_item(&alerts, "备注", "insertAlertNote", self, state);
-            add_item(&alerts, "提示", "insertAlertTip", self, state);
-            add_item(&alerts, "重要", "insertAlertImportant", self, state);
-            add_item(&alerts, "警告", "insertAlertWarning", self, state);
-            add_item(&alerts, "注意", "insertAlertCaution", self, state);
-            let tables = add_submenu(&paragraph, "表格");
-            add_item(&tables, "插入 3×3 表格", "insertTable", self, state);
-            let lists = add_submenu(&paragraph, "列表");
-            add_item(&lists, "无序列表", "toggleBulletList", self, state);
-            add_item(&lists, "有序列表", "toggleOrderedList", self, state);
-            add_item(&lists, "任务列表", "toggleTaskList", self, state);
+            add_item(&menu_box, &self.tr_text("行内代码"), "toggleCode", self, state);
+            add_item(&menu_box, &self.tr_text("行内公式"), "insertMathInline", self, state);
+            add_item(&menu_box, &self.tr_text("插入超链接…"), "insertLink", self, state);
+            let images = add_submenu(&menu_box, &self.tr_text("插入图片"));
+            add_item(&images, &self.tr_text("插入本地图片…"), "insertImage", self, state);
+            let paragraph = add_submenu(&menu_box, &self.tr_text("段落"));
+            add_item(&paragraph, &self.tr_text("正文"), "setParagraph", self, state);
+            let headings = add_submenu(&paragraph, &self.tr_text("标题"));
+            add_item(&headings, &self.heading_label(1), "setHeading1", self, state);
+            add_item(&headings, &self.heading_label(2), "setHeading2", self, state);
+            add_item(&headings, &self.heading_label(3), "setHeading3", self, state);
+            add_item(&headings, &self.heading_label(4), "setHeading4", self, state);
+            add_item(&headings, &self.heading_label(5), "setHeading5", self, state);
+            add_item(&headings, &self.heading_label(6), "setHeading6", self, state);
+            add_item(&paragraph, &self.tr_text("引用"), "toggleBlockquote", self, state);
+            add_item(&paragraph, &self.tr_text("块级公式"), "insertMathBlock", self, state);
+            add_item(&paragraph, &self.tr_text("代码块"), "toggleCodeBlock", self, state);
+            add_item(&paragraph, &self.tr_text("水平线"), "insertHorizontalRule", self, state);
+            let alerts = add_submenu(&paragraph, &self.tr_text("提示框"));
+            add_item(&alerts, &self.tr_text("备注"), "insertAlertNote", self, state);
+            add_item(&alerts, &self.tr_text("提示"), "insertAlertTip", self, state);
+            add_item(&alerts, &self.tr_text("重要"), "insertAlertImportant", self, state);
+            add_item(&alerts, &self.tr_text("警告"), "insertAlertWarning", self, state);
+            add_item(&alerts, &self.tr_text("注意"), "insertAlertCaution", self, state);
+            let tables = add_submenu(&paragraph, &self.tr_text("表格"));
+            add_item(&tables, &self.tr_text("插入表格"), "insertTable", self, state);
+            let lists = add_submenu(&paragraph, &self.tr_text("列表"));
+            add_item(&lists, &self.tr_text("无序列表"), "toggleBulletList", self, state);
+            add_item(&lists, &self.tr_text("有序列表"), "toggleOrderedList", self, state);
+            add_item(&lists, &self.tr_text("任务列表"), "toggleTaskList", self, state);
             add_separator(&lists);
-            add_item(&lists, "增加列表缩进", "indentListItem", self, state);
-            add_item(&lists, "减少列表缩进", "outdentListItem", self, state);
-            add_item(&paragraph, "插入脚注", "insertFootnote", self, state);
+            add_item(&lists, &self.tr_text("增加列表缩进"), "indentListItem", self, state);
+            add_item(&lists, &self.tr_text("减少列表缩进"), "outdentListItem", self, state);
+            add_item(&paragraph, &self.tr_text("插入脚注"), "insertFootnote", self, state);
             add_separator(&paragraph);
-            add_item(&paragraph, "段前插入行", "insertLineBefore", self, state);
-            add_item(&paragraph, "段后插入行", "insertLineAfter", self, state);
+            add_item(&paragraph, &self.tr_text("段前插入行"), "insertLineBefore", self, state);
+            add_item(&paragraph, &self.tr_text("段后插入行"), "insertLineAfter", self, state);
             add_separator(&paragraph);
-            add_item(&paragraph, "重复该段", "duplicateParagraph", self, state);
-            add_item(&paragraph, "删除该段", "deleteParagraph", self, state);
+            add_item(&paragraph, &self.tr_text("重复该段"), "duplicateParagraph", self, state);
+            add_item(&paragraph, &self.tr_text("删除该段"), "deleteParagraph", self, state);
         }
 
         // ---- 尾区(对齐 macOS):链接/脚注引用/取消提示块 ----
         if link_href.is_some() {
             add_separator(&menu_box);
-            add_item(&menu_box, "打开链接", "openLink", self, state);
-            add_item(&menu_box, "复制链接地址", "copyLinkAddress", self, state);
+            add_item(&menu_box, &self.tr_text("打开链接"), "openLink", self, state);
+            add_item(&menu_box, &self.tr_text("复制链接地址"), "copyLinkAddress", self, state);
             if !read_only {
-                add_item(&menu_box, "编辑链接…", "insertLink", self, state);
-                add_item(&menu_box, "移除链接", "removeLink", self, state);
+                add_item(&menu_box, &self.tr_text("编辑链接…"), "insertLink", self, state);
+                add_item(&menu_box, &self.tr_text("移除链接"), "removeLink", self, state);
             }
         }
         if footnote_label.is_some() {
             add_separator(&menu_box);
-            add_item(&menu_box, "转到脚注正文", "goToFootnoteDefinition", self, state);
+            add_item(&menu_box, &self.tr_text("转到脚注正文"), "goToFootnoteDefinition", self, state);
             if !read_only {
-                add_item(&menu_box, "删除此引用", "deleteFootnoteReference", self, state);
+                add_item(&menu_box, &self.tr_text("删除此引用"), "deleteFootnoteReference", self, state);
             }
         }
         if command_enabled("cancelAlert") {
             add_separator(&menu_box);
-            add_item(&menu_box, "取消提示块", "cancelAlert", self, state);
+            add_item(&menu_box, &self.tr_text("取消提示块"), "cancelAlert", self, state);
         }
         let _ = used_ordinary_layout;
 
@@ -1855,7 +1896,8 @@ impl AppWindow {
         state.zoom.set(clamped);
         state.webview.set_zoom_level(clamped);
         self.refresh_status_bar_content(state);
-        self.set_status(&format!("缩放 {:.0}%", clamped * 100.0));
+        let percent = format!("{:.0}", clamped * 100.0);
+        self.set_status(&self.tr_fmt("缩放 %d%%", &[&percent]));
     }
 
     fn update_status_from_editor(self: &Rc<Self>, state: &Rc<TabState>, message: &EditorMessage) {
@@ -1874,13 +1916,13 @@ impl AppWindow {
             .unwrap_or("");
         self.character_count_button
             .borrow()
-            .set_label(&format!("{character_count} 字符"));
+            .set_label(&self.tr_fmt("%d 字符", &[&character_count]));
         self.block_type_label
             .borrow()
-            .set_text(&block_type_display_name(block_type));
+            .set_text(&block_type_display_name(&self.lang, block_type));
         self.position_label
             .borrow()
-            .set_text(&format!("行 {line} 列 {column}"));
+            .set_text(&self.tr_fmt("行 %d 列 %d", &[&line, &column]));
         self.refresh_status_bar_content(state);
     }
 
@@ -1888,7 +1930,7 @@ impl AppWindow {
     fn show_statistics_dialog(self: &Rc<Self>) {
         let Some(state) = self.active_tab() else { return };
         let Some(stats) = state.last_editor_status.borrow().clone() else {
-            self.set_status("尚未加载编辑器状态");
+            self.set_status(&self.tr_text("尚未加载编辑器状态"));
             return;
         };
         let field = |key: &str| -> i64 {
@@ -1898,12 +1940,12 @@ impl AppWindow {
                 .unwrap_or(0)
         };
         let dialog = gtk::Dialog::builder()
-            .title("文档统计")
+            .title(self.tr_text("文档统计"))
             .transient_for(&self.window)
             .modal(true)
             .default_width(320)
             .build();
-        dialog.add_button("关闭", gtk::ResponseType::Close);
+        dialog.add_button(&self.tr_text("关闭"), gtk::ResponseType::Close);
         let area = dialog.content_area();
         let grid = gtk::Grid::new();
         grid.set_row_spacing(8);
@@ -1914,18 +1956,18 @@ impl AppWindow {
         grid.set_margin_end(16);
         let rows = [
             ("字符数", field("characterCount")),
-            ("总字符数(含空格)", field("totalCharacterCount")),
-            ("非空白字符", field("nonWhitespaceCharacterCount")),
-            ("西文单词", field("westernWordCount")),
-            ("中日韩字符", field("cjkCharacterCount")),
-            ("段落", field("paragraphCount")),
-            ("代码行", field("codeLineCount")),
-            ("公式", field("formulaCount")),
-            ("选中字符", field("selectedCharacterCount")),
+            ("总字符数", field("totalCharacterCount")),
+            ("非空白字符数", field("nonWhitespaceCharacterCount")),
+            ("西文单词数", field("westernWordCount")),
+            ("CJK 字符数", field("cjkCharacterCount")),
+            ("段落数", field("paragraphCount")),
+            ("代码行数", field("codeLineCount")),
+            ("公式数", field("formulaCount")),
+            ("已选字符数", field("selectedCharacterCount")),
         ];
         for (index, (name, value)) in rows.iter().enumerate() {
             let name_label = gtk::Label::builder().halign(gtk::Align::Start).build();
-            name_label.set_text(name);
+            name_label.set_text(&self.tr_text(name));
             let value_label = gtk::Label::builder().halign(gtk::Align::Start).build();
             value_label.set_text(&value.to_string());
             grid.attach(&name_label, 0, index as i32, 1, 1);
@@ -2036,7 +2078,7 @@ impl AppWindow {
         if let Some(name) = document.path.as_deref().and_then(Path::file_name) {
             return name.to_string_lossy().into_owned();
         }
-        let base = crate::l10n::tr(&self.lang, "未命名").unwrap_or_else(|| "未命名".into());
+        let base = self.tr_text("未命名");
         crate::documents::untitled::display_name(&base, document.untitled_sequence)
     }
 
@@ -2065,14 +2107,14 @@ impl AppWindow {
             // 脏文档关闭需确认(对齐桌面):保存并关闭 / 不保存 / 取消。
             let name = this.tab_display_name(&state.document.borrow());
             let dialog = adw::MessageDialog::builder()
-                .heading(format!("是否保存对“{name}”的更改?"))
-                .body("不保存将丢弃本次编辑内容。")
+                .heading(this.tr_fmt("是否保存对“%@”的修改？", &[&name]))
+                .body(this.tr_text("不保存将丢弃本次编辑内容。"))
                 .transient_for(&this.window)
                 .modal(true)
                 .build();
-            dialog.add_response("cancel", "取消");
-            dialog.add_response("discard", "不保存");
-            dialog.add_response("save", "保存并关闭");
+            dialog.add_response("cancel", &this.tr_text("取消"));
+            dialog.add_response("discard", &this.tr_text("不保存"));
+            dialog.add_response("save", &this.tr_text("保存并关闭"));
             dialog.set_response_appearance("save", adw::ResponseAppearance::Suggested);
             dialog.set_close_response("cancel");
             let this = this.clone();
@@ -2184,7 +2226,8 @@ impl AppWindow {
         install_status_choice_menu(
             &self.zoom_button.borrow(),
             &["50%", "75%", "90%", "100%", "110%", "125%", "150%", "175%", "200%"],
-            Some(("重置为100%", "100%")),
+            // 菜单只在创建时装配一次,标签按窗口当时的语言取。
+            Some((tr_text(&self.lang, "重置为100%"), "100%")),
             true,
             move |value| {
                 if let (Some(window), Ok(percent)) =
@@ -2274,18 +2317,18 @@ impl AppWindow {
             return;
         }
         let Some(_path) = state.document.borrow().path.clone() else {
-            self.set_status("未命名文档无法切换编码");
+            self.set_status(&self.tr_text("未命名文档无法切换编码"));
             return;
         };
         if state.document.borrow().dirty {
             let dialog = adw::MessageDialog::builder()
-                .heading("切换编码将重读文件")
-                .body("当前文档有未保存的修改,切换编码会以磁盘内容重新载入,未保存的修改将丢失。")
+                .heading(self.tr_text("切换编码"))
+                .body(self.tr_text("切换编码将重新加载文件，当前未保存的修改可能丢失。"))
                 .transient_for(&self.window)
                 .modal(true)
                 .build();
-            dialog.add_response("cancel", "取消");
-            dialog.add_response("discard", "放弃修改并切换");
+            dialog.add_response("cancel", &self.tr_text("取消"));
+            dialog.add_response("discard", &self.tr_text("放弃修改并切换"));
             dialog.set_response_appearance("discard", adw::ResponseAppearance::Destructive);
             let this = self.clone();
             let state = state.clone();
@@ -2320,17 +2363,17 @@ impl AppWindow {
             })
             .await;
             let Ok(Ok(snapshot)) = snapshot else {
-                this.set_status("编码切换失败:无法读取文件");
+                this.set_status(&this.tr_text("无法使用此编码读取文件。"));
                 return;
             };
             let encoding = encoding_rs::Encoding::for_label(label.as_bytes());
             let Some(encoding) = encoding else {
-                this.set_status("未知编码");
+                this.set_status(&this.tr_text("未知错误"));
                 return;
             };
             let (decoded, _, had_errors) = encoding.decode(&snapshot.bytes);
             if had_errors {
-                this.set_status(&format!("用 {label} 解码存在有损字符"));
+                this.set_status(&this.tr_text("编码可能导致乱码"));
             }
             let decoded = decoded.into_owned();
             {
@@ -2386,15 +2429,46 @@ impl AppWindow {
 
     fn set_active_tab_zoom(self: &Rc<Self>, percent: i32) {
         let Some(state) = self.active_tab() else { return };
+        self.set_tab_zoom(&state, percent, true);
+    }
+
+    /// 设置指定标签的缩放并刷新状态栏。捏合过程中逐帧调用,只在手势结束时落盘,
+    /// 所以落盘与否由调用方决定。
+    fn set_tab_zoom(self: &Rc<Self>, state: &Rc<TabState>, percent: i32, persist: bool) {
         let level = percent as f64 / 100.0;
         state.zoom.set(level);
         state.webview.set_zoom_level(level);
-        self.refresh_status_bar_content(&state);
-        {
-            let mut settings = self.settings.borrow_mut();
-            settings.zoom_percent = percent;
+        self.refresh_status_bar_content(state);
+        self.settings.borrow_mut().zoom_percent = percent;
+        if persist {
+            crate::app::persist_settings(&self.settings.borrow());
         }
-        crate::app::persist_settings(&self.settings.borrow());
+    }
+
+    /// 捏合缩放(对齐 macOS handlePinchZoom):内核报回相对手势起点的累计倍率,
+    /// 宿主按「起点百分比 × 倍率」逐帧设置;手势结束时缩放比例才写入设置。
+    fn handle_pinch_zoom(self: &Rc<Self>, state: &Rc<TabState>, message: &EditorMessage) {
+        let Some(payload) = message.payload.as_ref() else { return };
+        let Some(scale) = payload.get("scale").and_then(|v| v.as_f64()) else { return };
+        let phase = payload.get("phase").and_then(|v| v.as_str()).unwrap_or("");
+        let current_percent = || (state.zoom.get() * 100.0).round() as i32;
+        match phase {
+            "began" => state.pinch_start_zoom.set(Some(current_percent())),
+            "changed" => {
+                let Some(start) = state.pinch_start_zoom.get() else { return };
+                let target = pinch_zoom_percent(start, scale);
+                if target != current_percent() {
+                    self.set_tab_zoom(state, target, false);
+                }
+            }
+            "ended" => {
+                let Some(start) = state.pinch_start_zoom.take() else { return };
+                if start != current_percent() {
+                    crate::app::persist_settings(&self.settings.borrow());
+                }
+            }
+            _ => {}
+        }
     }
 
     fn refresh_status_bar_selection(self: &Rc<Self>) {
@@ -2425,11 +2499,11 @@ impl AppWindow {
             .borrow()
             .set_label(document.newline.as_str());
         self.newline_button.borrow().set_sensitive(true);
-        self.mode_button.borrow().set_label(if state.source_mode.get() {
+        self.mode_button.borrow().set_label(&self.tr_text(if state.source_mode.get() {
             "源码"
         } else {
             "可视化"
-        });
+        }));
         self.mode_button.borrow().set_sensitive(document.document_type != "plainText");
         self.zoom_button
             .borrow()
@@ -2656,7 +2730,7 @@ impl AppWindow {
     #[allow(deprecated)]
     fn show_code_language_dialog(self: &Rc<Self>) {
         let dialog = gtk::Dialog::builder()
-            .title(crate::l10n::tr(&self.lang, "声明代码语言").unwrap_or_else(|| "声明代码语言".into()))
+            .title(self.tr_text("声明代码语言…"))
             .transient_for(&self.window)
             .modal(true)
             .build();
@@ -2685,14 +2759,8 @@ impl AppWindow {
         box_.append(&entry);
         box_.append(&dropdown);
         content.append(&box_);
-        dialog.add_button(
-            crate::l10n::tr(&self.lang, "取消").unwrap_or_else(|| "取消".into()).as_str(),
-            gtk::ResponseType::Cancel,
-        );
-        dialog.add_button(
-            crate::l10n::tr(&self.lang, "确定").unwrap_or_else(|| "确定".into()).as_str(),
-            gtk::ResponseType::Ok,
-        );
+        dialog.add_button(&self.tr_text("取消"), gtk::ResponseType::Cancel);
+        dialog.add_button(&self.tr_text("确定"), gtk::ResponseType::Ok);
         let this = self.clone();
         dialog.connect_response(move |dialog, response| {
             if response == gtk::ResponseType::Ok {
@@ -2705,10 +2773,7 @@ impl AppWindow {
                         serde_json::json!({ "command": "setCodeBlockLanguage", "text": language }),
                         None,
                     ));
-                    this.set_status(
-                        &crate::l10n::tr(&this.lang, "代码语言已更新")
-                            .unwrap_or_else(|| "代码语言已更新".into()),
-                    );
+                    this.set_status(&this.tr_text("代码语言已更新"));
                 }
             }
             dialog.close();
@@ -2741,7 +2806,7 @@ impl AppWindow {
     /// 插入超链接:输入地址后交给内核 setLink,由内核包裹选区或插入链接文字。
     fn show_insert_link_dialog(self: &Rc<Self>) {
         let dialog = gtk::Dialog::builder()
-            .title(crate::l10n::tr(&self.lang, "插入超链接…").unwrap_or_else(|| "插入超链接…".into()))
+            .title(self.tr_text("插入超链接…"))
             .transient_for(&self.window)
             .modal(true)
             .build();
@@ -2756,14 +2821,8 @@ impl AppWindow {
         entry.set_activates_default(true);
         box_.append(&entry);
         content.append(&box_);
-        dialog.add_button(
-            crate::l10n::tr(&self.lang, "取消").unwrap_or_else(|| "取消".into()).as_str(),
-            gtk::ResponseType::Cancel,
-        );
-        dialog.add_button(
-            crate::l10n::tr(&self.lang, "确定").unwrap_or_else(|| "确定".into()).as_str(),
-            gtk::ResponseType::Ok,
-        );
+        dialog.add_button(&self.tr_text("取消"), gtk::ResponseType::Cancel);
+        dialog.add_button(&self.tr_text("确定"), gtk::ResponseType::Ok);
         dialog.set_default_response(gtk::ResponseType::Ok);
         let this = self.clone();
         let entry_for_reply = entry.clone();
@@ -2818,14 +2877,14 @@ impl AppWindow {
             }
             "copyPath" => {
                 self.copy_text_to_clipboard(&root.join(relative).to_string_lossy());
-                self.set_status("路径已复制");
+                self.set_status(&self.tr_text("路径已复制"));
             }
             "copyContent" => match crate::workspace::mutation::read_text(&root, relative) {
                 Ok(text) => {
                     self.copy_text_to_clipboard(&text);
-                    self.set_status("文件内容已复制");
+                    self.set_status(&self.tr_text("已复制"));
                 }
-                Err(err) => self.set_status(&format!("读取失败:{err}")),
+                Err(err) => self.set_status(&self.tr_fmt("读取失败：%@", &[&err])),
             },
             "refresh" => {
                 refresh();
@@ -2834,7 +2893,7 @@ impl AppWindow {
                 self.sidebar.set_workspace_root(None);
                 *self.workspace_root.borrow_mut() = None;
                 *self.watcher.borrow_mut() = None;
-                self.set_status("已关闭工作区");
+                self.set_status(&self.tr_text("已关闭工作区"));
             }
             _ => {}
         }
@@ -2918,7 +2977,7 @@ impl AppWindow {
             serde_json::json!({ "command": "setReadOnly", "text": if next { "1" } else { "0" } }),
             None,
         ));
-        self.set_status(if next { "已开启只读模式" } else { "已关闭只读模式" });
+        self.set_status(&self.tr_text(if next { "已开启只读模式" } else { "已关闭只读模式" }));
     }
 
     /// 文本写入系统剪贴板。
@@ -2941,8 +3000,8 @@ impl AppWindow {
             .modal(true)
             .default_width(360)
             .build();
-        dialog.add_button("取消", gtk::ResponseType::Cancel);
-        dialog.add_button("确定", gtk::ResponseType::Apply);
+        dialog.add_button(&self.tr_text("取消"), gtk::ResponseType::Cancel);
+        dialog.add_button(&self.tr_text("确定"), gtk::ResponseType::Apply);
         let entry = gtk::Entry::builder()
             .text(initial)
             .margin_top(12)
@@ -3028,10 +3087,10 @@ impl AppWindow {
     fn prompt_new_workspace_file(self: &Rc<Self>, root: &Path, dir_relative: &str, markdown: bool) {
         let root = root.to_path_buf();
         let dir_relative = dir_relative.to_string();
-        let default_name = if markdown { "未命名.md" } else { "未命名.txt" };
+        let default_name = self.tr_text(if markdown { "未命名.md" } else { "未命名.txt" });
         let this = self.clone();
         let dir_relative = dir_relative.to_string();
-        self.prompt_text_input("新建文件", default_name, move |name| {
+        self.prompt_text_input(&self.tr_text("新建文件"), &default_name, move |name| {
             if name.is_empty() {
                 return;
             }
@@ -3055,7 +3114,7 @@ impl AppWindow {
                 self.sidebar.set_workspace_root(Some(root.to_path_buf()));
                 self.open_document_in_tab(&path);
             }
-            Err(err) => self.set_status(&format!("新建失败:{err}")),
+            Err(err) => self.set_status(&self.tr_fmt("创建文件失败：%@", &[&err])),
         }
     }
 
@@ -3064,7 +3123,7 @@ impl AppWindow {
         let root = root.to_path_buf();
         let dir_relative = dir_relative.to_string();
         let this = self.clone();
-        self.prompt_text_input("新建文件夹", "", move |name| {
+        self.prompt_text_input(&self.tr_text("新建文件夹"), "", move |name| {
             if name.is_empty() {
                 return;
             }
@@ -3073,12 +3132,13 @@ impl AppWindow {
             } else {
                 format!("{dir_relative}/")
             };
+            let name_for_status = name.clone();
             match crate::workspace::mutation::create_folder(&root, &relative_dir, &name) {
                 Ok(_) => {
                     this.sidebar.set_workspace_root(Some(root.to_path_buf()));
-                    this.set_status("文件夹已创建");
+                    this.set_status(&this.tr_fmt("已创建文件夹 %@", &[&name_for_status]));
                 }
-                Err(err) => this.set_status(&format!("新建失败:{err}")),
+                Err(err) => this.set_status(&this.tr_fmt("创建文件夹失败：%@", &[&err])),
             }
         });
     }
@@ -3094,7 +3154,7 @@ impl AppWindow {
             .unwrap_or(relative.as_str())
             .to_string();
         let current_name_for_check = current_name.clone();
-        self.prompt_text_input("重命名", &current_name, move |name| {
+        self.prompt_text_input(&self.tr_text("重命名"), &current_name, move |name| {
             if name.is_empty() || name == current_name_for_check {
                 return;
             }
@@ -3104,12 +3164,10 @@ impl AppWindow {
                     let new_abs = root.join(&new_relative);
                     this.sidebar.set_workspace_root(Some(root.to_path_buf()));
                     this.sync_tabs_after_rename(&old_abs, &new_abs);
-                    this.set_status(&format!(
-                        "已重命名为 {}",
-                        new_abs.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()
-                    ));
+                    let name = new_abs.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
+                    this.set_status(&this.tr_fmt("已重命名为 %@", &[&name]));
                 }
-                Err(err) => this.set_status(&format!("重命名失败:{err}")),
+                Err(err) => this.set_status(&this.tr_fmt("重命名失败：%@", &[&err])),
             }
         });
     }
@@ -3117,23 +3175,23 @@ impl AppWindow {
     /// 删除确认(文件 remove/文件夹递归)。
     fn confirm_delete_entry(self: &Rc<Self>, root: &Path, target: &crate::ui::sidebar::ContextTarget) {
         use crate::ui::sidebar::ContextTarget;
-        let (relative, detail) = match target {
-            ContextTarget::File(relative) => (relative, ""),
-            ContextTarget::Folder(relative) => (relative, "\n文件夹将连同内容一起删除。"),
+        let (relative, detail): (&String, String) = match target {
+            ContextTarget::File(relative) => (relative, String::new()),
+            ContextTarget::Folder(relative) => (relative, self.tr_text("文件夹将连同内容一起删除。")),
             ContextTarget::Root => return,
         };
         let root = root.to_path_buf();
         let relative = relative.clone();
         let dialog = gtk::Dialog::builder()
-            .title("删除")
+            .title(self.tr_text("删除"))
             .transient_for(&self.window)
             .modal(true)
             .default_width(360)
             .build();
-        dialog.add_button("取消", gtk::ResponseType::Cancel);
-        dialog.add_button("删除", gtk::ResponseType::Apply);
+        dialog.add_button(&self.tr_text("取消"), gtk::ResponseType::Cancel);
+        dialog.add_button(&self.tr_text("删除"), gtk::ResponseType::Apply);
         let label = gtk::Label::builder()
-            .label(format!("确定删除 {relative}?{detail}"))
+            .label(self.tr_fmt("确定删除 %@？%@", &[&relative, &detail]))
             .margin_top(12)
             .margin_bottom(12)
             .margin_start(16)
@@ -3147,9 +3205,9 @@ impl AppWindow {
                 match crate::workspace::mutation::delete_entry(&root, &relative) {
                     Ok(_) => {
                         this.sidebar.set_workspace_root(Some(root.to_path_buf()));
-                        this.set_status("已删除");
+                        this.set_status(&this.tr_fmt("已删除 %@", &[&relative]));
                     }
-                    Err(err) => this.set_status(&format!("删除失败:{err}")),
+                    Err(err) => this.set_status(&this.tr_fmt("删除失败：%@", &[&err])),
                 }
             }
             dialog.close();
@@ -3181,29 +3239,29 @@ impl AppWindow {
         }
         let mut parts = Vec::new();
         if requested > 0 {
-            parts.push(format!("已请求保存 {requested} 个"));
+            parts.push(self.tr_fmt("已请求保存 %d 个", &[&requested]));
         }
         if prompted > 0 {
-            parts.push(format!("{prompted} 个新文档请逐个选择保存位置"));
+            parts.push(self.tr_fmt("%d 个新文档请逐个选择保存位置", &[&prompted]));
         }
         if clean > 0 && requested == 0 && prompted == 0 {
-            parts.push(format!("{clean} 个文档均无更改"));
+            parts.push(self.tr_fmt("%d 个文档均无更改", &[&clean]));
         }
         if parts.is_empty() {
-            parts.push("没有打开的文档".into());
+            parts.push(self.tr_text("没有打开的文档"));
         }
-        self.set_status(&format!("保存全部:{}", parts.join(";")));
+        self.set_status(&self.tr_fmt("保存全部：%@", &[&parts.join("; ")]));
     }
 
     /// 关于对话框(版本/平台;对齐桌面 showAbout 的信息子集)。
     fn show_about_dialog(self: &Rc<Self>) {
         let dialog = gtk::Dialog::builder()
-            .title("关于 MarkLeaf")
+            .title(self.tr_text("关于 MarkLeaf"))
             .transient_for(&self.window)
             .modal(true)
             .default_width(360)
             .build();
-        dialog.add_button("关闭", gtk::ResponseType::Close);
+        dialog.add_button(&self.tr_text("关闭"), gtk::ResponseType::Close);
         let about_box = gtk::Box::new(gtk::Orientation::Vertical, 8);
         about_box.set_margin_top(20);
         about_box.set_margin_bottom(20);
@@ -3211,10 +3269,7 @@ impl AppWindow {
         about_box.set_margin_end(24);
         let name_label = gtk::Label::new(None);
         name_label.set_markup("<big><b>MarkLeaf</b></big>");
-        let version_label = gtk::Label::new(Some(&format!(
-            "版本 {} · Linux (GTK4 + WebKitGTK)",
-            env!("CARGO_PKG_VERSION")
-        )));
+        let version_label = gtk::Label::new(Some(&self.tr_fmt("版本 %@", &[&env!("CARGO_PKG_VERSION")])));
         about_box.append(&name_label);
         about_box.append(&version_label);
         dialog.content_area().append(&about_box);
@@ -3279,7 +3334,7 @@ fn popover_from_box(child: &gtk::Box) -> gtk::Popover {
     fn insert_local_image(self: &Rc<Self>) {
         let Some(state) = self.active_tab() else { return };
         let Some(document_path) = state.document.borrow().path.clone() else {
-            self.set_status("请先将文档保存到磁盘后再插入图片");
+            self.set_status(&self.tr_text("请先将文档保存到磁盘后再插入图片"));
             return;
         };
         let dialog = gtk::FileDialog::new();
@@ -3308,10 +3363,11 @@ fn popover_from_box(child: &gtk::Box) -> gtk::Popover {
             state.webview.post_to_editor(&HostMessage::command_with_request(
                 &document_id,
                 0,
+                // 「路径⏎图片」是内核 insertImage 的协议文本(alt 文本),各端一致,不走翻译。
                 serde_json::json!({ "command": "insertImage", "text": format!("{relative}\n图片") }),
                 None,
             ));
-            this.set_status("图片已插入文档");
+            this.set_status(&this.tr_text("图片已插入文档"));
         });
     }
 
@@ -3345,7 +3401,7 @@ fn popover_from_box(child: &gtk::Box) -> gtk::Popover {
         match std::fs::copy(source, &target) {
             Ok(_) => Some(target),
             Err(err) => {
-                self.set_status(&format!("复制图片失败:{err}"));
+                self.set_status(&self.tr_fmt("复制图片失败：%@", &[&err]));
                 None
             }
         }
@@ -3392,19 +3448,19 @@ fn popover_from_box(child: &gtk::Box) -> gtk::Popover {
                 serde_json::json!({ "command": "setReadOnly", "text": "1" }),
                 None,
             ));
-            self.set_status(&format!("以只读方式打开 {}", path.display()));
+            self.set_status(&self.tr_fmt("已打开 %@", &[&path.display()]));
         }
     }
 
     /// 在工作区定位:侧栏树中选中当前文档(菜单入口)。
     fn reveal_active_tab_in_workspace(self: &Rc<Self>) {
         let Some(state) = self.active_tab() else {
-            self.set_status("没有打开的文档");
+            self.set_status(&self.tr_text("没有打开的文档"));
             return;
         };
         let path_for_reveal = state.document.borrow().path.clone();
         let Some(path) = path_for_reveal.as_deref() else {
-            self.set_status("未命名文档无法在工作区定位");
+            self.set_status(&self.tr_text("未命名文档无法在工作区定位"));
             return;
         };
         self.sidebar.reveal_workspace_path(path);
@@ -3414,13 +3470,13 @@ fn popover_from_box(child: &gtk::Box) -> gtk::Popover {
     fn copy_active_tab_path(self: &Rc<Self>) {
         let Some(state) = self.active_tab() else { return };
         let Some(path) = state.document.borrow().path.clone() else {
-            self.set_status("未命名文档没有路径");
+            self.set_status(&self.tr_text("未命名文档没有路径"));
             return;
         };
         self.window
             .clipboard()
             .set_text(&path.to_string_lossy());
-        self.set_status("文件路径已复制");
+        self.set_status(&self.tr_text("路径已复制"));
     }
 
     /// 复制当前标签文件内容到剪贴板(请求内核快照,requestId=copy-contents)。
@@ -3436,7 +3492,7 @@ fn popover_from_box(child: &gtk::Box) -> gtk::Popover {
     fn prompt_rename_active_tab(self: &Rc<Self>) {
         let Some(state) = self.active_tab() else { return };
         let Some(path) = state.document.borrow().path.clone() else {
-            self.set_status("未命名文档请使用「另存为」");
+            self.set_status(&self.tr_text("未命名文档请使用「另存为」"));
             return;
         };
         let this = self.clone();
@@ -3445,7 +3501,7 @@ fn popover_from_box(child: &gtk::Box) -> gtk::Popover {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         let current_name_for_check = current_name.clone();
-        self.prompt_text_input("重命名", &current_name, move |name| {
+        self.prompt_text_input(&self.tr_text("重命名"), &current_name, move |name| {
             if name.is_empty() || name == current_name_for_check {
                 return;
             }
@@ -3454,15 +3510,15 @@ fn popover_from_box(child: &gtk::Box) -> gtk::Popover {
             };
             let new_abs = parent.join(&name);
             if new_abs.exists() {
-                this.set_status(&format!("{} 已存在", name));
+                this.set_status(&this.tr_fmt("同名文件或文件夹已存在。", &[]));
                 return;
             }
             match std::fs::rename(&path, &new_abs) {
                 Ok(_) => {
                     this.sync_tabs_after_rename(&path, &new_abs);
-                    this.set_status(&format!("已重命名为 {name}"));
+                    this.set_status(&this.tr_fmt("已重命名为 %@", &[&name]));
                 }
-                Err(err) => this.set_status(&format!("重命名失败:{err}")),
+                Err(err) => this.set_status(&this.tr_fmt("重命名失败：%@", &[&err])),
             }
         });
     }
@@ -3485,7 +3541,7 @@ fn popover_from_box(child: &gtk::Box) -> gtk::Popover {
     fn reopen_closed_tab(self: &Rc<Self>) {
         let path = self.closed_tabs.borrow_mut().pop();
         let Some(path) = path else {
-            self.set_status("没有可重新打开的标签");
+            self.set_status(&self.tr_text("没有可重新打开的标签"));
             return;
         };
         self.open_document_in_tab(&path);
@@ -3495,7 +3551,7 @@ fn popover_from_box(child: &gtk::Box) -> gtk::Popover {
     fn toggle_status_bar(self: &Rc<Self>) {
         let visible = !self.status_bar.is_visible();
         self.status_bar.set_visible(visible);
-        self.set_status(if visible { "已显示状态栏" } else { "已隐藏状态栏" });
+        self.set_status(&self.tr_text(if visible { "已显示状态栏" } else { "已隐藏状态栏" }));
     }
 
     /// 最简模式(对齐 macOS toggleFocusMode):隐藏侧栏与状态栏,退出时恢复进入前的状态。
@@ -3507,7 +3563,7 @@ fn popover_from_box(child: &gtk::Box) -> gtk::Popover {
                 self.animate_sidebar_toggle();
             }
             self.status_bar.set_visible(status);
-            self.set_status("最简模式已关闭");
+            self.set_status(&self.tr_text("最简模式已关闭"));
             return;
         }
         self.minimal_restore.set((self.paned.position() > 0, self.status_bar.is_visible()));
@@ -3516,7 +3572,7 @@ fn popover_from_box(child: &gtk::Box) -> gtk::Popover {
             self.animate_sidebar_toggle();
         }
         self.status_bar.set_visible(false);
-        self.set_status("最简模式已开启");
+        self.set_status(&self.tr_text("最简模式已开启"));
     }
 
     /// 关闭工作区(文件菜单入口):清侧栏/监视器与根记录。
@@ -3524,7 +3580,7 @@ fn popover_from_box(child: &gtk::Box) -> gtk::Popover {
         self.sidebar.set_workspace_root(None);
         *self.workspace_root.borrow_mut() = None;
         *self.watcher.borrow_mut() = None;
-        self.set_status("已关闭工作区");
+        self.set_status(&self.tr_text("已关闭工作区"));
     }
 
     /// WebKit 原生编辑命令(剪切/拷贝/粘贴):作用于编辑器当前选区,
@@ -3620,13 +3676,13 @@ fn popover_from_box(child: &gtk::Box) -> gtk::Popover {
                 let next = !self.focus_mode.get();
                 self.focus_mode.set(next);
                 self.send_command_to_active_with_text("setEditorFocusMode", if next { "1" } else { "0" });
-                self.set_status(if next { "已开启段落专注模式" } else { "已关闭段落专注模式" });
+                self.set_status(&self.tr_text(if next { "段落专注模式已开启" } else { "段落专注模式已关闭" }));
             }
             "toggleTypewriterMode" => {
                 let next = !self.typewriter_mode.get();
                 self.typewriter_mode.set(next);
                 self.send_command_to_active_with_text("setEditorTypewriterMode", if next { "1" } else { "0" });
-                self.set_status(if next { "已开启打字机模式" } else { "已关闭打字机模式" });
+                self.set_status(&self.tr_text(if next { "打字机模式已开启" } else { "打字机模式已关闭" }));
             }
             "toggleStatusBar" => self.toggle_status_bar(),
             "toggleFocusMode" => self.toggle_minimal_mode(),
@@ -3638,7 +3694,7 @@ fn popover_from_box(child: &gtk::Box) -> gtk::Popover {
             "insertImage" => self.insert_local_image(),
             "changeImage" => self.insert_local_image(),
             "insertImageFromUrl" => {
-                self.set_status("从互联网插入图片在 Linux 版尚未支持");
+                self.set_status(&self.tr_text("此功能在 Linux 版尚未支持"));
             }
             // macOS 将菜单 id rotateImage 映射为内核 rotateImageClockwise(M1 审计顺延项)。
             "rotateImage" => self.send_command_to_active("rotateImageClockwise"),
@@ -3660,7 +3716,10 @@ fn popover_from_box(child: &gtk::Box) -> gtk::Popover {
                 self.send_command_to_active(id)
             }
             // Linux 首发未映射的宿主命令:显式提示,不静默。
-            other => self.set_status(&format!("命令 {other} 在 Linux 版尚未映射")),
+            other => {
+                log::warn!("[command] 宿主命令 {other} 尚未映射");
+                self.set_status(&self.tr_fmt("此功能在 Linux 版尚未支持：%@", &[&other]));
+            }
         }
     }
 
@@ -3684,7 +3743,7 @@ fn popover_from_box(child: &gtk::Box) -> gtk::Popover {
     #[allow(deprecated)]
     fn show_preferences_dialog(self: &Rc<Self>) {
         let dialog = gtk::Dialog::builder()
-            .title(crate::l10n::tr(&self.lang, "设置").unwrap_or_else(|| "设置".into()))
+            .title(self.tr_text("偏好设置…"))
             .transient_for(&self.window)
             .modal(true)
             .default_width(560)
@@ -3719,10 +3778,10 @@ fn popover_from_box(child: &gtk::Box) -> gtk::Popover {
         }
         let _ = &entries;
         dialog.content_area().append(&grid);
-        let status_bar_button = dialog.add_button("自定义状态栏…", gtk::ResponseType::Other(1));
+        let status_bar_button = dialog.add_button(&self.tr_text("自定义状态栏…"), gtk::ResponseType::Other(1));
         status_bar_button.set_halign(gtk::Align::Start);
-        dialog.add_button("保存", gtk::ResponseType::Apply);
-        dialog.add_button(crate::l10n::tr(&self.lang, "关闭").unwrap_or_else(|| "关闭".into()).as_str(), gtk::ResponseType::Close);
+        dialog.add_button(&self.tr_text("保存"), gtk::ResponseType::Apply);
+        dialog.add_button(&self.tr_text("关闭"), gtk::ResponseType::Close);
 
         let this = self.clone();
         let entries_for_save = entries.iter().map(|(command, entry)| (command.clone(), entry.clone())).collect::<Vec<_>>();
@@ -3733,23 +3792,23 @@ fn popover_from_box(child: &gtk::Box) -> gtk::Popover {
                 let mut settings = this.settings.borrow_mut();
                 settings.shortcuts.clear();
                 let mut table = crate::ui::shortcuts::default_table();
-                let mut conflicts = Vec::new();
+                let mut conflicts: Vec<String> = Vec::new();
                 for (command, entry) in &entries_for_save {
                     let accel = entry.text().to_string();
                     if accel.is_empty() {
                         continue;
                     }
                     if let Err(conflict) = table.bind(command, &accel) {
-                        conflicts.push(format!("{command}: {accel} 与 {} 冲突", conflict.command));
+                        conflicts.push(this.tr_fmt("快捷键已被「%@」使用", &[&conflict.command]));
                     }
                 }
                 settings.shortcuts = table.custom_bindings().clone();
                 crate::app::persist_settings(&settings);
                 drop(settings);
                 if conflicts.is_empty() {
-                    this.set_status("快捷键已保存");
+                    this.set_status(&this.tr_text("已保存"));
                 } else {
-                    this.set_status(&format!("部分快捷键被跳过:{}", conflicts.join(";")));
+                    this.set_status(&this.tr_fmt("部分快捷键未被应用：%@", &[&conflicts.join("; ")]));
                 }
                 dialog.close();
             } else if response == gtk::ResponseType::Close || response == gtk::ResponseType::DeleteEvent {
@@ -3764,13 +3823,13 @@ fn popover_from_box(child: &gtk::Box) -> gtk::Popover {
     #[allow(deprecated)]
     fn show_status_bar_settings_dialog(self: &Rc<Self>) {
         let dialog = gtk::Dialog::builder()
-            .title("自定义状态栏")
+            .title(self.tr_text("自定义状态栏"))
             .transient_for(&self.window)
             .modal(true)
             .default_width(460)
             .build();
-        dialog.add_button("取消", gtk::ResponseType::Cancel);
-        dialog.add_button("确定", gtk::ResponseType::Apply);
+        dialog.add_button(&self.tr_text("取消"), gtk::ResponseType::Cancel);
+        dialog.add_button(&self.tr_text("确定"), gtk::ResponseType::Apply);
 
         let grid = gtk::Grid::new();
         grid.set_row_spacing(10);
@@ -3782,7 +3841,7 @@ fn popover_from_box(child: &gtk::Box) -> gtk::Popover {
 
         let current = self.settings.borrow().status_bar.clone();
         let make_check = |label: &str, on: bool| {
-            let check = gtk::CheckButton::with_label(label);
+            let check = gtk::CheckButton::with_label(&self.tr_text(label));
             check.set_active(on);
             check
         };
@@ -3798,7 +3857,7 @@ fn popover_from_box(child: &gtk::Box) -> gtk::Popover {
 
         let command_mode_combo = gtk::ComboBoxText::new();
         for title in ["始终显示", "临时显示", "隐藏"] {
-            command_mode_combo.append_text(title);
+            command_mode_combo.append_text(&self.tr_text(title));
         }
         let mode_index = match current.command_display_mode {
             StatusBarCommandDisplayMode::Always => 0,
@@ -3807,7 +3866,7 @@ fn popover_from_box(child: &gtk::Box) -> gtk::Popover {
         };
         command_mode_combo.set_active(Some(mode_index));
         let command_mode_row = gtk::Label::builder()
-            .label("命令状态显示")
+            .label(self.tr_text("命令状态显示方式"))
             .halign(gtk::Align::Start)
             .build();
 
@@ -3860,7 +3919,7 @@ fn popover_from_box(child: &gtk::Box) -> gtk::Popover {
                 crate::app::persist_settings(&settings);
             }
             this.refresh_status_bar_visibility();
-            this.set_status("状态栏设置已保存");
+            this.set_status(&this.tr_text("已保存"));
             dialog.close();
         });
         dialog.present();
@@ -3880,7 +3939,7 @@ fn popover_from_box(child: &gtk::Box) -> gtk::Popover {
     fn show_style_settings_dialog(self: &Rc<Self>) {
         let catalog = crate::export::styles::global();
         let dialog = gtk::Dialog::builder()
-            .title(crate::l10n::tr(&self.lang, "主题设置…").unwrap_or_else(|| "主题设置…".into()))
+            .title(self.tr_text("主题设置…"))
             .transient_for(&self.window)
             .modal(true)
             .build();
@@ -3906,23 +3965,17 @@ fn popover_from_box(child: &gtk::Box) -> gtk::Popover {
         }
 
         let style_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        style_row.append(&gtk::Label::new(Some("排版样式")));
+        style_row.append(&gtk::Label::new(Some(&self.tr_text("排版样式"))));
         style_row.append(&style_dropdown);
         let theme_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        theme_row.append(&gtk::Label::new(Some("配色方案")));
+        theme_row.append(&gtk::Label::new(Some(&self.tr_text("配色方案"))));
         theme_row.append(&theme_dropdown);
         box_.append(&style_row);
         box_.append(&theme_row);
         content.append(&box_);
 
-        dialog.add_button(
-            crate::l10n::tr(&self.lang, "取消").unwrap_or_else(|| "取消".into()).as_str(),
-            gtk::ResponseType::Cancel,
-        );
-        dialog.add_button(
-            crate::l10n::tr(&self.lang, "确定").unwrap_or_else(|| "确定".into()).as_str(),
-            gtk::ResponseType::Ok,
-        );
+        dialog.add_button(&self.tr_text("取消"), gtk::ResponseType::Cancel);
+        dialog.add_button(&self.tr_text("确定"), gtk::ResponseType::Ok);
         let this = self.clone();
         dialog.connect_response(move |dialog, response| {
             if response == gtk::ResponseType::Ok {
@@ -3939,7 +3992,7 @@ fn popover_from_box(child: &gtk::Box) -> gtk::Popover {
                 }
                 crate::app::persist_settings(&this.settings.borrow());
                 this.reapply_styles();
-                this.set_status("已应用样式与配色");
+                this.set_status(&this.tr_text("已应用样式与配色"));
             }
             dialog.close();
         });

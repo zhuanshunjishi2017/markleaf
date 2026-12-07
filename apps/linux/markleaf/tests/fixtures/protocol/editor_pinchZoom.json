@@ -1,0 +1,12 @@
+{
+ "documentId": "doc-1",
+ "payload": {
+  "clientX": 420.0,
+  "clientY": 300.0,
+  "phase": "changed",
+  "scale": 1.25
+ },
+ "protocolVersion": 1,
+ "revision": 3,
+ "type": "pinchZoom"
+}

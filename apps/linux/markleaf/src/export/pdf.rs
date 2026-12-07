@@ -105,7 +105,7 @@ pub fn render_pdf(context: &webkit::WebContext, bay: &Rc<RenderBay>, request: Pd
         let job = job.clone();
         glib::timeout_add_local_once(Duration::from_secs(60), move || {
             if !job.borrow().finished {
-                finish(&job, Err("PDF 导出超时".to_string()));
+                finish(&job, Err(crate::l10n::t("PDF 导出超时")));
             }
         });
     }
@@ -121,7 +121,7 @@ fn start_print(job_rc: &Rc<RefCell<Job>>) {
         job.candidates.get(job.attempt).cloned()
     };
     let Some(printer) = printer else {
-        finish(job, Err("无法导出 PDF:找不到“打印到文件”打印机".to_string()));
+        finish(job, Err(crate::l10n::t("无法导出 PDF：找不到可用的 PDF 打印机")));
         return;
     };
     job.borrow_mut().attempt += 1;
@@ -143,7 +143,7 @@ fn start_print(job_rc: &Rc<RefCell<Job>>) {
                 log::info!("[export] 打印机名不可用({message}),换下一个名字重试");
                 start_print(&for_failed);
             } else {
-                finish(&for_failed, Err(format!("无法导出 PDF:{message}")));
+                finish(&for_failed, Err(crate::l10n::tf("无法导出 PDF：%@", &[&message])));
             }
         });
         let for_finished = Rc::clone(job_rc);
@@ -154,7 +154,7 @@ fn start_print(job_rc: &Rc<RefCell<Job>>) {
                     let pages = count_pdf_pages(&bytes);
                     finish(&for_finished, Ok(PdfOutput { out, pages }));
                 }
-                _ => finish(&for_finished, Err("无法导出 PDF:打印没有生成文件".to_string())),
+                _ => finish(&for_finished, Err(crate::l10n::t("无法导出 PDF：打印没有生成文件"))),
             }
         });
         operation
@@ -215,7 +215,7 @@ pub fn print_html(
     when_page_settled(&view, None, move || {
         let operation = webkit::PrintOperation::new(&view_for_print);
         let for_failed = deliver.clone();
-        operation.connect_failed(move |_, error| for_failed(Err(format!("打印失败:{}", error.message()))));
+        operation.connect_failed(move |_, error| for_failed(Err(crate::l10n::tf("打印失败：%@", &[&error.message()]))));
         let for_finished = deliver.clone();
         operation.connect_finished(move |_| for_finished(Ok(())));
         operation.run_dialog(Some(&parent));

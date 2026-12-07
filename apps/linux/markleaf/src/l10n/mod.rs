@@ -1,7 +1,104 @@
 // 四语言本地化(zh-Hans/zh-Hant/en-US/ja-JP),语义对齐 macOS L10n:
 // 以简体中文原文为键,zh-Hans 直返原文,其余查表,缺键回退原文。
-// v1 覆盖壳层 UI 字符串;内核/前端文案由内核自身 L10n 承担(localizeFindBar)。
+//
+// 两张表:
+// - l10n/desktop-strings.json:两端桌面共用的文案,由 apps/linux/script/gen_l10n.mjs
+//   从 macOS 的 L10n.swift 提取(入库,构建时嵌入;改了 macOS 文案后跑
+//   `pnpm gen:linux-l10n`)。
+// - supplement.rs:Linux 专有词条,以及个别要盖掉 macOS 译文的键。
+// 内核/前端文案由内核自身 L10n 承担(localizeFindBar / setLanguage)。
+//
+// 占位写法与 macOS 相同:%@ 与 %d 按出现顺序取参数,%% 是字面百分号。
+//
+// 两种取法:显式传语言(`tr` / `trf`),或按进程级语言(`t` / `tf` / `language`)。
+// 进程级语言在启动时按设置设定一次,后台线程(导出、文件操作)直接用它,不必把语言
+// 一路传下去。
+use std::collections::HashMap;
+use std::fmt;
+use std::sync::{OnceLock, RwLock};
+
+/// 源码审计(仅供 tests/l10n.rs 使用)。
+pub mod audit;
+mod supplement;
+
+/// 桌面表支持的语言(zh-Hans 直接返回键本身)。
+pub const TRANSLATED_LANGUAGES: [&str; 3] = ["zh-Hant", "en-US", "ja-JP"];
+
+/// 只查桌面表(不看补充表):tests/l10n.rs 用它核对覆盖项确实改掉了桌面表的译文。
+/// zh-Hans 没有桌面表条目,直接返回键本身。
+pub fn desktop_lookup<'a>(language: &str, key: &'a str) -> Option<&'a str> {
+    match language {
+        "zh-Hans" => Some(key),
+        _ => desktop_tables().get(language).and_then(|table| table.get(key)).map(String::as_str),
+    }
+}
+
+/// 桌面表里某语言是否收录了这个键(不看补充表)。
+pub fn desktop_has(language: &str, key: &str) -> bool {
+    language != "zh-Hans" && desktop_tables().get(language).is_some_and(|table| table.contains_key(key))
+}
+
+/// Linux 补充表里是否有这个键(常规词条或覆盖项)。
+pub fn supplement_has(key: &str) -> bool {
+    supplement::lookup("en-US", key).is_some()
+}
+
+/// 以下两个访问器把补充表交给 tests/l10n.rs 做卫生检查:
+/// `supplement_entries` 是 Linux 专有的词条,`supplement_overrides` 是有意盖掉桌面表译文的键。
+pub type SupplementEntry = (&'static str, &'static str, &'static str, &'static str);
+
+pub fn supplement_entries() -> &'static [SupplementEntry] {
+    supplement::ENTRIES
+}
+
+pub fn supplement_overrides() -> &'static [SupplementEntry] {
+    supplement::OVERRIDES
+}
+
 pub const SUPPORTED_LANGUAGES: &[&str] = &["zh-Hans", "zh-Hant", "en-US", "ja-JP"];
+
+/// 未知语言与尚未设定时的回退。
+const DEFAULT_LANGUAGE: &str = "zh-Hans";
+
+const DESKTOP_STRINGS: &str = include_str!("../../l10n/desktop-strings.json");
+
+/// 生成表的形状:`{"languages": {"zh-Hant": {键: 译文}, …}}`。
+/// 键与译文按值持有:表里有带转义序列的条目(如字面的 `\n`),那种没法借用。
+#[derive(serde::Deserialize)]
+struct DesktopTables {
+    languages: HashMap<String, HashMap<String, String>>,
+}
+
+/// 每种语言一张 `(键, 译文)` 表。首次查表时解析嵌入的 JSON,之后常驻。
+type LanguageTables = HashMap<String, HashMap<String, String>>;
+
+fn desktop_tables() -> &'static LanguageTables {
+    static TABLES: OnceLock<LanguageTables> = OnceLock::new();
+    TABLES.get_or_init(|| {
+        let tables: DesktopTables =
+            serde_json::from_str(DESKTOP_STRINGS).expect("desktop-strings.json 是合法的字符串表");
+        tables.languages
+    })
+}
+
+static LANGUAGE: RwLock<Option<&'static str>> = RwLock::new(None);
+
+/// 设定进程级界面语言;不在 SUPPORTED_LANGUAGES 里的值按默认语言处理。
+pub fn set_language(language: &str) {
+    let known = SUPPORTED_LANGUAGES
+        .iter()
+        .find(|name| **name == language)
+        .copied();
+    *LANGUAGE.write().unwrap_or_else(|error| error.into_inner()) = known;
+}
+
+/// 当前的进程级界面语言(未设定时是 zh-Hans)。
+pub fn language() -> &'static str {
+    LANGUAGE
+        .read()
+        .unwrap_or_else(|error| error.into_inner())
+        .unwrap_or(DEFAULT_LANGUAGE)
+}
 
 /// 解析界面语言:设置显式值优先,否则按 glib locale 名映射;兜底 zh-Hans。
 pub fn resolve_language(display_language: &str) -> String {
@@ -25,467 +122,133 @@ pub fn resolve_language(display_language: &str) -> String {
             return lang.to_string();
         }
     }
-    "zh-Hans".to_string()
+    DEFAULT_LANGUAGE.to_string()
 }
 
-/// 翻译;未知语言返回 None,已知语言缺键回退原文(macOS tables[lang]?[text] ?? text)。
-pub fn tr(language: &str, key: &str) -> Option<String> {
+/// 查表:补充表优先于桌面表。未知语言返回 None;已知语言缺键回退原文
+/// (macOS `tables[lang]?[text] ?? text`)。
+pub fn lookup<'a>(language: &str, key: &'a str) -> Option<&'a str> {
     match language {
-        "zh-Hans" => Some(key.to_string()),
-        // 已知语言查表,缺键回退原文(macOS tables[lang]?[text] ?? text);
-        // 未知语言返回 None。
-        lang => {
-            let (_, table) = TABLES.iter().find(|(name, _)| *name == lang)?;
-            Some(
-                table
-                    .iter()
-                    .find(|(k, _)| *k == key)
-                    .map(|(_, value)| (*value).to_string())
-                    .unwrap_or_else(|| key.to_string()),
-            )
-        }
+        "zh-Hans" => Some(key),
+        "zh-Hant" | "en-US" | "ja-JP" => Some(
+            supplement::lookup(language, key)
+                .or_else(|| desktop_tables().get(language).and_then(|table| table.get(key)).map(String::as_str))
+                .unwrap_or(key),
+        ),
+        _ => None,
     }
 }
 
-type Table = &'static [(&'static str, &'static str)];
+/// 翻译;未知语言返回 None,已知语言缺键回退原文。
+pub fn tr(language: &str, key: &str) -> Option<String> {
+    lookup(language, key).map(str::to_string)
+}
 
-const ZH_HANT: Table = &[
-    ("文件", "檔案"),
-    ("编辑", "編輯"),
-    ("视图", "檢視"),
-    ("格式", "格式"),
-    ("插入", "插入"),
-    ("导出", "匯出"),
-    ("帮助", "輔助說明"),
-    ("设置", "設定"),
-    ("打开", "打開"),
-    ("保存", "儲存"),
-    ("另存为", "另儲為"),
-    ("新建文档", "新增文件"),
-    ("新建标签", "新增標籤"),
-    ("新建 Markdown 文件", "新增 Markdown 檔案"),
-    ("打印", "列印"),
-    ("工作区", "工作區"),
-    ("大纲", "大綱"),
-    ("关闭标签", "關閉標籤頁"),
-    ("所有标签", "所有標籤"),
-    ("查找", "尋找"),
-    ("替换", "取代"),
-    ("加粗", "粗體"),
-    ("斜体", "斜體"),
-    ("源码模式", "原始碼模式"),
-    ("导出 HTML", "匯出 HTML"),
-    ("导出 PDF", "匯出 PDF"),
-    ("导出长图", "匯出長圖"),
-    ("深色模式", "深色模式"),
-    ("浅色模式", "淺色模式"),
-    ("跟随系统", "跟隨系統"),
-    ("搜索文档", "搜尋文件"),
-    ("全部保存", "全部儲存"),
-    ("新建窗口", "新增視窗"),
-    ("行数", "行數"),
-    ("字符数", "字元數"),
-    ("未命名", "未命名"),
-    ("恢复未保存的文档", "復原未儲存的文件"),
-    ("检测到 1 个未保存的文档。请选择要恢复的快照：", "偵測到 1 個未儲存的文件。請選擇要復原的快照："),
-    ("检测到 %d 个未保存的文档。请选择要恢复的快照：", "偵測到 %d 個未儲存的文件。請選擇要復原的快照："),
-    ("名称", "名稱"),
-    ("时间", "時間"),
-    ("原路径", "原始路徑"),
-    ("未命名文档", "未命名文件"),
-    ("（未保存）", "（未儲存）"),
-    ("另存为…", "另存新檔…"),
-    ("丢弃", "丟棄"),
-    ("全部丢弃", "全部丟棄"),
-    ("取消", "取消"),
-    ("好", "好"),
-    ("未发现需要恢复的文件。", "未發現需要復原的檔案。"),
-    ("恢复的文档", "復原的文件"),
-    ("原文件已不存在", "原始檔案已不存在"),
-    ("保存失败：%@", "儲存失敗：%@"),
-    ("没有可导出的文档", "沒有可匯出的文件"),
-    ("打印…", "列印…"),
-    ("导出选区为 HTML…", "匯出選取範圍為 HTML…"),
-    // 导出窗口(对齐 macOS「导出文档」窗口的文案)
-    ("导出文档", "匯出文件"),
-    ("导出…", "匯出…"),
-    ("按上次设置导出", "依上次設定匯出"),
-    ("图像", "圖像"),
-    ("纸张设置", "紙張設定"),
-    ("方向", "方向"),
-    ("页边距", "頁邊距"),
-    ("纵向", "縱向"),
-    ("横向", "橫向"),
-    ("标准", "標準"),
-    ("窄", "窄"),
-    ("宽", "寬"),
-    ("无", "無"),
-    ("自定义", "自訂"),
-    ("自定义边距…", "自訂邊距…"),
-    ("自定义边距", "自訂邊距"),
-    ("上边距", "上邊距"),
-    ("下边距", "下邊距"),
-    ("左边距", "左邊距"),
-    ("右边距", "右邊距"),
-    ("确定", "確定"),
-    ("排版样式", "排版樣式"),
-    ("配色方案", "配色方案"),
-    ("页眉", "頁首"),
-    ("页脚", "頁尾"),
-    ("页面行为", "頁面行為"),
-    ("尽量保持表格不跨页", "盡量保持表格不跨頁"),
-    ("尽量避免标题孤悬页尾", "盡量避免標題孤懸頁尾"),
-    ("图像设置", "圖像設定"),
-    ("单张最大高度", "單張最大高度"),
-    ("内容宽度", "內容寬度"),
-    ("输出倍率", "輸出倍率"),
-    ("JPEG 质量", "JPEG 品質"),
-    ("输出宽度 %d px · 单张最高 %d px", "輸出寬度 %d px · 單張最高 %d px"),
-    ("共 %d 张 · 宽 %d px", "共 %d 張 · 寬 %d px"),
-    ("共 %d 页", "共 %d 頁"),
-    ("正在生成预览…", "正在產生預覽…"),
-    ("正在生成导出内容…", "正在產生匯出內容…"),
-    ("正在生成 PDF…", "正在產生 PDF…"),
-    ("正在生成图像…", "正在產生影像…"),
-    ("已导出 PDF", "已匯出 PDF"),
-    ("已导出 HTML", "已匯出 HTML"),
-    ("已发送到打印机", "已傳送到印表機"),
-    ("%d 张本地图片未能嵌入导出内容", "%d 張本機圖片未能嵌入匯出內容"),
-    ("图像导出参数无效", "圖像匯出參數無效"),
-    ("正在打开打印面板…", "正在開啟列印面板…"),
-    ("无法导出 PDF", "無法匯出 PDF"),
-    ("无法打开打印面板", "無法開啟列印面板"),
-    ("LaTeX", "LaTeX"),
-    ("印刷品(双色印刷)", "印刷品(雙色印刷)"),
-    ("印刷品(铅字排印)", "印刷品(鉛字排印)"),
-    ("墨色", "墨色"),
-    ("备忘录", "備忘錄"),
-    ("旧版浅色", "舊版淺色"),
-    ("旧版深色", "舊版深色"),
-    ("柠檬海盐", "檸檬海鹽"),
-    ("森林", "森林"),
-    ("泛黄的书页", "泛黃的書頁"),
-    ("浅色", "淺色"),
-    ("浅色高对比", "淺色高對比"),
-    ("浓咖啡", "濃咖啡"),
-    ("深海", "深海"),
-    ("深色", "深色"),
-    ("深色高对比", "深色高對比"),
-    ("紫罗兰", "紫羅蘭"),
-    ("纯黑色", "純黑色"),
-    ("莫兰迪棕", "莫蘭迪棕"),
-    ("莫兰迪褐", "莫蘭迪褐"),
-    ("莫兰迪青", "莫蘭迪青"),
-    ("蔷薇色", "薔薇色"),
-    ("印刷品(单色印刷)", "印刷品(單色印刷)"),
-    ("手记", "手記"),
-    ("杂志", "雜誌"),
-    ("网页(无衬线字体)", "網頁(無襯線字體)"),
-    ("网页(极简)", "網頁(極簡)"),
-    ("网页(衬线字体)", "網頁(襯線字體)"),
-    ("已导出图像", "已匯出影像"),
-    ("导出失败：%@", "匯出失敗：%@"),
-    ("导出超时", "匯出逾時"),
-    ("预览失败（仍可导出）", "預覽失敗（仍可匯出）"),
-    ("上: %@mm, 下: %@mm\n左: %@mm, 右: %@mm", "上: %@mm、下: %@mm\n左: %@mm、右: %@mm"),
-];
+/// 该语言是否确有这一键的译文(zh-Hans 恒真;译文与原文同形也算有)。
+pub fn has_entry(language: &str, key: &str) -> bool {
+    match language {
+        "zh-Hans" => true,
+        "zh-Hant" | "en-US" | "ja-JP" => {
+            supplement::lookup(language, key).is_some()
+                || desktop_tables()
+                    .get(language)
+                    .is_some_and(|table| table.contains_key(key))
+        }
+        _ => false,
+    }
+}
 
-const EN_US: Table = &[
-    ("文件", "File"),
-    ("编辑", "Edit"),
-    ("视图", "View"),
-    ("格式", "Format"),
-    ("插入", "Insert"),
-    ("导出", "Export"),
-    ("帮助", "Help"),
-    ("设置", "Settings"),
-    ("打开", "Open"),
-    ("保存", "Save"),
-    ("另存为", "Save As"),
-    ("新建文档", "New Document"),
-    ("新建标签", "New Tab"),
-    ("新建 Markdown 文件", "New Markdown File"),
-    ("打印", "Print"),
-    ("工作区", "Workspace"),
-    ("大纲", "Outline"),
-    ("关闭标签", "Close Tab"),
-    ("所有标签", "All Tabs"),
-    ("查找", "Find"),
-    ("替换", "Replace"),
-    ("加粗", "Bold"),
-    ("斜体", "Italic"),
-    ("源码模式", "Source Mode"),
-    ("导出 HTML", "Export HTML"),
-    ("导出 PDF", "Export PDF"),
-    ("导出长图", "Export Long Image"),
-    ("深色模式", "Dark Mode"),
-    ("浅色模式", "Light Mode"),
-    ("跟随系统", "Follow System"),
-    ("搜索文档", "Search Documents"),
-    ("全部保存", "Save All"),
-    ("新建窗口", "New Window"),
-    ("行数", "Lines"),
-    ("字符数", "Characters"),
-    ("未命名", "Untitled"),
-    ("恢复未保存的文档", "Recover Unsaved Documents"),
-    ("检测到 1 个未保存的文档。请选择要恢复的快照：", "Found 1 unsaved document. Choose a snapshot to recover:"),
-    ("检测到 %d 个未保存的文档。请选择要恢复的快照：", "Found %d unsaved documents. Choose a snapshot to recover:"),
-    ("名称", "Name"),
-    ("时间", "Time"),
-    ("原路径", "Original Path"),
-    ("未命名文档", "Untitled Document"),
-    ("（未保存）", "(Unsaved)"),
-    ("另存为…", "Save As…"),
-    ("丢弃", "Discard"),
-    ("全部丢弃", "Discard All"),
-    ("取消", "Cancel"),
-    ("好", "OK"),
-    ("未发现需要恢复的文件。", "No files need to be recovered."),
-    ("恢复的文档", "Recovered Document"),
-    ("原文件已不存在", "Original file no longer exists"),
-    ("保存失败：%@", "Save failed: %@"),
-    ("没有可导出的文档", "No document to export"),
-    ("打印…", "Print…"),
-    ("导出选区为 HTML…", "Export Selection as HTML…"),
-    // 导出窗口(对齐 macOS「导出文档」窗口的文案)
-    ("导出文档", "Export Document"),
-    ("导出…", "Export…"),
-    ("按上次设置导出", "Export with Last Settings"),
-    ("图像", "Image"),
-    ("纸张设置", "Paper Settings"),
-    ("方向", "Orientation"),
-    ("页边距", "Margins"),
-    ("纵向", "Portrait"),
-    ("横向", "Landscape"),
-    ("标准", "Standard"),
-    ("窄", "Narrow"),
-    ("宽", "Wide"),
-    ("无", "None"),
-    ("自定义", "Custom"),
-    ("自定义边距…", "Custom Margins…"),
-    ("自定义边距", "Custom Margins"),
-    ("上边距", "Top"),
-    ("下边距", "Bottom"),
-    ("左边距", "Left"),
-    ("右边距", "Right"),
-    ("确定", "OK"),
-    ("排版样式", "Typography"),
-    ("配色方案", "Color Scheme"),
-    ("页眉", "Header"),
-    ("页脚", "Footer"),
-    ("页面行为", "Page Behavior"),
-    ("尽量保持表格不跨页", "Keep tables on one page when possible"),
-    ("尽量避免标题孤悬页尾", "Avoid leaving headings stranded at page ends"),
-    ("图像设置", "Image Settings"),
-    ("单张最大高度", "Max Height"),
-    ("内容宽度", "Content Width"),
-    ("输出倍率", "Scale"),
-    ("JPEG 质量", "JPEG Quality"),
-    ("输出宽度 %d px · 单张最高 %d px", "Output width %d px · Max height %d px"),
-    ("共 %d 张 · 宽 %d px", "%d images · Width %d px"),
-    ("共 %d 页", "%d pages"),
-    ("正在生成预览…", "Generating preview…"),
-    ("正在生成导出内容…", "Generating export…"),
-    ("正在生成 PDF…", "Generating PDF…"),
-    ("正在生成图像…", "Generating image…"),
-    ("已导出 PDF", "PDF exported"),
-    ("已导出 HTML", "HTML exported"),
-    ("已发送到打印机", "Sent to printer"),
-    ("%d 张本地图片未能嵌入导出内容", "%d local images could not be embedded in the export"),
-    ("图像导出参数无效", "Invalid image export settings"),
-    ("正在打开打印面板…", "Opening print panel…"),
-    ("无法导出 PDF", "Cannot export PDF"),
-    ("无法打开打印面板", "Cannot open the print panel"),
-    ("LaTeX", "LaTeX"),
-    ("印刷品(双色印刷)", "Print (Two-Color)"),
-    ("印刷品(铅字排印)", "Print (Letterpress)"),
-    ("墨色", "Ink"),
-    ("备忘录", "Memo"),
-    ("旧版浅色", "Legacy Light"),
-    ("旧版深色", "Legacy Dark"),
-    ("柠檬海盐", "Lemon Sea Salt"),
-    ("森林", "Forest"),
-    ("泛黄的书页", "Yellowed Pages"),
-    ("浅色", "Light"),
-    ("浅色高对比", "Light High Contrast"),
-    ("浓咖啡", "Espresso"),
-    ("深海", "Deep Sea"),
-    ("深色", "Dark"),
-    ("深色高对比", "Dark High Contrast"),
-    ("紫罗兰", "Violet"),
-    ("纯黑色", "Pure Black"),
-    ("莫兰迪棕", "Morandi Brown"),
-    ("莫兰迪褐", "Morandi Taupe"),
-    ("莫兰迪青", "Morandi Cyan"),
-    ("蔷薇色", "Rose"),
-    ("印刷品(单色印刷)", "Print (Monochrome)"),
-    ("手记", "Notebook"),
-    ("杂志", "Magazine"),
-    ("网页(无衬线字体)", "Web (Sans Serif)"),
-    ("网页(极简)", "Web (Minimal)"),
-    ("网页(衬线字体)", "Web (Serif)"),
-    ("已导出图像", "Image exported"),
-    ("导出失败：%@", "Export failed: %@"),
-    ("导出超时", "Export timed out"),
-    ("预览失败（仍可导出）", "Preview unavailable. You can still export."),
-    ("上: %@mm, 下: %@mm\n左: %@mm, 右: %@mm", "Top: %@mm, Bottom: %@mm\nLeft: %@mm, Right: %@mm"),
-];
+/// 按进程级语言取文案(缺键回退原文)。
+pub fn t(key: &str) -> String {
+    lookup(language(), key).unwrap_or(key).to_string()
+}
 
-const JA_JP: Table = &[
-    ("文件", "ファイル"),
-    ("编辑", "編集"),
-    ("视图", "表示"),
-    ("格式", "フォーマット"),
-    ("插入", "挿入"),
-    ("导出", "書き出し"),
-    ("帮助", "ヘルプ"),
-    ("设置", "設定"),
-    ("打开", "開く"),
-    ("保存", "保存"),
-    ("另存为", "別名で保存"),
-    ("新建文档", "新規書類"),
-    ("新建标签", "新しいタブ"),
-    ("新建 Markdown 文件", "新しい Markdown ファイル"),
-    ("打印", "プリント"),
-    ("工作区", "ワークスペース"),
-    ("大纲", "アウトライン"),
-    ("关闭标签", "タブを閉じる"),
-    ("所有标签", "すべてのタブ"),
-    ("查找", "検索"),
-    ("替换", "置換"),
-    ("加粗", "太字"),
-    ("斜体", "斜体"),
-    ("源码模式", "ソースモード"),
-    ("导出 HTML", "HTML を書き出す"),
-    ("导出 PDF", "PDF に書き出す"),
-    ("导出长图", "長画像を書き出す"),
-    ("深色模式", "ダークモード"),
-    ("浅色模式", "ライトモード"),
-    ("跟随系统", "システムに従う"),
-    ("搜索文档", "書類を検索"),
-    ("全部保存", "すべて保存"),
-    ("新建窗口", "新規ウインドウ"),
-    ("行数", "行数"),
-    ("字符数", "文字数"),
-    ("备注", "ノート"),
-    ("提示", "ヒント"),
-    ("重要", "重要"),
-    ("警告", "警告"),
-    ("注意", "注意"),
-    ("升为标题", "見出しへ昇格"),
-    ("降为标题", "見出しへ降格"),
-    ("区分大小写", "大文字小文字を区別"),
-    ("全部替换", "すべて置換"),
-    ("关闭", "閉じる"),
-    ("下一个", "次へ"),
-    ("上一个", "前へ"),
-    ("未命名", "無題"),
-    ("恢复未保存的文档", "未保存ドキュメントを復元"),
-    ("检测到 1 个未保存的文档。请选择要恢复的快照：", "1 件の未保存ドキュメントが見つかりました。復元するスナップショットを選択してください："),
-    ("检测到 %d 个未保存的文档。请选择要恢复的快照：", "%d 件の未保存ドキュメントが見つかりました。復元するスナップショットを選択してください："),
-    ("名称", "名前"),
-    ("时间", "時刻"),
-    ("原路径", "元のパス"),
-    ("未命名文档", "無題のドキュメント"),
-    ("（未保存）", "（未保存）"),
-    ("另存为…", "別名で保存…"),
-    ("丢弃", "破棄"),
-    ("全部丢弃", "すべて破棄"),
-    ("取消", "キャンセル"),
-    ("好", "OK"),
-    ("未发现需要恢复的文件。", "復元が必要なファイルは見つかりませんでした。"),
-    ("恢复的文档", "復元したドキュメント"),
-    ("原文件已不存在", "元のファイルは存在しません"),
-    ("保存失败：%@", "保存に失敗しました：%@"),
-    ("没有可导出的文档", "書き出せるドキュメントがありません"),
-    ("打印…", "プリント…"),
-    ("导出选区为 HTML…", "選択範囲を HTML で書き出す…"),
-    // 导出窗口(对齐 macOS「导出文档」窗口的文案)
-    ("导出文档", "ドキュメントを書き出す"),
-    ("导出…", "書き出す…"),
-    ("按上次设置导出", "前回の設定で書き出す"),
-    ("图像", "画像"),
-    ("纸张设置", "用紙設定"),
-    ("方向", "向き"),
-    ("页边距", "余白"),
-    ("纵向", "縦"),
-    ("横向", "横向き"),
-    ("标准", "標準"),
-    ("窄", "狭い"),
-    ("宽", "幅"),
-    ("无", "なし"),
-    ("自定义", "カスタム"),
-    ("自定义边距…", "余白をカスタマイズ…"),
-    ("自定义边距", "余白をカスタマイズ"),
-    ("上边距", "上余白"),
-    ("下边距", "下余白"),
-    ("左边距", "左余白"),
-    ("右边距", "右余白"),
-    ("确定", "OK"),
-    ("排版样式", "スタイル"),
-    ("配色方案", "配色"),
-    ("页眉", "ヘッダー"),
-    ("页脚", "フッター"),
-    ("页面行为", "ページ動作"),
-    ("尽量保持表格不跨页", "できるだけ表をページ間で分割しない"),
-    ("尽量避免标题孤悬页尾", "見出しがページ末尾に孤立しないようにする"),
-    ("图像设置", "画像設定"),
-    ("单张最大高度", "最大画像高さ"),
-    ("内容宽度", "コンテンツ幅"),
-    ("输出倍率", "出力倍率"),
-    ("JPEG 质量", "JPEG 品質"),
-    ("输出宽度 %d px · 单张最高 %d px", "出力幅 %d px · 最大高さ %d px"),
-    ("共 %d 张 · 宽 %d px", "%d 枚 · 幅 %d px"),
-    ("共 %d 页", "全 %d ページ"),
-    ("正在生成预览…", "プレビューを生成しています…"),
-    ("正在生成导出内容…", "書き出し内容を生成中…"),
-    ("正在生成 PDF…", "PDF を生成中…"),
-    ("正在生成图像…", "画像を生成しています…"),
-    ("已导出 PDF", "PDF を書き出しました"),
-    ("已导出 HTML", "HTML を書き出しました"),
-    ("已发送到打印机", "プリンターに送信しました"),
-    ("%d 张本地图片未能嵌入导出内容", "%d 枚のローカル画像を埋め込めませんでした"),
-    ("图像导出参数无效", "画像の書き出し設定が無効です"),
-    ("正在打开打印面板…", "印刷パネルを開いています…"),
-    ("无法导出 PDF", "PDF を書き出せません"),
-    ("无法打开打印面板", "印刷パネルを開けません"),
-    ("LaTeX", "LaTeX"),
-    ("印刷品(双色印刷)", "印刷物（2色印刷）"),
-    ("印刷品(铅字排印)", "印刷物（活字組版）"),
-    ("墨色", "墨"),
-    ("备忘录", "メモ"),
-    ("旧版浅色", "旧版ライト"),
-    ("旧版深色", "旧版ダーク"),
-    ("柠檬海盐", "レモンソルト"),
-    ("森林", "フォレスト"),
-    ("泛黄的书页", "黄ばんだ書頁"),
-    ("浅色", "ライト"),
-    ("浅色高对比", "ハイコントラスト（ライト）"),
-    ("浓咖啡", "エスプレッソ"),
-    ("深海", "深海"),
-    ("深色", "ダーク"),
-    ("深色高对比", "ハイコントラスト（ダーク）"),
-    ("紫罗兰", "バイオレット"),
-    ("纯黑色", "ピュアブラック"),
-    ("莫兰迪棕", "モランディ（ブラウン）"),
-    ("莫兰迪褐", "モランディ（トープ）"),
-    ("莫兰迪青", "モランディ（シアン）"),
-    ("蔷薇色", "ローズ"),
-    ("印刷品(单色印刷)", "印刷物（モノクロ印刷）"),
-    ("手记", "手帳"),
-    ("杂志", "雑誌"),
-    ("网页(无衬线字体)", "Web（サンセリフ）"),
-    ("网页(极简)", "Web（ミニマル）"),
-    ("网页(衬线字体)", "Web（セリフ）"),
-    ("已导出图像", "画像を書き出しました"),
-    ("导出失败：%@", "書き出しに失敗しました：%@"),
-    ("导出超时", "書き出しがタイムアウトしました"),
-    ("预览失败（仍可导出）", "プレビューを表示できません（書き出しは可能です）"),
-    ("上: %@mm, 下: %@mm\n左: %@mm, 右: %@mm", "上: %@mm、下: %@mm\n左: %@mm、右: %@mm"),
-];
+/// 带占位的词条:按给定的语言取文案并填入参数。
+pub fn trf(language: &str, key: &str, args: &[&dyn fmt::Display]) -> String {
+    fill_placeholders(lookup(language, key).unwrap_or(key), args)
+}
 
-const TABLES: &[(&str, Table)] = &[
-    ("zh-Hant", ZH_HANT),
-    ("en-US", EN_US),
-    ("ja-JP", JA_JP),
-];
+/// 带占位的词条:按进程级语言。
+pub fn tf(key: &str, args: &[&dyn fmt::Display]) -> String {
+    fill_placeholders(lookup(language(), key).unwrap_or(key), args)
+}
+
+/// 标题级别的名称:中文用「一/二/…」,英文与日文直接用数字(对齐 macOS 的
+/// `levelName`,「一级标题」/「Heading 1」)。超出 1–6 时一律用数字。
+pub fn heading_level_name(language: &str, level: u8) -> String {
+    const CHINESE: [&str; 6] = ["一", "二", "三", "四", "五", "六"];
+    match language {
+        "zh-Hans" | "zh-Hant" => CHINESE.get(usize::from(level) - 1).map(|name| (*name).to_string()),
+        _ => None,
+    }
+    .unwrap_or_else(|| level.to_string())
+}
+
+/// 段落样式里的标题条目:按语言是「一级标题」或「Heading 1」。
+pub fn heading_label(language: &str, level: u8) -> String {
+    trf(language, "%@级标题", &[&heading_level_name(language, level)])
+}
+
+/// 把模板里的 %@ 与 %d 依次换成 args,%% 换成 %。参数先用完时,余下的占位原样保留;
+/// 不成占位的百分号(如「100%」)也原样保留。
+pub fn fill_placeholders(template: &str, args: &[&dyn fmt::Display]) -> String {
+    let mut out = String::with_capacity(template.len() + args.len() * 16);
+    let mut rest = template;
+    let mut args = args.iter();
+    while let Some(start) = rest.find('%') {
+        let after = &rest[start + 1..];
+        if let Some(tail) = after.strip_prefix('%') {
+            // %% 是字面百分号。
+            out.push_str(&rest[..=start]);
+            rest = tail;
+        } else if let Some(tail) = after
+            .strip_prefix('@')
+            .or_else(|| after.strip_prefix('d'))
+        {
+            // 参数已经用完时,余下的占位原样保留。
+            let Some(arg) = args.next() else {
+                break;
+            };
+            out.push_str(&rest[..start]);
+            fmt::write(&mut out, format_args!("{arg}")).expect("写入 String 不会失败");
+            rest = tail;
+        } else {
+            // 不成占位的百分号(如「100%」)原样保留。
+            out.push_str(&rest[..=start]);
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn placeholders_take_arguments_in_order() {
+        let args: [&dyn fmt::Display; 3] = [&1, &"b", &3.5];
+        assert_eq!(fill_placeholders("%d-%@-%d", &args), "1-b-3.5");
+        assert_eq!(fill_placeholders("%@%@", &[&"a", &"b"]), "ab");
+        assert_eq!(fill_placeholders("缩放 %d%%", &[&150]), "缩放 150%");
+    }
+
+    #[test]
+    fn incomplete_or_bare_percent_signs_are_kept() {
+        assert_eq!(fill_placeholders("%@ / %@", &[&"a"]), "a / %@");
+        assert_eq!(fill_placeholders("100% 与 %@", &[&"x"]), "100% 与 x");
+        assert_eq!(fill_placeholders("尾部%", &[]), "尾部%");
+        assert_eq!(fill_placeholders("", &[]), "");
+        assert_eq!(fill_placeholders("无占位 %@ 之后的 %q", &[&1]), "无占位 1 之后的 %q");
+    }
+
+    #[test]
+    fn unknown_process_language_falls_back_to_the_default() {
+        // 各测试并行时进程级语言会互相干扰,这里只验证未知值回落为默认语言;
+        // 设定已知语言的行为在 tests/l10n.rs 的单独测试里覆盖。
+        set_language("xx-XX");
+        assert_eq!(language(), DEFAULT_LANGUAGE);
+        assert_eq!(t("文件"), "文件");
+    }
+}

@@ -75,11 +75,11 @@ fn file_name_of(path: Option<&str>) -> Option<String> {
 }
 
 fn tr(lang: &str, key: &str) -> String {
-    crate::l10n::tr(lang, key).unwrap_or_else(|| key.to_string())
+    crate::l10n::lookup(lang, key).unwrap_or(key).to_string()
 }
 
 fn save_failed(lang: &str, error: impl Display) -> String {
-    tr(lang, "保存失败：%@").replace("%@", &error.to_string())
+    crate::l10n::trf(lang, "保存失败：%@", &[&error])
 }
 
 fn present_alert(parent: &impl IsA<gtk::Window>, lang: &str, heading: &str) {

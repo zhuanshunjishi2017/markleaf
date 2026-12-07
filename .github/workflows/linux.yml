@@ -4,6 +4,8 @@ on:
   push:
     paths:
       - 'apps/linux/**'
+      # Linux 的界面文案表由 macOS 的 L10n.swift 生成:那边改了文案,这边要能发现不同步。
+      - 'apps/macos/Sources/MarkLeaf/Services/L10n.swift'
       - 'packages/editor-web/**'
       - 'packages/editor-core/**'
       - '.github/workflows/linux.yml'
@@ -24,6 +26,10 @@ jobs:
       - uses: pnpm/action-setup@v4
         with:
           version: 11.9.0
+
+      # 只比对生成文件与 L10n.swift,不依赖任何原生库:放在最前面,不同步时尽早失败。
+      - name: Linux UI strings are in sync with the macOS tables
+        run: corepack pnpm check:linux-l10n
 
       - uses: dtolnay/rust-toolchain@stable
         with:

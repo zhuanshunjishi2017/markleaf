@@ -68,9 +68,9 @@ pub fn render_images(
             move |outcome| match outcome {
                 Ok(texture) => match write_slices(&texture, max_height, image_format, quality, &base) {
                     Ok(output) => deliver(Ok(output)),
-                    Err(reason) => deliver(Err(format!("图像导出失败:{reason}"))),
+                    Err(reason) => deliver(Err(crate::l10n::tf("图像导出失败：%@", &[&reason]))),
                 },
-                Err(err) => deliver(Err(format!("图像导出失败:{}", err.message()))),
+                Err(err) => deliver(Err(crate::l10n::tf("图像导出失败：%@", &[&err.message()]))),
             },
         );
     });
@@ -86,14 +86,15 @@ fn write_slices(
     let width = texture.width().max(0) as u32;
     let height = texture.height().max(0) as u32;
     if width == 0 || height == 0 {
-        return Err("无法生成图像内容".to_string());
+        return Err(crate::l10n::t("无法生成图像内容"));
     }
     let (bgra, premultiplied) = match texture.format() {
         gdk::MemoryFormat::R8g8b8a8 => (false, false),
         gdk::MemoryFormat::R8g8b8a8Premultiplied => (false, true),
         gdk::MemoryFormat::B8g8r8a8 => (true, false),
         gdk::MemoryFormat::B8g8r8a8Premultiplied => (true, true),
-        other => return Err(format!("不支持的像素格式 {other:?}")),
+        // WebKit 只会给出下面四种 RGBA 排列;走到这里属于内部错误,原因保留给日志与报错。
+        other => return Err(format!("{}: {other:?}", crate::l10n::t("不支持的像素格式"))),
     };
     let stride = texture.width().max(0) as usize * 4;
     let mut pixels = vec![0u8; stride * height as usize];

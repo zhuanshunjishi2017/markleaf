@@ -35,23 +35,12 @@ pub const PREVIEW_DEBOUNCE_MS: u64 = 600;
 type Done<T> = Box<dyn FnOnce(Result<T, String>) + 'static>;
 
 fn tr(lang: &str, key: &str) -> String {
-    crate::l10n::tr(lang, key).unwrap_or_else(|| key.to_string())
+    crate::l10n::lookup(lang, key).unwrap_or(key).to_string()
 }
 
 /// 用参数依次替换文案里的 %@ / %d(对齐 L10n.f)。
 pub fn format_tr(lang: &str, key: &str, args: &[&str]) -> String {
-    let mut text = tr(lang, key);
-    for arg in args {
-        // 每次填最靠前的占位符,与 %@ / %d 的种类无关(译文可以调整顺序)。
-        let placeholder = ["%@", "%d"]
-            .into_iter()
-            .filter_map(|mark| text.find(mark).map(|at| (at, mark.len())))
-            .min_by_key(|(at, _)| *at);
-        if let Some((at, len)) = placeholder {
-            text.replace_range(at..at + len, arg);
-        }
-    }
-    text
+    crate::l10n::trf(lang, key, &args.iter().map(|arg| arg as &dyn std::fmt::Display).collect::<Vec<_>>())
 }
 
 fn present_alert(parent: &impl IsA<gtk::Window>, lang: &str, heading: &str) {

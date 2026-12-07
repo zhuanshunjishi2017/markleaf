@@ -3,11 +3,9 @@
 // 统一的 win.command::<id>(command_router 按桌面路由表分派)。
 use gtk::gio;
 
-use crate::l10n::tr;
-
-/// 菜单文案查表(l10n 接线);zh-Hans 直返原文。
+/// 菜单文案查表;zh-Hans 直返原文,缺键回退原文。
 fn label(lang: &str, key: &str) -> String {
-    tr(lang, key).unwrap_or_else(|| key.to_string())
+    crate::l10n::lookup(lang, key).unwrap_or(key).to_string()
 }
 
 /// 内核命令条目(对齐 macOS NativeMenuBuilder 的内核透传集)。
@@ -34,11 +32,11 @@ pub fn main_menu_model(
     // ---- 文件(对齐 macOS fileMenu / Windows BuildFileMenu) ----
     let file = gio::Menu::new();
     let new_doc = gio::Menu::new();
-    new_doc.append(Some(&label(lang, "Markdown 文档")), Some("win.newMarkdown"));
-    new_doc.append(Some(&label(lang, "纯文本")), Some("win.newPlainText"));
+    new_doc.append(Some(&label(lang, "Markdown 文件")), Some("win.newMarkdown"));
+    new_doc.append(Some(&label(lang, "文本文件")), Some("win.newPlainText"));
     file.append_submenu(Some(&label(lang, "新建")), &new_doc);
     file.append(Some(&label(lang, "新建窗口")), Some("win.command::newWindow"));
-    file.append(Some(&label(lang, "打开")), Some("win.open"));
+    file.append(Some(&label(lang, "打开…")), Some("win.open"));
     file.append(Some(&label(lang, "以只读方式打开…")), Some("win.command::openReadOnly"));
     file.append(Some(&label(lang, "在新窗口中打开…")), Some("win.command::openInNewWindow"));
     file.append(Some(&label(lang, "打开文件夹…")), Some("win.openFolder"));
@@ -81,7 +79,7 @@ pub fn main_menu_model(
     let file_save = section(&file);
     file_save.append(Some(&label(lang, "保存")), Some("win.save"));
     file_save.append(Some(&label(lang, "保存全部")), Some("win.command::saveAll"));
-    file_save.append(Some(&label(lang, "另存为")), Some("win.saveAs"));
+    file_save.append(Some(&label(lang, "另存为…")), Some("win.saveAs"));
 
     let file_export = section(&file);
     // 「导出…」打开导出窗口(PDF / HTML / 长图),对齐 macOS;不再按格式分菜单项。
@@ -100,7 +98,7 @@ pub fn main_menu_model(
         Some(&label(lang, "复制文件内容")),
         Some("win.command::copyActiveFileContents"),
     );
-    file_workspace.append(Some(&label(lang, "重命名…")), Some("win.command::renameActiveTab"));
+    file_workspace.append(Some(&label(lang, "重命名")), Some("win.command::renameActiveTab"));
     file_workspace.append(Some(&label(lang, "分享")), Some("win.share"));
 
     let file_close = section(&file);
@@ -151,15 +149,17 @@ pub fn main_menu_model(
     let format_paragraph = section(&format);
     let paragraph_style = gio::Menu::new();
     command_item(&paragraph_style, lang, "正文", "setParagraph");
-    command_item(&paragraph_style, lang, "一级标题", "setHeading1");
-    command_item(&paragraph_style, lang, "二级标题", "setHeading2");
-    command_item(&paragraph_style, lang, "三级标题", "setHeading3");
-    command_item(&paragraph_style, lang, "四级标题", "setHeading4");
-    command_item(&paragraph_style, lang, "五级标题", "setHeading5");
-    command_item(&paragraph_style, lang, "六级标题", "setHeading6");
+    // 标题级别与 macOS 的 levelName 一致:「一级标题」/「Heading 1」。
+    for level in 1..=6u8 {
+        let title = crate::l10n::heading_label(lang, level);
+        paragraph_style.append(
+            Some(&title),
+            Some(&format!("win.command::setHeading{level}")),
+        );
+    }
     format_paragraph.append_submenu(Some(&label(lang, "段落样式")), &paragraph_style);
     let lists = gio::Menu::new();
-    command_item(&lists, lang, "子弹列表", "toggleBulletList");
+    command_item(&lists, lang, "无序列表", "toggleBulletList");
     command_item(&lists, lang, "有序列表", "toggleOrderedList");
     command_item(&lists, lang, "任务列表", "toggleTaskList");
     format_paragraph.append_submenu(Some(&label(lang, "列表")), &lists);
@@ -186,9 +186,9 @@ pub fn main_menu_model(
     let view_zoom = section(&view);
     command_item(&view_zoom, lang, "放大", "zoomIn");
     command_item(&view_zoom, lang, "缩小", "zoomOut");
-    command_item(&view_zoom, lang, "重置缩放", "resetZoom");
+    command_item(&view_zoom, lang, "重置为100%", "resetZoom");
     let view_prefs = section(&view);
-    view_prefs.append(Some(&label(lang, "设置")), Some("win.showPreferences"));
+    view_prefs.append(Some(&label(lang, "偏好设置…")), Some("win.showPreferences"));
     menu.append_submenu(Some(&label(lang, "视图")), &view);
 
     // ---- 帮助 ----
@@ -203,8 +203,8 @@ pub fn main_menu_model(
 pub fn context_menu_model(lang: &str) -> gio::Menu {
     let menu = gio::Menu::new();
     for (key, command) in [
-        ("编辑", "cut"),
-        ("复制", "copy"),
+        ("剪切", "cut"),
+        ("拷贝", "copy"),
         ("粘贴", "paste"),
         ("撤销", "undo"),
         ("重做", "redo"),
@@ -212,7 +212,7 @@ pub fn context_menu_model(lang: &str) -> gio::Menu {
         ("斜体", "toggleItalic"),
         ("插入表格", "insertTable"),
         ("清除格式", "clearFormat"),
-        ("声明代码语言", "setCodeBlockLanguage"),
+        ("声明代码语言…", "setCodeBlockLanguage"),
     ] {
         menu.append(Some(&label(lang, key)), Some(&format!("win.ctx-command::{command}")));
     }

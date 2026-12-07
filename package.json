@@ -20,6 +20,8 @@
     "build:kernel": "corepack pnpm --dir packages/editor-core build",
     "build:products": "corepack pnpm --dir packages/editor-core build:renderer && corepack pnpm --dir packages/editor-web build && corepack pnpm build:vscode",
     "gen:optional-fonts": "node packages/optional-fonts/generate.mjs",
-    "check:optional-fonts": "node packages/optional-fonts/generate.mjs --check"
+    "check:optional-fonts": "node packages/optional-fonts/generate.mjs --check",
+    "gen:linux-l10n": "node apps/linux/script/gen_l10n.mjs",
+    "check:linux-l10n": "node apps/linux/script/gen_l10n.mjs --check"
   }
 }

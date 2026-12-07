@@ -3,8 +3,8 @@
 //   Envelope { protocolVersion, type, documentId, revision, requestId?, payload? }
 // + 独立类型枚举,而非 44 个变体各带公共字段的 enum——payload 透传 Value
 // (对齐 Android Protocol.kt 的 JsonElement 透传),往返要求 Value 级相等。
-// 编辑器消息全集 32 种、宿主 12 种,由 tests/protocol_sync.rs 对 protocol.ts
-// 源码强制同步(数量在 plan 中误记 31,以同步测试为准)。
+// 编辑器消息全集 34 种、宿主 12 种,由 tests/protocol_sync.rs 对 protocol.ts
+// 源码强制同步(数量以同步测试为准)。
 use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -128,6 +128,8 @@ pub enum EditorMessageType {
     ExportContent,
     #[serde(rename = "zoomWheel")]
     ZoomWheel,
+    #[serde(rename = "pinchZoom")]
+    PinchZoom,
     #[serde(rename = "unsafeEmphasisRequested")]
     UnsafeEmphasisRequested,
     #[serde(rename = "typographyProjectionChanged")]
@@ -175,6 +177,7 @@ impl EditorMessageType {
             "mermaidImageExport",
             "exportContent",
             "zoomWheel",
+            "pinchZoom",
             "unsafeEmphasisRequested",
             "typographyProjectionChanged",
             "typographyTrace",
@@ -213,6 +216,7 @@ impl EditorMessageType {
             EditorMessageType::MermaidImageExport => "mermaidImageExport",
             EditorMessageType::ExportContent => "exportContent",
             EditorMessageType::ZoomWheel => "zoomWheel",
+            EditorMessageType::PinchZoom => "pinchZoom",
             EditorMessageType::UnsafeEmphasisRequested => "unsafeEmphasisRequested",
             EditorMessageType::TypographyProjectionChanged => "typographyProjectionChanged",
             EditorMessageType::TypographyTrace => "typographyTrace",

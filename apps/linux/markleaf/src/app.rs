@@ -68,6 +68,9 @@ pub fn run() -> glib::ExitCode {
         app.connect_startup(move |_app| {
             gtk::Window::set_default_icon_name("markleaf");
             *settings.borrow_mut() = load_settings(&settings_path());
+            // 进程级界面语言:后台路径(写入失败原因、导出、默认文件名)没有 lang 可传,
+            // 直接用 t() / tf() 取文案,所以在任何窗口建出来之前按设置设定一次。
+            crate::l10n::set_language(&crate::l10n::resolve_language(&settings.borrow().display_language));
             let resources = editor_resources_root();
             *context.borrow_mut() = Some(build_context(&resources));
             // 样式目录(base.css / 排版样式 / 配色主题)全局装配一次;
