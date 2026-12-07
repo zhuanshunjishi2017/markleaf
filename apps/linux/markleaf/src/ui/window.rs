@@ -22,6 +22,7 @@ use crate::documents::encoding::{apply_newline, detect_newline, detect, encode};
 use crate::documents::store::{read_document, write_document, DocumentSnapshot, WriteError};
 use crate::editor::webview::{EditorWebView, WebContext};
 use crate::export::render::RenderBay;
+use crate::ui::context_menu;
 use crate::ui::dialogs::Prompt;
 use crate::workspace::mutation::NewFileKind;
 use crate::ui::export_dialog;
@@ -201,8 +202,11 @@ struct TabState {
     /// 页面 ready 携带的自生成占位 documentId(handle_editor_message 捕获,
     /// send_after_ready 的 ready 回调采纳重绑会话;对齐 Android)。
     frontend_ready_id: RefCell<Option<String>>,
-    /// 最近一次 editorStatusChanged 载荷(状态栏/统计对话框数据源)。
+    /// 最近一次 editorStatusChanged 载荷(状态栏/统计对话框数据源:字数、行列、块类型)。
     last_editor_status: RefCell<Option<serde_json::Value>>,
+    /// 最近一次 commandStateChanged:actions 表与光标所在对象的上下文。
+    /// 右键菜单的结构、菜单项的启用态、各编辑命令的前提条件都从这里读。
+    command_state: RefCell<crate::bridge::command_state::CommandState>,
     close_after_save: std::cell::Cell<bool>,
     /// 只读模式(宿主切换;内核状态以 readOnly 面板字段为准)。
     read_only: std::cell::Cell<bool>,
@@ -271,8 +275,8 @@ pub struct AppWindow {
     settings: Rc<RefCell<AppSettings>>,
     /// 上下文菜单浮层(每次请求重建内容后弹出)。
     context_popover: RefCell<Option<PopoverMenu>>,
-    /// 当前打开的动态右键 Popover(防消息多播导致重复弹出)。
-    active_context_popover: RefCell<Option<gtk::Popover>>,
+    /// 当前打开的右键菜单(防消息多播导致重复弹出;关闭时凭它认出被关的是不是当前菜单)。
+    active_context_menu: RefCell<Option<context_menu::OpenMenu>>,
 
     sidebar: Rc<super::sidebar::Sidebar>,
     paned: gtk::Paned,
@@ -393,10 +397,6 @@ impl AppWindow {
         tr_fmt(&self.lang, key, args)
     }
 
-    /// 「一级标题」/「Heading 1」这样的段落样式名。
-    fn heading_label(&self, level: u8) -> String {
-        crate::l10n::heading_label(&self.lang, level)
-    }
 }
 
 /// 内核 blockType → 状态栏显示名(对齐 macOS blockTypeDisplayName 精简集)。
@@ -591,7 +591,7 @@ impl AppWindow {
             zoom_button: RefCell::new(zoom_button),
             settings,
             context_popover: RefCell::new(None),
-            active_context_popover: RefCell::new(None),
+            active_context_menu: RefCell::new(None),
             sidebar,
             paned: paned.clone(),
             sidebar_width_memory: std::cell::Cell::new(initial_sidebar_width),
@@ -1020,6 +1020,7 @@ impl AppWindow {
             source_mode: std::cell::Cell::new(false),
             frontend_ready_id: RefCell::new(None),
             last_editor_status: RefCell::new(None),
+            command_state: RefCell::new(crate::bridge::command_state::CommandState::default()),
             close_after_save: std::cell::Cell::new(false),
             read_only: std::cell::Cell::new(false),
         });
@@ -1256,15 +1257,12 @@ impl AppWindow {
             EditorMessageType::ContextMenuRequested => self.show_context_menu(state, &message),
             EditorMessageType::BlockMenuRequested => self.show_context_menu(state, &message),
             EditorMessageType::CommandStateChanged => {
-                if let Some(source_mode) = message
-                    .payload
-                    .as_ref()
-                    .and_then(|payload| payload.get("sourceMode"))
-                    .and_then(|v| v.as_bool())
-                {
-                    if state.source_mode.replace(source_mode) != source_mode {
-                        self.refresh_status_bar_content(state);
-                    }
+                // 内核在每次选区或文档变化后发这条:右键菜单与编辑命令都以它为准。
+                let command_state = crate::bridge::command_state::CommandState::new(message.payload.as_ref());
+                let source_mode = command_state.source_mode();
+                *state.command_state.borrow_mut() = command_state;
+                if state.source_mode.replace(source_mode) != source_mode {
+                    self.refresh_status_bar_content(state);
                 }
             }
             EditorMessageType::OutlineChanged => {
@@ -1543,6 +1541,8 @@ impl AppWindow {
         }
     }
 
+    /// 右键菜单与块句柄菜单:结构由 ui::context_menu::build 按命令状态算出,
+    /// 这里只负责定位、弹出、把点击的命令分派出去,以及在菜单关闭时结束内核的右键会话。
     fn show_context_menu(self: &Rc<Self>, state: &Rc<TabState>, message: &EditorMessage) {
         let (x, y) = (
             message.payload.as_ref().and_then(|p| p.get("clientX")).and_then(|v| v.as_f64()).unwrap_or(0.0),
@@ -1555,342 +1555,54 @@ impl AppWindow {
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
 
-        // 对象上下文:最近一次 commandStateChanged 缓存(对齐 macOS editorMenuState)。
-        let context = state.last_editor_status.borrow().clone();
-        let flag = |key: &str| -> bool {
-            context
-                .as_ref()
-                .and_then(|p| p.get(key))
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false)
-        };
-        let semantic = context
-            .as_ref()
-            .and_then(|p| p.get("semanticContext"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("ordinaryBlock")
-            .to_string();
-        let link_href = context
-            .as_ref()
-            .and_then(|p| p.get("linkHref"))
-            .and_then(|v| v.as_str())
-            .map(str::to_string);
-        let footnote_label = context
-            .as_ref()
-            .and_then(|p| p.get("footnoteReferenceLabel"))
-            .and_then(|v| v.as_str())
-            .map(str::to_string);
-        let math_block = flag("mathBlock");
-        let actions = context.as_ref().and_then(|p| p.get("actions")).cloned();
-
-        // WebView 坐标 → 窗口坐标(考虑缩放)。
+        // 菜单挂在 WebView 上,位置用 WebView 的本地坐标(考虑缩放)。收起时 GTK 把键盘焦点
+        // 交还给父控件,也就是编辑器;挂在窗口上焦点会落到窗口里第一个可聚焦的控件。
         let zoom = state.zoom.get();
-        let origin_point = graphene::Point::new((x * zoom) as f32, (y * zoom) as f32);
-        let (origin_x, origin_y) = state
-            .webview
-            .widget()
-            .compute_point(&self.window, &origin_point)
-            .map(|point| (point.x() as i32 as f64, point.y() as i32 as f64))
-            .unwrap_or((0.0, 0.0));
-        let rect = gdk::Rectangle::new(origin_x as i32, origin_y as i32, 1, 1);
+        let rect = gdk::Rectangle::new((x * zoom) as i32, (y * zoom) as i32, 1, 1);
 
-        // 菜单构建器:条目启用态读 actions 表(灰化对齐桌面)。
-        let menu_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        menu_box.set_margin_top(6);
-        menu_box.set_margin_bottom(6);
-        menu_box.set_margin_start(4);
-        menu_box.set_margin_end(4);
-        let command_enabled = |command: &str| -> bool {
-            actions
-                .as_ref()
-                .and_then(|a| a.get(command))
-                .and_then(|c| c.get("enabled"))
-                .and_then(|v| v.as_bool())
-                .unwrap_or(true)
-        };
-        let add_item = |menu_box: &gtk::Box, label: &str, command: &str, this: &Rc<Self>, state: &Rc<TabState>| {
-            let enabled = command_enabled(command);
-            let item = gtk::Button::builder()
-                .label(label)
-                .has_frame(false)
-                .halign(gtk::Align::Fill)
-                .sensitive(enabled)
-                .build();
-            let popover_weak = menu_box.downgrade();
-            let this = this.clone();
-            let state = state.clone();
-            let command = command.to_string();
-            item.connect_clicked(move |_| {
-                if let Some(menu_box) = popover_weak.upgrade() {
-                    if let Some(popover) = menu_box.parent().and_then(|p| p.downcast::<gtk::Popover>().ok()) {
-                        popover.popdown();
-                    }
-                }
-                this.dispatch_command(&command);
-                let _ = &state;
-            });
-            menu_box.append(&item);
-        };
-        let add_clip_item = |menu_box: &gtk::Box, label: &str, command: &str, this: &Rc<Self>, state: &Rc<TabState>| {
-            let item = gtk::Button::builder()
-                .label(label)
-                .has_frame(false)
-                .halign(gtk::Align::Fill)
-                .build();
-            let popover_weak = menu_box.downgrade();
-            let this = this.clone();
-            let _state = state.clone();
-            let command = command.to_string();
-            item.connect_clicked(move |_| {
-                if let Some(menu_box) = popover_weak.upgrade() {
-                    if let Some(popover) = menu_box.parent().and_then(|p| p.downcast::<gtk::Popover>().ok()) {
-                        popover.popdown();
-                    }
-                }
-                this.exec_editing_command(&command);
-            });
-            menu_box.append(&item);
-        };
-        let add_separator = |menu_box: &gtk::Box| {
-            menu_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-        };
-        // 子菜单:MenuButton(标签)指向子 Box;返回子 Box 供继续填充。
-        let add_submenu = |menu_box: &gtk::Box, label: &str| -> gtk::Box {
-            let sub_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
-            sub_box.set_margin_top(6);
-            sub_box.set_margin_bottom(6);
-            sub_box.set_margin_start(4);
-            sub_box.set_margin_end(4);
-            let button = gtk::MenuButton::builder()
-                .label(label)
-                .has_frame(false)
-                .halign(gtk::Align::Fill)
-                .build();
-            button.set_popover(Some(&Self::popover_from_box(&sub_box)));
-            menu_box.append(&button);
-            sub_box
-        };
-
-        let mut used_ordinary_layout = false;
-
-        // ---- 语义分区(对齐 macOS buildEditorContextMenu) ----
-        if read_only && semantic == "math" {
-            add_item(&menu_box, &self.tr_text("查看公式源码"), "viewMathSource", self, state);
-            add_clip_item(&menu_box, &self.tr_text("拷贝"), "copy", self, state);
-        } else if semantic == "footnoteDefinition" {
-            add_item(&menu_box, &self.tr_text("转到引用"), "goToFootnoteReference", self, state);
-            add_item(&menu_box, &self.tr_text("更改脚注标识…"), "resetFootnoteLabel", self, state);
-            add_item(&menu_box, &self.tr_text("删除全部引用"), "clearFootnoteReferences", self, state);
-            add_item(&menu_box, &self.tr_text("删除脚注及全部引用"), "deleteFootnote", self, state);
-            add_separator(&menu_box);
-            add_clip_item(&menu_box, &self.tr_text("剪切"), "cut", self, state);
-            add_clip_item(&menu_box, &self.tr_text("拷贝"), "copy", self, state);
-            add_clip_item(&menu_box, &self.tr_text("粘贴"), "paste", self, state);
-        } else if semantic == "frontMatter" {
-            add_item(&menu_box, &self.tr_text("复制元数据"), "copyCodeBlock", self, state);
-            if !read_only {
-                add_separator(&menu_box);
-                add_item(&menu_box, &self.tr_text("移到元数据之后"), "exitCode", self, state);
-            }
-            add_separator(&menu_box);
-            add_clip_item(&menu_box, &self.tr_text("剪切"), "cut", self, state);
-            add_clip_item(&menu_box, &self.tr_text("拷贝"), "copy", self, state);
-            add_clip_item(&menu_box, &self.tr_text("粘贴"), "paste", self, state);
-            add_clip_item(&menu_box, &self.tr_text("全选"), "selectAll", self, state);
-        } else if semantic == "table" {
-            add_item(&menu_box, &self.tr_text("编辑表格标题"), "editTableCaption", self, state);
-            add_separator(&menu_box);
-            add_item(&menu_box, &self.tr_text("在上方添加行"), "addRowBefore", self, state);
-            add_item(&menu_box, &self.tr_text("在下方添加行"), "addRowAfter", self, state);
-            add_item(&menu_box, &self.tr_text("删除当前行"), "deleteRow", self, state);
-            add_separator(&menu_box);
-            add_item(&menu_box, &self.tr_text("在左侧添加列"), "addColumnBefore", self, state);
-            add_item(&menu_box, &self.tr_text("在右侧添加列"), "addColumnAfter", self, state);
-            add_item(&menu_box, &self.tr_text("删除当前列"), "deleteColumn", self, state);
-            add_separator(&menu_box);
-            let widths = add_submenu(&menu_box, &self.tr_text("调整列宽"));
-            add_item(&widths, &self.tr_text("根据内容调整列宽"), "fitTableContents", self, state);
-            add_item(&widths, &self.tr_text("平均分配列宽"), "distributeTableColumns", self, state);
-            add_item(&widths, &self.tr_text("恢复自动列宽"), "resetTableWidths", self, state);
-            let align = add_submenu(&menu_box, &self.tr_text("对齐"));
-            add_item(&align, &self.tr_text("左对齐"), "alignTableLeft", self, state);
-            add_item(&align, &self.tr_text("居中对齐"), "alignTableCenter", self, state);
-            add_item(&align, &self.tr_text("右对齐"), "alignTableRight", self, state);
-            add_separator(&menu_box);
-            add_clip_item(&menu_box, &self.tr_text("剪切"), "cut", self, state);
-            add_clip_item(&menu_box, &self.tr_text("拷贝"), "copy", self, state);
-            add_clip_item(&menu_box, &self.tr_text("粘贴"), "paste", self, state);
-            add_separator(&menu_box);
-            add_item(&menu_box, &self.tr_text("删除表格"), "deleteTable", self, state);
-        } else if semantic == "mermaid" {
-            if read_only {
-                add_item(&menu_box, &self.tr_text("查看图表源码"), "viewMermaidSource", self, state);
-                add_clip_item(&menu_box, &self.tr_text("拷贝"), "copy", self, state);
-            } else {
-                add_item(&menu_box, &self.tr_text("编辑 Mermaid 源码"), "editMermaid", self, state);
-                add_clip_item(&menu_box, &self.tr_text("拷贝"), "copy", self, state);
-            }
-            add_item(&menu_box, &self.tr_text("重新渲染 Mermaid 图表"), "rerenderMermaid", self, state);
-            add_item(&menu_box, &self.tr_text("将图表另存为图片"), "saveMermaidAs", self, state);
-            if !read_only {
-                add_separator(&menu_box);
-                add_item(&menu_box, &self.tr_text("删除 Mermaid 图表"), "deleteMermaid", self, state);
-            }
-        } else if semantic == "image" {
-            // 顺序对齐 Windows ImageContextMenu:更换/标题/缩放/旋转/另存为 + 剪贴板。
-            add_item(&menu_box, &self.tr_text("更换图片…"), "changeImage", self, state);
-            add_item(&menu_box, &self.tr_text("编辑图片标题"), "editImageCaption", self, state);
-            let resize = add_submenu(&menu_box, &self.tr_text("调整图片大小"));
-            add_item(&resize, "50%", "resizeImage50", self, state);
-            add_item(&resize, "75%", "resizeImage75", self, state);
-            add_item(&resize, "90%", "resizeImage90", self, state);
-            add_item(&resize, "100%", "resizeImage100", self, state);
-            add_item(&menu_box, &self.tr_text("顺时针旋转图片"), "rotateImage", self, state);
-            add_item(&menu_box, &self.tr_text("将图片另存为…"), "saveImageAs", self, state);
-            add_separator(&menu_box);
-            add_clip_item(&menu_box, &self.tr_text("剪切"), "cut", self, state);
-            add_clip_item(&menu_box, &self.tr_text("拷贝"), "copy", self, state);
-            add_clip_item(&menu_box, &self.tr_text("粘贴"), "paste", self, state);
-        } else if semantic == "math" {
-            // 公式:编辑/编号(块级)/互转/删除。
-            add_item(&menu_box, &self.tr_text("编辑公式源码"), "editMath", self, state);
-            if math_block {
-                add_item(&menu_box, &self.tr_text("公式编号…"), "setMathNumber", self, state);
-            }
-            add_item(
-                &menu_box,
-                &self.tr_text(if math_block { "转为行内公式" } else { "转为块级公式" }),
-                "convertMath",
-                self,
-                state,
-            );
-            add_separator(&menu_box);
-            add_item(&menu_box, &self.tr_text("删除公式"), "deleteMath", self, state);
-        } else if semantic == "codeBlock" {
-            // 代码块:[撤销/重做] 声明代码语言 格式化 复制整段代码 | 转为正文 | 剪贴板/全选。
-            if !read_only {
-                add_item(&menu_box, &self.tr_text("撤销"), "undo", self, state);
-                add_item(&menu_box, &self.tr_text("重做"), "redo", self, state);
-                add_separator(&menu_box);
-            }
-            add_item(&menu_box, &self.tr_text("声明代码语言…"), "declareCodeLanguage", self, state);
-            let format_label = self.tr_text(if command_enabled("copy") {
-                "格式化选中行"
-            } else {
-                "格式化代码块"
-            });
-            add_item(&menu_box, &format_label, "formatCodeBlock", self, state);
-            add_item(&menu_box, &self.tr_text("复制整段代码"), "copyCodeBlock", self, state);
-            add_separator(&menu_box);
-            if !read_only {
-                add_item(&menu_box, &self.tr_text("转为正文"), "exitCode", self, state);
-                add_separator(&menu_box);
-            }
-            add_clip_item(&menu_box, &self.tr_text("剪切"), "cut", self, state);
-            add_clip_item(&menu_box, &self.tr_text("拷贝"), "copy", self, state);
-            add_clip_item(&menu_box, &self.tr_text("粘贴"), "paste", self, state);
-            add_clip_item(&menu_box, &self.tr_text("全选"), "selectAll", self, state);
-        } else if read_only {
-            add_clip_item(&menu_box, &self.tr_text("剪切"), "cut", self, state);
-            add_clip_item(&menu_box, &self.tr_text("拷贝"), "copy", self, state);
-            add_clip_item(&menu_box, &self.tr_text("粘贴"), "paste", self, state);
-        } else {
-            used_ordinary_layout = true;
-            // 普通段落(对齐 macOS 默认分支):整理行内代码/历史/剪贴板/插入/段落。
-            if command_enabled("normalizeInlineCode") {
-                add_item(&menu_box, &self.tr_text("整理行内代码"), "normalizeInlineCode", self, state);
-                add_separator(&menu_box);
-            }
-            add_item(&menu_box, &self.tr_text("撤销"), "undo", self, state);
-            add_item(&menu_box, &self.tr_text("重做"), "redo", self, state);
-            add_separator(&menu_box);
-            add_clip_item(&menu_box, &self.tr_text("剪切"), "cut", self, state);
-            add_clip_item(&menu_box, &self.tr_text("拷贝"), "copy", self, state);
-            add_clip_item(&menu_box, &self.tr_text("粘贴"), "paste", self, state);
-            add_clip_item(&menu_box, &self.tr_text("粘贴为纯文本"), "pastePlainText", self, state);
-            add_separator(&menu_box);
-            add_item(&menu_box, &self.tr_text("行内代码"), "toggleCode", self, state);
-            add_item(&menu_box, &self.tr_text("行内公式"), "insertMathInline", self, state);
-            add_item(&menu_box, &self.tr_text("插入超链接…"), "insertLink", self, state);
-            let images = add_submenu(&menu_box, &self.tr_text("插入图片"));
-            add_item(&images, &self.tr_text("插入本地图片…"), "insertImage", self, state);
-            let paragraph = add_submenu(&menu_box, &self.tr_text("段落"));
-            add_item(&paragraph, &self.tr_text("正文"), "setParagraph", self, state);
-            let headings = add_submenu(&paragraph, &self.tr_text("标题"));
-            add_item(&headings, &self.heading_label(1), "setHeading1", self, state);
-            add_item(&headings, &self.heading_label(2), "setHeading2", self, state);
-            add_item(&headings, &self.heading_label(3), "setHeading3", self, state);
-            add_item(&headings, &self.heading_label(4), "setHeading4", self, state);
-            add_item(&headings, &self.heading_label(5), "setHeading5", self, state);
-            add_item(&headings, &self.heading_label(6), "setHeading6", self, state);
-            add_item(&paragraph, &self.tr_text("引用"), "toggleBlockquote", self, state);
-            add_item(&paragraph, &self.tr_text("块级公式"), "insertMathBlock", self, state);
-            add_item(&paragraph, &self.tr_text("代码块"), "toggleCodeBlock", self, state);
-            add_item(&paragraph, &self.tr_text("水平线"), "insertHorizontalRule", self, state);
-            let alerts = add_submenu(&paragraph, &self.tr_text("提示框"));
-            add_item(&alerts, &self.tr_text("备注"), "insertAlertNote", self, state);
-            add_item(&alerts, &self.tr_text("提示"), "insertAlertTip", self, state);
-            add_item(&alerts, &self.tr_text("重要"), "insertAlertImportant", self, state);
-            add_item(&alerts, &self.tr_text("警告"), "insertAlertWarning", self, state);
-            add_item(&alerts, &self.tr_text("注意"), "insertAlertCaution", self, state);
-            let tables = add_submenu(&paragraph, &self.tr_text("表格"));
-            add_item(&tables, &self.tr_text("插入表格"), "insertTable", self, state);
-            let lists = add_submenu(&paragraph, &self.tr_text("列表"));
-            add_item(&lists, &self.tr_text("无序列表"), "toggleBulletList", self, state);
-            add_item(&lists, &self.tr_text("有序列表"), "toggleOrderedList", self, state);
-            add_item(&lists, &self.tr_text("任务列表"), "toggleTaskList", self, state);
-            add_separator(&lists);
-            add_item(&lists, &self.tr_text("增加列表缩进"), "indentListItem", self, state);
-            add_item(&lists, &self.tr_text("减少列表缩进"), "outdentListItem", self, state);
-            add_item(&paragraph, &self.tr_text("插入脚注"), "insertFootnote", self, state);
-            add_separator(&paragraph);
-            add_item(&paragraph, &self.tr_text("段前插入行"), "insertLineBefore", self, state);
-            add_item(&paragraph, &self.tr_text("段后插入行"), "insertLineAfter", self, state);
-            add_separator(&paragraph);
-            add_item(&paragraph, &self.tr_text("重复该段"), "duplicateParagraph", self, state);
-            add_item(&paragraph, &self.tr_text("删除该段"), "deleteParagraph", self, state);
-        }
-
-        // ---- 尾区(对齐 macOS):链接/脚注引用/取消提示块 ----
-        if link_href.is_some() {
-            add_separator(&menu_box);
-            add_item(&menu_box, &self.tr_text("打开链接"), "openLink", self, state);
-            add_item(&menu_box, &self.tr_text("复制链接地址"), "copyLinkAddress", self, state);
-            if !read_only {
-                add_item(&menu_box, &self.tr_text("编辑链接…"), "insertLink", self, state);
-                add_item(&menu_box, &self.tr_text("移除链接"), "removeLink", self, state);
-            }
-        }
-        if footnote_label.is_some() {
-            add_separator(&menu_box);
-            add_item(&menu_box, &self.tr_text("转到脚注正文"), "goToFootnoteDefinition", self, state);
-            if !read_only {
-                add_item(&menu_box, &self.tr_text("删除此引用"), "deleteFootnoteReference", self, state);
-            }
-        }
-        if command_enabled("cancelAlert") {
-            add_separator(&menu_box);
-            add_item(&menu_box, &self.tr_text("取消提示块"), "cancelAlert", self, state);
-        }
-        let _ = used_ordinary_layout;
+        // 剪贴板里有文本或图片才算有内容(GDK 只暴露 GType 列表)。
+        let clipboard_has_content = gtk::gdk::Display::default().is_some_and(|display| {
+            let types = display.clipboard().formats().types();
+            types.contains(&gtk::glib::Type::STRING) || types.contains(&gdk::Texture::static_type())
+        });
+        let entries = context_menu::build(&state.command_state.borrow(), &self.lang, clipboard_has_content, read_only);
 
         // 消息多播会让本函数在一次右键里被调用多次:弹新前关旧,只留一个。
-        if let Some(old) = self.active_context_popover.take() {
-            old.popdown();
-            old.unparent();
+        // 先从字段里取走再关:旧菜单的关闭回调只认「窗口记着的那个菜单」,
+        // 不会把内核正在进行的右键会话提前结束。
+        if let Some(old) = self.active_context_menu.take() {
+            old.close();
         }
-        let popover = gtk::Popover::new();
-        popover.set_has_arrow(false);
-        popover.set_pointing_to(Some(&rect));
-        popover.set_child(Some(&menu_box));
-        let popover_for_closed = popover.clone();
-        popover.connect_closed(move |popover| {
-            popover.unparent();
-            let _ = popover_for_closed;
+        let window = Rc::downgrade(self);
+        let on_command: Rc<dyn Fn(&str)> = Rc::new(move |command: &str| {
+            if let Some(window) = window.upgrade() {
+                window.dispatch_command(command);
+            }
         });
-        popover.set_parent(&self.window);
-        *self.active_context_popover.borrow_mut() = Some(popover.clone());
-        popover.popup();
+        let closed_state = state.clone();
+        let window = Rc::downgrade(self);
+        let on_closed: Rc<dyn Fn(&context_menu::OpenMenu)> = Rc::new(move |menu| {
+            let Some(window) = window.upgrade() else {
+                return;
+            };
+            let is_active =
+                window.active_context_menu.borrow().as_ref().is_some_and(|active| active.is_same(menu));
+            if !is_active {
+                return;
+            }
+            *window.active_context_menu.borrow_mut() = None;
+            // 菜单关了:告诉内核右键会话结束,它才会收掉页面内的快捷格式条并恢复
+            // 右键前保存的选区(对齐 macOS menuDidClose → endContextMenu)。
+            // 菜单命令先于这条到达内核,内核的命令路径已经把选区用在该用的地方。
+            let document_id = closed_state.document.borrow().document_id.clone();
+            closed_state.webview.post_to_editor(&HostMessage::command(
+                &document_id,
+                0,
+                serde_json::json!({ "command": "endContextMenu" }),
+            ));
+        });
+        let open = context_menu::present(state.webview.widget(), &entries, &rect, on_command, on_closed);
+        *self.active_context_menu.borrow_mut() = Some(open);
     }
 
     fn adjust_zoom(self: &Rc<Self>, state: &Rc<TabState>, delta_y: f64) {
@@ -3272,12 +2984,6 @@ impl AppWindow {
         }
     }
 
-fn popover_from_box(child: &gtk::Box) -> gtk::Popover {
-    let popover = gtk::Popover::new();
-    popover.set_child(Some(child));
-    popover
-}
-
     /// 链接打开:http(s)/mailto 走系统浏览器;相对路径按文档目录解析,
     /// Markdown/纯文本在工作区内打开为新标签,其余交给系统默认应用。
     fn open_link(self: &Rc<Self>, url: &str) {
@@ -3638,8 +3344,7 @@ fn popover_from_box(child: &gtk::Box) -> gtk::Popover {
                 // 右键菜单"打开链接":链接地址取自最近 commandState 缓存。
                 let href = self
                     .active_tab()
-                    .and_then(|state| state.last_editor_status.borrow().clone())
-                    .and_then(|payload| payload.get("linkHref").and_then(|v| v.as_str()).map(str::to_string));
+                    .and_then(|state| state.command_state.borrow().link_href().map(str::to_string));
                 if let Some(href) = href {
                     self.open_link(&href);
                 }

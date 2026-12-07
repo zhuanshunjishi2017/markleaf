@@ -26,6 +26,11 @@ impl Session {
         *self.outcome.borrow_mut() = Some(outcome);
         self.main_loop.quit();
     }
+
+    /// 场景是否已经结束(失败之后的后续步骤据此跳过)。
+    pub fn is_finished(&self) -> bool {
+        self.outcome.borrow().is_some()
+    }
 }
 
 /// 场景结束后自动清掉的临时目录。
@@ -71,6 +76,17 @@ pub fn eval_js(
 // 场景放在 probe/ 子目录:每个功能点一个文件。
 #[path = "probe/images.rs"]
 mod images;
+// 诊断场景:只打印不断言,取内核实际发出的状态载荷。
+#[path = "probe/state.rs"]
+mod state;
+// 右键菜单:ui::context_menu::present 的生命周期约定,与走真实窗口的闭环。
+#[path = "probe/menu_lifecycle.rs"]
+mod menu_lifecycle;
+#[path = "probe/menu.rs"]
+mod menu;
+// 场景共用的小工具。
+#[path = "probe/widgets.rs"]
+mod widgets;
 
 const DEADLINE_SECONDS: u64 = 120;
 
@@ -78,9 +94,19 @@ const DEADLINE_SECONDS: u64 = 120;
 type Scenario = (&'static str, fn(&Rc<Session>));
 
 fn main() {
+    // 配置、数据、缓存、状态目录都指到临时目录:走真实窗口的场景会按普通启动的流程读写设置。
+    let sandbox = Scratch::new("xdg");
+    for name in ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"] {
+        std::env::set_var(name, sandbox.path());
+    }
     // 默认只打警告;排错时用 RUST_LOG=markleaf=debug 看 scheme 的裁决。
     let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).try_init();
-    let scenarios: &[Scenario] = &[("images", images::run)];
+    let scenarios: &[Scenario] = &[
+        ("images", images::run),
+        ("lifecycle", menu_lifecycle::run),
+        ("menu", menu::run),
+        ("state", state::run),
+    ];
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("list") {
         for (name, _) in scenarios {

@@ -1,0 +1,550 @@
+{
+ "actions": {
+  "addColumnAfter": {
+   "checked": false,
+   "enabled": false
+  },
+  "addColumnBefore": {
+   "checked": false,
+   "enabled": false
+  },
+  "addRowAfter": {
+   "checked": false,
+   "enabled": false
+  },
+  "addRowBefore": {
+   "checked": false,
+   "enabled": false
+  },
+  "alignTableCenter": {
+   "checked": false,
+   "enabled": false
+  },
+  "alignTableLeft": {
+   "checked": false,
+   "enabled": false
+  },
+  "alignTableRight": {
+   "checked": false,
+   "enabled": false
+  },
+  "cancelAlert": {
+   "checked": false,
+   "enabled": false
+  },
+  "changeImage": {
+   "checked": false,
+   "enabled": false
+  },
+  "clearFootnoteReferences": {
+   "checked": false,
+   "enabled": false
+  },
+  "clearFormat": {
+   "checked": false,
+   "enabled": true
+  },
+  "convertMath": {
+   "checked": false,
+   "enabled": false
+  },
+  "copy": {
+   "checked": false,
+   "enabled": false
+  },
+  "copyCodeBlock": {
+   "checked": false,
+   "enabled": false
+  },
+  "copyHtml": {
+   "checked": false,
+   "enabled": false
+  },
+  "copyLinkAddress": {
+   "checked": false,
+   "enabled": false
+  },
+  "copyMarkdown": {
+   "checked": false,
+   "enabled": false
+  },
+  "copyPlainText": {
+   "checked": false,
+   "enabled": false
+  },
+  "cut": {
+   "checked": false,
+   "enabled": false
+  },
+  "deleteColumn": {
+   "checked": false,
+   "enabled": false
+  },
+  "deleteFootnote": {
+   "checked": false,
+   "enabled": false
+  },
+  "deleteFootnoteReference": {
+   "checked": false,
+   "enabled": false
+  },
+  "deleteMath": {
+   "checked": false,
+   "enabled": false
+  },
+  "deleteMermaid": {
+   "checked": false,
+   "enabled": false
+  },
+  "deleteParagraph": {
+   "checked": false,
+   "enabled": true
+  },
+  "deleteRow": {
+   "checked": false,
+   "enabled": false
+  },
+  "deleteSelection": {
+   "checked": false,
+   "enabled": false
+  },
+  "deleteTable": {
+   "checked": false,
+   "enabled": false
+  },
+  "demoteHeading": {
+   "checked": false,
+   "enabled": false
+  },
+  "distributeTableColumns": {
+   "checked": false,
+   "enabled": false
+  },
+  "duplicateParagraph": {
+   "checked": false,
+   "enabled": true
+  },
+  "editLink": {
+   "checked": false,
+   "enabled": false
+  },
+  "editMath": {
+   "checked": false,
+   "enabled": false
+  },
+  "editMermaid": {
+   "checked": false,
+   "enabled": false
+  },
+  "exitCode": {
+   "checked": false,
+   "enabled": false
+  },
+  "exportDocument": {
+   "checked": false,
+   "enabled": true
+  },
+  "exportSelection": {
+   "checked": false,
+   "enabled": true
+  },
+  "find": {
+   "checked": false,
+   "enabled": true
+  },
+  "findClose": {
+   "checked": false,
+   "enabled": true
+  },
+  "findNext": {
+   "checked": false,
+   "enabled": true
+  },
+  "findPrev": {
+   "checked": false,
+   "enabled": true
+  },
+  "findText": {
+   "checked": false,
+   "enabled": true
+  },
+  "fitTableContents": {
+   "checked": false,
+   "enabled": false
+  },
+  "formatCodeBlock": {
+   "checked": false,
+   "enabled": false
+  },
+  "formatPainter": {
+   "checked": false,
+   "enabled": true
+  },
+  "formatPainterApply": {
+   "checked": false,
+   "enabled": false
+  },
+  "formatPainterArm": {
+   "checked": false,
+   "enabled": true
+  },
+  "goToFootnoteDefinition": {
+   "checked": false,
+   "enabled": false
+  },
+  "goToFootnoteReference": {
+   "checked": false,
+   "enabled": false
+  },
+  "indentListItem": {
+   "checked": false,
+   "enabled": false
+  },
+  "insertAlertCaution": {
+   "checked": false,
+   "enabled": true
+  },
+  "insertAlertImportant": {
+   "checked": false,
+   "enabled": true
+  },
+  "insertAlertNote": {
+   "checked": false,
+   "enabled": true
+  },
+  "insertAlertTip": {
+   "checked": false,
+   "enabled": true
+  },
+  "insertAlertWarning": {
+   "checked": false,
+   "enabled": true
+  },
+  "insertCodeBlockWithLanguage": {
+   "checked": false,
+   "enabled": true
+  },
+  "insertFootnote": {
+   "checked": false,
+   "enabled": true
+  },
+  "insertHorizontalRule": {
+   "checked": false,
+   "enabled": true
+  },
+  "insertImage": {
+   "checked": false,
+   "enabled": true
+  },
+  "insertImages": {
+   "checked": false,
+   "enabled": true
+  },
+  "insertLineAfter": {
+   "checked": false,
+   "enabled": true
+  },
+  "insertLineBefore": {
+   "checked": false,
+   "enabled": true
+  },
+  "insertMathBlock": {
+   "checked": false,
+   "enabled": true
+  },
+  "insertMathInline": {
+   "checked": false,
+   "enabled": true
+  },
+  "insertMermaid": {
+   "checked": false,
+   "enabled": true
+  },
+  "insertTable": {
+   "checked": false,
+   "enabled": true
+  },
+  "normalizeInlineCode": {
+   "checked": false,
+   "enabled": false
+  },
+  "openLink": {
+   "checked": false,
+   "enabled": false
+  },
+  "outdentListItem": {
+   "checked": false,
+   "enabled": false
+  },
+  "paste": {
+   "checked": false,
+   "enabled": true
+  },
+  "pasteClipboard": {
+   "checked": false,
+   "enabled": true
+  },
+  "pasteHtml": {
+   "checked": false,
+   "enabled": true
+  },
+  "pasteMarkdown": {
+   "checked": false,
+   "enabled": true
+  },
+  "pastePlainText": {
+   "checked": false,
+   "enabled": true
+  },
+  "pasteText": {
+   "checked": false,
+   "enabled": true
+  },
+  "promoteHeading": {
+   "checked": false,
+   "enabled": false
+  },
+  "redo": {
+   "checked": false,
+   "enabled": false
+  },
+  "removeLink": {
+   "checked": false,
+   "enabled": false
+  },
+  "replace": {
+   "checked": false,
+   "enabled": true
+  },
+  "replaceAll": {
+   "checked": false,
+   "enabled": true
+  },
+  "replaceOne": {
+   "checked": false,
+   "enabled": true
+  },
+  "rerenderAllMermaid": {
+   "checked": false,
+   "enabled": true
+  },
+  "rerenderMermaid": {
+   "checked": false,
+   "enabled": false
+  },
+  "resetFootnoteLabel": {
+   "checked": false,
+   "enabled": false
+  },
+  "resetTableWidths": {
+   "checked": false,
+   "enabled": false
+  },
+  "resizeImage": {
+   "checked": false,
+   "enabled": false
+  },
+  "rotateImageClockwise": {
+   "checked": false,
+   "enabled": false
+  },
+  "saveImageAs": {
+   "checked": false,
+   "enabled": false
+  },
+  "saveMermaidAs": {
+   "checked": false,
+   "enabled": false
+  },
+  "selectAll": {
+   "checked": false,
+   "enabled": true
+  },
+  "setCodeBlockLanguage": {
+   "checked": false,
+   "enabled": false
+  },
+  "setCodeBlockLanguageAt": {
+   "checked": false,
+   "enabled": false
+  },
+  "setCodeHighlightVisible": {
+   "checked": false,
+   "enabled": true
+  },
+  "setEditorFocusMode": {
+   "checked": false,
+   "enabled": true
+  },
+  "setEditorTypewriterMode": {
+   "checked": false,
+   "enabled": true
+  },
+  "setHeading1": {
+   "checked": false,
+   "enabled": true
+  },
+  "setHeading2": {
+   "checked": false,
+   "enabled": true
+  },
+  "setHeading3": {
+   "checked": false,
+   "enabled": true
+  },
+  "setHeading4": {
+   "checked": false,
+   "enabled": true
+  },
+  "setHeading5": {
+   "checked": false,
+   "enabled": true
+  },
+  "setHeading6": {
+   "checked": false,
+   "enabled": true
+  },
+  "setImageCaption": {
+   "checked": false,
+   "enabled": false
+  },
+  "setLink": {
+   "checked": false,
+   "enabled": true
+  },
+  "setMathNumber": {
+   "checked": false,
+   "enabled": false
+  },
+  "setParagraph": {
+   "checked": true,
+   "enabled": true
+  },
+  "setTableCaption": {
+   "checked": false,
+   "enabled": false
+  },
+  "showFrontMatter": {
+   "checked": false,
+   "enabled": true
+  },
+  "toggleBlockquote": {
+   "checked": false,
+   "enabled": true
+  },
+  "toggleBold": {
+   "checked": false,
+   "enabled": true
+  },
+  "toggleBulletList": {
+   "checked": false,
+   "enabled": true
+  },
+  "toggleCode": {
+   "checked": false,
+   "enabled": true
+  },
+  "toggleCodeBlock": {
+   "checked": false,
+   "enabled": true
+  },
+  "toggleHighlight": {
+   "checked": false,
+   "enabled": true
+  },
+  "toggleItalic": {
+   "checked": false,
+   "enabled": true
+  },
+  "toggleOrderedList": {
+   "checked": false,
+   "enabled": true
+  },
+  "toggleSourceMode": {
+   "checked": false,
+   "enabled": true
+  },
+  "toggleStrike": {
+   "checked": false,
+   "enabled": true
+  },
+  "toggleTaskList": {
+   "checked": false,
+   "enabled": true
+  },
+  "toggleUnderline": {
+   "checked": false,
+   "enabled": true
+  },
+  "undo": {
+   "checked": false,
+   "enabled": true
+  },
+  "updateMath": {
+   "checked": false,
+   "enabled": false
+  },
+  "updateMermaid": {
+   "checked": false,
+   "enabled": false
+  },
+  "viewMathSource": {
+   "checked": false,
+   "enabled": false
+  },
+  "viewMermaidSource": {
+   "checked": false,
+   "enabled": false
+  }
+ },
+ "alertType": null,
+ "blockquote": false,
+ "bold": false,
+ "bulletList": false,
+ "canDeleteTableColumn": false,
+ "canDeleteTableRow": false,
+ "canRedo": false,
+ "canResizeTable": false,
+ "canSetAlert": true,
+ "canStartFormatPainter": true,
+ "canUndo": true,
+ "caption": null,
+ "code": false,
+ "codeBlock": false,
+ "codeBlockLanguage": null,
+ "codeBlockText": null,
+ "expandedSource": false,
+ "footnoteDefinitionLabel": null,
+ "footnoteReferenceLabel": null,
+ "formatPainterArmed": false,
+ "frontMatter": false,
+ "hasSelection": false,
+ "headingLevel": null,
+ "highlight": false,
+ "imageSelected": false,
+ "imageSource": null,
+ "inTable": false,
+ "italic": false,
+ "link": false,
+ "linkHref": null,
+ "mathBlock": false,
+ "mathInline": false,
+ "mathLatex": null,
+ "mathNumber": null,
+ "mermaid": false,
+ "mermaidCount": 1,
+ "mermaidRendered": false,
+ "mermaidSelected": false,
+ "mermaidSource": null,
+ "orderedList": false,
+ "paragraph": true,
+ "paragraphOperationAvailable": true,
+ "readOnly": false,
+ "selectionScope": "caret",
+ "semanticContext": "ordinaryBlock",
+ "sourceMode": false,
+ "strike": false,
+ "tableAlign": null,
+ "taskList": false,
+ "underline": false
+}

@@ -29,7 +29,7 @@ apps/linux/script/dev/container.sh build
 apps/linux/script/dev/container.sh test
 apps/linux/script/dev/container.sh clippy --workspace --all-targets -- -D warnings -A deprecated
 apps/linux/script/dev/container.sh smoke
-apps/linux/script/dev/container.sh probe images     # 按场景断言宿主行为
+apps/linux/script/dev/container.sh probe <场景名>    # 按场景断言宿主行为:`probe list` 列出全部
 # 3) 运行(容器内 xvfb;真机直接 cargo run)
 apps/linux/script/dev/container.sh run bash -c \
   'Xvfb :97 -screen 0 1024x768x24 & sleep 1; DISPLAY=:97 cargo run --bin markleaf'
@@ -66,6 +66,7 @@ cd apps/linux && cargo run --release --bin markleaf
 - [ ] 深浅色切换跟随系统
 - [ ] 打开文件夹工作区:树/搜索/大纲、外部改动自动刷新
 - [ ] 文档图片:相对路径与绝对路径的本地图片显示;引用工作区之外的图片、中文文件名、GIF/WebP;未命名文档里的相对路径图片不显示
+- [ ] 右键菜单:光标在图片/表格/代码块/公式/脚注/Mermaid 上时出现各自的条目,置灰与桌面端一致;点子菜单里的条目后整个菜单收起;菜单关闭后不必点回正文就能继续输入
 - [ ] 保存:GBK 文件按原编码写回、UTF-16 BOM 保留、冲突对话框
 - [ ] 崩溃恢复:kill -9 后重启恢复未保存内容
 - [ ] 导出窗口:三种格式切换、预览随选项更新、页数/张数正确;PDF 的纸张/方向/边距生效

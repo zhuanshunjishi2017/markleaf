@@ -2,6 +2,7 @@
 // JS 注入转义),历史导入路径(bridge::messages::*)由 messages.rs 兼容。
 pub mod command_payload;
 pub mod command_router;
+pub mod command_state;
 pub mod editor_bridge;
 pub mod messages;
 pub mod protocol;

@@ -234,11 +234,12 @@ fn path_or_ident(chars: &[char], at: usize) -> (String, usize) {
 
 /// 翻译助手:路径的最后一段是这些名字时,它的字符串实参就是翻译键。
 /// 除了 l10n 模块的取词函数,还包括几个在内部取译文的薄包装(ui/menus.rs 的
-/// command_item、ui/sidebar.rs 的 add_item、ui/window.rs 的 make_check):它们把
-/// 标签原样传下去,在函数体里经助手翻译。
-const HELPERS: [&str; 12] = [
+/// command_item、ui/sidebar.rs 的 add_item、ui/window.rs 的 make_check、
+/// ui/context_menu.rs 的 tr_item/tr_submenu):它们把标签原样传下去,在函数体里经助手翻译。
+/// 包装的名字要一看就是在取译文,免得同名的无关调用被误放行。
+const HELPERS: [&str; 14] = [
     "tr", "trf", "t", "tf", "tr_text", "tr_fmt", "label", "format_tr", "heading_label",
-    "command_item", "add_item", "make_check",
+    "command_item", "add_item", "make_check", "tr_item", "tr_submenu",
 ];
 
 /// 一个含 CJK 的字符串字面量在源码里的角色。
