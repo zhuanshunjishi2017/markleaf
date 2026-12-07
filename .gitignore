@@ -59,6 +59,7 @@ AGENTS.md
 .trae/
 .augment/
 .cline/
+.zcode/
 .open-repo/
 .github/copilot-instructions.md
 .github/.copilot*
