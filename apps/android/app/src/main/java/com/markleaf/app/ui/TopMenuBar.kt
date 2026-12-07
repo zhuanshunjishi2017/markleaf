@@ -3,12 +3,16 @@ package com.markleaf.app.ui
 import com.markleaf.app.L10n
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -16,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -29,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -86,6 +93,76 @@ data class QuickAction(
     val action: () -> Unit,
 )
 
+/** 标题在 SubcomposeLayout 里的槽位名（快捷操作各用自己的 id）。 */
+private const val TITLE_SLOT = "title"
+
+/** 文档切换过渡时标题行的下沉幅度：与编辑区同一份进度，幅度小——它只是几行字。 */
+private val TITLE_DRIFT = 8.dp
+
+/** 文档标题：未保存圆点 + 文档名 + 「只读」标记。
+ *
+ *  文档切换过渡期间（switchProgress > 0）整行随编辑区一起淡出、下沉，淡入时回位。
+ *  淡出与等待期间（titleHeld）继续显示旧文档的标题和标记——宿主在下发新文档的同一刻
+ *  就改了标题，跟着一起换的话，新文档的名字会随旧文档的内容一起淡出去。 */
+@Composable
+private fun DocumentTitle(
+    active: String,
+    dirty: Boolean,
+    readOnly: Boolean,
+    switchProgress: () -> Float,
+    titleHeld: () -> Boolean,
+) {
+    // 是否换新标题看 titleHeld，不看进度是否为 0：宿主改标题的那一刻动画还没开始、进度仍是 0
+    val settled by remember { derivedStateOf { !titleHeld() } }
+    var shown by remember { mutableStateOf(TitleState(active, dirty, readOnly)) }
+    if (settled) shown = TitleState(active, dirty, readOnly)
+    Row(
+        modifier = Modifier.graphicsLayer {
+            val progress = switchProgress()
+            alpha = 1f - progress
+            translationY = progress * TITLE_DRIFT.toPx()
+        },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = (if (shown.dirty) "● " else "") + shown.active,
+            modifier = Modifier
+                // 标题只占它需要的宽度；放不下时让位给紧随其后的「只读」标记，自己截断
+                .weight(1f, fill = false)
+                .padding(vertical = 12.dp),
+            style = MaterialTheme.typography.titleMedium,
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+        )
+        ReadOnlyBadge(visible = shown.readOnly)
+    }
+}
+
+private data class TitleState(val active: String, val dirty: Boolean, val readOnly: Boolean)
+
+/** 「只读」标记：文档名右侧的小号浅色标签，与桌面标题栏的状态标记同一用词。
+ *  出现时淡入并从标题一侧向右展开（标题同步让位），消失时反向收回。 */
+@Composable
+private fun RowScope.ReadOnlyBadge(visible: Boolean) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(150)) + expandHorizontally(tween(150), expandFrom = Alignment.Start),
+        exit = fadeOut(tween(150)) + shrinkHorizontally(tween(150), shrinkTowards = Alignment.Start),
+    ) {
+        Text(
+            text = L10n.t("只读"),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier
+                .padding(start = 8.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .padding(horizontal = 6.dp, vertical = 1.dp),
+        )
+    }
+}
+
 /** 顶栏 v2：行1 快捷操作（自定义候选池），行2 菜单栏（桌面 NativeMenuBuilder
  *  同构——文件/编辑/插入/格式/视图/更多），条目对齐桌面菜单同名命令。 */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
@@ -93,6 +170,9 @@ data class QuickAction(
 fun TopMenuBar(
     active: String,
     dirty: Boolean,
+    readOnly: Boolean,
+    switchProgress: () -> Float,
+    titleHeld: () -> Boolean,
     undoEnabled: Boolean,
     redoEnabled: Boolean,
     sections: List<TopMenuSection>,
@@ -111,16 +191,9 @@ fun TopMenuBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             TextButton(onClick = onOpenDrawer) { Text("☰") }
-            Text(
-                text = (if (dirty) "● " else "") + active,
-                modifier = Modifier.padding(vertical = 12.dp),
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-            )
-            // 快捷操作自定义（候选池见 EditorPrefs.QUICK_ACTION_POOL）：
-            // 用 SubcomposeLayout 逐项实测按钮宽度后从左截取放得下的最
-            // 大前缀并右贴容器边（容器=标题右侧至屏幕边的全部剩余宽度）
+            // 标题与快捷操作同在一个 SubcomposeLayout 里量（候选池见
+            // EditorPrefs.QUICK_ACTION_POOL）：先逐项实测按钮宽度，再定
+            // 标题最多能用多宽，余下的从左截取放得下的最大前缀并右贴容器边
             // ——不依赖估算（M3 触达最小尺寸等隐藏开销会让估宽失真），
             // 数量随设备宽度自适应（平板/大屏可容纳全部候选）。下限 2；
             // 超出容量的已选项不渲染（不丢用户选择，如文档标题过长挤占
@@ -139,6 +212,7 @@ fun TopMenuBar(
                     // = 文本 + 8dp 内边距；条目间另加 10dp 间距（触达区域
                     // 分离、视觉更宽松），容量计算把间距一并计入。
                     val itemGap = 10.dp.roundToPx()
+                    val titleGap = 4.dp.roundToPx()
                     val content: @Composable androidx.compose.foundation.layout.RowScope.(com.markleaf.app.ui.QuickAction) -> Unit = { qa ->
                         Text(
                             text = qa.label,
@@ -155,11 +229,37 @@ fun TopMenuBar(
                         subcompose(qa.id) { androidx.compose.foundation.layout.Row { content(qa) } }
                             .map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
                     }
+                    // 标题让位的底线：至少给前两个快捷操作（下限 2）留出位置，标题再长也
+                    // 在这个上限内截断。「只读」标记排在标题后面，跟标题一起保住——
+                    // 此前标题不限宽，文件名一长就把快捷操作挤出屏幕
+                    val reserve = titleGap + if (rows.size >= 2) {
+                        rows[0].maxOf { it.width } + rows[1].maxOf { it.width } + itemGap
+                    } else {
+                        0
+                    }
+                    val title = subcompose(TITLE_SLOT) {
+                        DocumentTitle(
+                            active = active,
+                            dirty = dirty,
+                            readOnly = readOnly,
+                            switchProgress = switchProgress,
+                            titleHeld = titleHeld,
+                        )
+                    }.map {
+                        it.measure(
+                            constraints.copy(
+                                minWidth = 0,
+                                maxWidth = (constraints.maxWidth - reserve).coerceAtLeast(0),
+                                minHeight = 0,
+                            ),
+                        )
+                    }
+                    val actionsWidth = (constraints.maxWidth - title.maxOf { it.width } - titleGap).coerceAtLeast(0)
                     var used = 0
                     var count = 0
                     for (row in rows) {
                         val w = row.maxOf { it.width } + if (count > 0) itemGap else 0
-                        if (count >= quickActions.size || used + w > constraints.maxWidth) break
+                        if (count >= quickActions.size || used + w > actionsWidth) break
                         used += w
                         count++
                     }
@@ -169,14 +269,18 @@ fun TopMenuBar(
                     // （此前「取消勾选全部」崩溃的根源）。
                     count = count.coerceIn(minOf(2, quickActions.size), quickActions.size)
                     val chosen = rows.take(count)
-                    val height = chosen.maxOfOrNull { it.maxOf { p -> p.height } } ?: 0
+                    val actionsHeight = chosen.maxOfOrNull { it.maxOf { p -> p.height } } ?: 0
+                    val titleHeight = title.maxOf { it.height }
+                    val height = maxOf(titleHeight, actionsHeight)
                     layout(constraints.maxWidth, height) {
-                        // 右贴边：从右往左逆序排布，条目间留 itemGap
+                        // 标题贴左，快捷操作右贴边（从右往左逆序排布，条目间留 itemGap）；
+                        // 两者各自在行内垂直居中
+                        title.forEach { it.placeRelative(x = 0, y = (height - it.height) / 2) }
                         var x = constraints.maxWidth
                         chosen.reversed().forEachIndexed { index, row ->
                             val p = row.first()
                             x -= p.width
-                            p.placeRelative(x = x, y = 0)
+                            p.placeRelative(x = x, y = (height - p.height) / 2)
                             if (index < chosen.size - 1) x -= itemGap
                         }
                     }

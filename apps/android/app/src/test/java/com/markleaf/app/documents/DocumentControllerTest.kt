@@ -15,10 +15,13 @@ class DocumentControllerTest {
     /** 内存 DocumentSource：可控内容与故障注入。 */
     private class FakeSource : DocumentSource {
         val files = mutableMapOf<String, Pair<ByteArray, Long>>() // name -> (bytes, lastWriteSerial)
+        val displayNames = mutableMapOf<String, String>() // uri -> 文档提供方报告的显示名
         var readFailure: Exception? = null
         private var writeSerial = 0L
 
         override suspend fun listChildren(folder: DocumentRef): List<DocumentEntry> = emptyList()
+
+        override suspend fun displayName(ref: DocumentRef): String? = displayNames[(ref as DocumentRef.Saf).uri]
 
         override suspend fun read(ref: DocumentRef): DocumentBytes {
             readFailure?.let { throw it }
@@ -96,6 +99,30 @@ class DocumentControllerTest {
 
         assertEquals(DocumentController.SaveResult.ReadOnly, result)
         assertEquals("只读内容", String(source.files.getValue("fake://locked.md").first, Charsets.UTF_8))
+    }
+
+    @Test
+    fun `open takes the display name the source reports`() = runTest {
+        // 「下载」根目录的 URI 末段是不透明编号（msf%3A48）：文件名只能问文档提供方
+        val uri = "content://com.android.providers.downloads.documents/document/msf%3A48"
+        val source = FakeSource()
+        source.files[uri] = Pair("下载目录里的笔记".toByteArray(Charsets.UTF_8), 0)
+        source.displayNames[uri] = "笔记.md"
+
+        val opened = DocumentController(source, {}, EditorSessionState()).open(DocumentRef.Saf(uri))
+
+        assertEquals("笔记.md", (opened as DocumentController.OpenResult.Loaded).name)
+    }
+
+    @Test
+    fun `open derives the name from the URI when the source reports none`() = runTest {
+        val uri = "content://com.android.externalstorage.documents/document/primary%3ADocs%2Fnotes.md"
+        val source = FakeSource()
+        source.files[uri] = Pair("笔记".toByteArray(Charsets.UTF_8), 0)
+
+        val opened = DocumentController(source, {}, EditorSessionState()).open(DocumentRef.Saf(uri))
+
+        assertEquals("notes.md", (opened as DocumentController.OpenResult.Loaded).name)
     }
 
     @Test

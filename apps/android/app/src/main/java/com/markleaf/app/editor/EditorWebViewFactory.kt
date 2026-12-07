@@ -81,6 +81,21 @@ object EditorWebViewFactory {
                             serveImage(resolver.resolve(path, documentDir()), path)
                         }
                     }
+                    // 已安装的可选字体：应用私有目录供流（@font-face 的 src，
+                    // 见 optionalFontFaces）。只认清单内的文件名。
+                    url.path?.startsWith(com.markleaf.app.fonts.FONT_URL_PREFIX) == true -> {
+                        val segments = url.path!!.removePrefix(com.markleaf.app.fonts.FONT_URL_PREFIX).split('/')
+                        val file = if (segments.size == 2) {
+                            com.markleaf.app.fonts.resolveInstalledFont(context, segments[0], segments[1])
+                        } else {
+                            null
+                        }
+                        if (file == null || !file.isFile) {
+                            plainNotFound()
+                        } else {
+                            WebResourceResponse("font/ttf", null, file.inputStream())
+                        }
+                    }
                     else -> null
                 }
             }

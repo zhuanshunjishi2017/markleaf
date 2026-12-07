@@ -6,6 +6,12 @@ on:
       - 'apps/android/**'
       - 'packages/editor-web/**'
       - 'packages/editor-core/**'
+      # sync-editor-assets 从这两个目录取内容进 APK：样式、示例文档
+      - 'packages/styles/**'
+      - 'apps/macos/Samples/**'
+      # 可选字体的字体包清单和测试样本是 macOS、Windows、安卓共用的，安卓的单测直接读
+      - 'packages/optional-fonts/**'
+      - 'tests/fixtures/optional-fonts/**'
       - '.github/workflows/android.yml'
   pull_request:
     paths:

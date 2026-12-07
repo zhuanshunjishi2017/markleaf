@@ -62,6 +62,10 @@ class SafDocumentSource(private val context: Context) : DocumentSource {
         DocumentBytes(bytes = bytes, encoding = DocumentCodings.detect(bytes))
     }
 
+    override suspend fun displayName(ref: DocumentRef): String? = withContext(Dispatchers.IO) {
+        lookupDisplayName(contentResolver, ref.requireSaf().parsedUri)
+    }
+
     override suspend fun write(ref: DocumentRef, bytes: ByteArray): Unit = withContext(Dispatchers.IO) {
         val uri = ref.requireSaf().parsedUri
         contentResolver.openOutputStream(uri, "wt")?.use { output ->
@@ -167,6 +171,16 @@ class SafDocumentSource(private val context: Context) : DocumentSource {
                 android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             context.contentResolver.takePersistableUriPermission(treeUri, flags)
         }
+
+        /** 文档的显示名，问文档提供方；查不到返回 null。
+         *
+         *  文件名不能从 URI 末段推断：那一段是 documentId，「内部存储」的 ID 是路径
+         *  （primary%3ADocs%2F笔记.md），「下载」根目录的 ID 却是不透明的编号（msf:48），
+         *  推断出来的是编号而不是文件名。 */
+        fun lookupDisplayName(resolver: android.content.ContentResolver, uri: Uri): String? = runCatching {
+            resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+        }.getOrNull()?.takeIf { it.isNotBlank() }
     }
 }
 

@@ -44,6 +44,8 @@ import androidx.compose.ui.unit.dp
 fun PreferencesScreen(
     prefs: EditorPrefs,
     styleIds: List<Pair<String, String>>,
+    // 排版样式名 → 该样式缺少的字体包（未安装或不完整）；非空时样式旁标「缺字体」
+    missingFontPacks: Map<String, List<String>>,
     colorThemes: List<StyleAssets.ColorTheme>,
     activeColorThemeId: String,
     onChange: (EditorPrefs) -> Unit,
@@ -165,6 +167,12 @@ fun PreferencesScreen(
                     label = L10n.t("排版样式"),
                     options = styleIds.map { L10n.t(it.second) },
                     selected = L10n.t(styleIds.firstOrNull { it.first == prefs.styleId }?.second ?: ""),
+                    // 按样式 ID 查缺失的包：选项是本地化后的样式名，与 ID 一一对应
+                    notes = buildMap {
+                        styleIds.forEach { (id, name) ->
+                            if (!missingFontPacks[id].isNullOrEmpty()) put(L10n.t(name), L10n.t("缺字体"))
+                        }
+                    },
                     onSelect = { display ->
                         styleIds.firstOrNull { L10n.t(it.second) == display }
                             ?.let { onChange(prefs.copy(styleId = it.first)) }
@@ -221,6 +229,14 @@ fun PreferencesScreen(
                             .firstOrNull { it.second == display }
                             ?.let { onChange(prefs.copy(displayLanguage = it.first)) }
                     },
+                )
+
+                // 对齐桌面通用页的「自动检查更新」：开启时启动后静默检查一次
+                GroupHeader(L10n.t("更新"))
+                SwitchRow(
+                    label = L10n.t("自动检查更新"),
+                    checked = prefs.autoCheckForUpdates,
+                    onChange = { onChange(prefs.copy(autoCheckForUpdates = it)) },
                 )
 
                 // ===== 通用（顶栏快捷操作自定义）=====
@@ -329,7 +345,9 @@ fun PreferencesScreen(
                                     ?.let { onChange(prefs.copy(cjkLanguage = it.first)) }
                             }
                             SwitchRow(L10n.t("中西文之间自动加空格"), prefs.cjkSpacing) { onChange(prefs.copy(cjkSpacing = it)) }
-                            SwitchRow(L10n.t("西文两端对齐"), prefs.adaptiveJustification) { onChange(prefs.copy(adaptiveJustification = it)) }
+                            // 与桌面同一个设置（前端 visualAdaptiveJustification），名称也沿用桌面的：
+                            // 它调整的是整段的断行和间距，中英混排、长网址都在内，不只是西文
+                            SwitchRow(L10n.t("自适应两端对齐"), prefs.adaptiveJustification) { onChange(prefs.copy(adaptiveJustification = it)) }
                             SwitchRow(L10n.t("允许调整表格列宽"), prefs.tableColumnResize) { onChange(prefs.copy(tableColumnResize = it)) }
                             SwitchRow(L10n.t("显示段落块手柄"), prefs.blockHandle) { onChange(prefs.copy(blockHandle = it)) }
                         }
@@ -561,6 +579,7 @@ private fun ChipRow(
     options: List<String>,
     selected: String,
     enabled: Boolean = true,
+    notes: Map<String, String> = emptyMap(),
     onSelect: (String) -> Unit,
 ) {
     val compact = LocalConfiguration.current.screenWidthDp < 600
@@ -576,7 +595,20 @@ private fun ChipRow(
                     selected = option == selected,
                     onClick = { onSelect(option) },
                     enabled = enabled,
-                    label = { Text(option, style = MaterialTheme.typography.labelMedium) },
+                    label = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(option, style = MaterialTheme.typography.labelMedium)
+                            // 选项旁的提示（如排版样式的「缺字体」），对齐桌面样式行的橙色徽标
+                            notes[option]?.let { note ->
+                                Text(
+                                    note,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.tertiary,
+                                    modifier = Modifier.padding(start = 4.dp),
+                                )
+                            }
+                        }
+                    },
                 )
             }
         }
@@ -660,25 +692,4 @@ private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
         Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
         Switch(checked = checked, onCheckedChange = onChange)
     }
-}
-
-/** 关于对话框（对齐桌面 App 菜单「关于 MarkLeaf」）。 */
-@Composable
-fun AboutDialog(version: String, onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(L10n.t("关于 MarkLeaf")) },
-        text = {
-            Column {
-                Text("MarkLeaf Android", style = MaterialTheme.typography.bodyLarge)
-                Text(
-                    "版本 $version",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(L10n.t("关闭")) } },
-    )
 }

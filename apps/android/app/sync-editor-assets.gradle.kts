@@ -11,6 +11,11 @@ val stylesDir = layout.projectDirectory
 
 // 配置期解析出的 File，供执行期使用（兼容配置缓存，不捕获脚本对象）。
 val assetsDirProvider = editorAssetsDir.map { it.asFile }
+// 帮助文档里只有示例文档与桌面共用同一份源文件（apps/macos/Samples 的 12 篇），
+// 落在 editor/help/ 下（与 editor/styles/ 同级）。欢迎文档和更新内容是安卓专属的，
+// 在 src/main/assets/editor/help 下：更新内容不拷桌面的——桌面的条目是各自的
+// 窗口、菜单和快捷键，与安卓对不上，安卓从 1.7.9 首发起只记自己的变化。
+val samplesDir = layout.projectDirectory.dir("../../../apps/macos/Samples")
 
 val syncEditorAssets by tasks.registering(Sync::class) {
     group = "markleaf"
@@ -31,14 +36,23 @@ val syncEditorAssets by tasks.registering(Sync::class) {
     }
     into(editorAssetsDir)
 
-    // 文档主题样式：base.css（排版基础）+ 全部颜色主题 + 常用排版样式。
+    // 文档主题样式：base.css（排版基础）+ 全部颜色主题 + 排版样式。
     // 宿主 applyStyles 载荷需要它们定义 --theme-*/--ml-* 变量；
     // 颜色主题与排版样式列表见 StyleAssets（首选项页可选）。
+    // print.css 本身不在可选列表里，但 latex / retro-print 都 @depends 它，
+    // 前端 resolveTypographyStyle 沿 dependsOn 回溯时需要它在目录中。
     from(stylesDir) {
         include("base.css")
         include("colors-*.css")
         include("serif.css", "sans.css", "minimal.css", "notebook.css", "magazine.css")
+        include("latex.css", "retro-print.css", "print.css")
         into("styles")
+    }
+    // 「更多」菜单的示例文档，读取见 HelpResources；只有简体中文一份，与桌面一致。
+    // （欢迎文档和更新内容不在这里同步，见上方 samplesDir 处的说明。）
+    from(samplesDir) {
+        include("*.md")
+        into("help/samples")
     }
 }
 

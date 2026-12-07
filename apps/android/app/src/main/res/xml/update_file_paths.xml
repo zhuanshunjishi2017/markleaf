@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 检查更新专用：系统安装器只能读到 updates/ 这一个子目录里的安装包。
+     不暴露整个 cache/files 目录。 -->
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <cache-path name="updates" path="updates/" />
+</paths>

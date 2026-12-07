@@ -49,6 +49,9 @@ sealed interface HostMessage {
             val sourceSelection: JsonElement? = null,
             val scrollTop: Double? = null,
             val readingAnchor: JsonElement? = null,
+            /** 前端默认恢复上一次的视图状态（滚动位置、选区）。换一篇文档时应传
+             *  false，否则新文档停在上一篇的滚动位置。缺省 null 时不输出该字段。 */
+            val restoreViewState: Boolean? = null,
         )
     }
 

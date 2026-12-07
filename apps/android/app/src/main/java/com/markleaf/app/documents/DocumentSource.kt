@@ -58,6 +58,10 @@ interface DocumentSource {
     suspend fun delete(ref: DocumentRef)
     suspend fun createDocument(folder: DocumentRef, name: String): DocumentRef
     suspend fun createFolder(folder: DocumentRef, name: String): DocumentRef
+
+    /** 文档的显示名：问文档提供方。来源给不出（或不支持）时返回 null，
+     *  由调用方退回从引用推断。 */
+    suspend fun displayName(ref: DocumentRef): String? = null
 }
 
 /**

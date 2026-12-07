@@ -108,13 +108,14 @@ class DocumentController(
         currentReadOnly = readOnly
         currentNewline = if (markdown.contains("\r\n")) "CRLF" else "LF"
         currentDocumentId = documentId
-        // 显示名：SAF document uri 末段是百分号编码的 documentId
-        // （primary%3AMusic%2F未命名.md），解码后取最后一段作文件名
+        // 显示名先问文档提供方。「下载」根目录的 documentId 是不透明编号（msf:48），
+        // 从 URI 推断只会得到编号。提供方给不出时才退回推断：SAF document uri 末段是
+        // 百分号编码的 documentId（primary%3AMusic%2F未命名.md），解码后取最后一段
         val rawName = ref.uri.substringAfterLast('/')
-        val decodedName = runCatching { java.net.URLDecoder.decode(rawName, "UTF-8") }
+        val derivedName = runCatching { java.net.URLDecoder.decode(rawName, "UTF-8") }
             .getOrDefault(rawName)
             .substringAfterLast('/')
-        OpenResult.Loaded(documentId, documentBytes.encoding, decodedName)
+        OpenResult.Loaded(documentId, documentBytes.encoding, source.displayName(ref) ?: derivedName)
     } catch (exception: SecurityException) {
         OpenResult.PermissionLost
     } catch (exception: Exception) {

@@ -76,6 +76,10 @@ data class EditorPrefs(
     val statusBarModeToggle: Boolean = true,
     val statusBarZoom: Boolean = true,
     val statusBarWordCount: Boolean = true,
+    // 桌面通用页「更新」：启动后自动检查（默认开，对齐桌面 autoCheckForUpdates）
+    val autoCheckForUpdates: Boolean = true,
+    // 用户点过「跳过此版本」的版本号；只对自动检查生效，手动检查不受影响
+    val skippedUpdateVersion: String = "",
 ) {
     fun save(sp: SharedPreferences) {
         sp.edit()
@@ -129,6 +133,8 @@ data class EditorPrefs(
             .putBoolean(PREF_STATUS_BAR_MODE_TOGGLE, statusBarModeToggle)
             .putBoolean(PREF_STATUS_BAR_ZOOM, statusBarZoom)
             .putBoolean(PREF_STATUS_BAR_WORD_COUNT, statusBarWordCount)
+            .putBoolean(PREF_AUTO_CHECK_UPDATES, autoCheckForUpdates)
+            .putString(PREF_SKIPPED_UPDATE_VERSION, skippedUpdateVersion)
             .apply()
     }
 
@@ -187,6 +193,8 @@ data class EditorPrefs(
         private const val PREF_STATUS_BAR_MODE_TOGGLE = "statusBarModeToggle"
         private const val PREF_STATUS_BAR_ZOOM = "statusBarZoom"
         private const val PREF_STATUS_BAR_WORD_COUNT = "statusBarWordCount"
+        private const val PREF_AUTO_CHECK_UPDATES = "autoCheckForUpdates"
+        private const val PREF_SKIPPED_UPDATE_VERSION = "skippedUpdateVersion"
 
         /** 可选编码（与桌面 DocumentEncodingPolicy 同名同序）。 */
         val ENCODING_CHOICES = listOf(
@@ -309,7 +317,9 @@ data class EditorPrefs(
             sourceFontSize = sp.getInt(PREF_SOURCE_FONT_SIZE, 14).coerceIn(12, 20),
             sourceFontFamily = sp.getString(PREF_SOURCE_FONT_FAMILY, "monospace") ?: "monospace",
             cjkLanguage = sp.getString(PREF_CJK_LANGUAGE, "zh-Hans") ?: "zh-Hans",
-            adaptiveJustification = sp.getBoolean(PREF_ADAPTIVE_JUSTIFICATION, true),
+            // 缺省与桌面一致（macOS、Windows 都默认关闭，见上方字段处的说明）。安卓 1.7.9
+            // 这里是 true：从没动过开关的用户升级后段落断行会变一次，更新内容里有交代
+            adaptiveJustification = sp.getBoolean(PREF_ADAPTIVE_JUSTIFICATION, false),
             codeHighlight = sp.getBoolean(PREF_CODE_HIGHLIGHT, true),
             blockHandle = sp.getBoolean(PREF_BLOCK_HANDLE, true),
             sourceIndent = sp.getInt(PREF_SOURCE_INDENT, 2).coerceIn(1, 8),
@@ -347,6 +357,8 @@ data class EditorPrefs(
             statusBarModeToggle = sp.getBoolean(PREF_STATUS_BAR_MODE_TOGGLE, true),
             statusBarZoom = sp.getBoolean(PREF_STATUS_BAR_ZOOM, true),
             statusBarWordCount = sp.getBoolean(PREF_STATUS_BAR_WORD_COUNT, true),
+            autoCheckForUpdates = sp.getBoolean(PREF_AUTO_CHECK_UPDATES, true),
+            skippedUpdateVersion = sp.getString(PREF_SKIPPED_UPDATE_VERSION, "").orEmpty(),
         )
     }
 }

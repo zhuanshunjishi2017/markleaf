@@ -51,6 +51,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.platform.LocalConfiguration
@@ -68,8 +69,10 @@ import com.markleaf.app.documents.AssetResolver
 import com.markleaf.app.documents.DocumentCodings
 import com.markleaf.app.documents.DocumentController
 import com.markleaf.app.documents.DocumentEntry
+import com.markleaf.app.documents.DocumentSwitchPolicy
 import com.markleaf.app.documents.DocumentRef
 import com.markleaf.app.documents.EncodingInfo
+import com.markleaf.app.documents.HelpResources
 import com.markleaf.app.documents.RecoveryStore
 import com.markleaf.app.documents.SafDocumentSource
 import com.markleaf.app.documents.SafDocumentPath
@@ -78,6 +81,14 @@ import com.markleaf.app.documents.isMarkdownName
 import com.markleaf.app.documents.parsedUri
 import com.markleaf.app.editor.EditorWebViewFactory
 import com.markleaf.app.editor.StyleAssets
+import com.markleaf.app.fonts.optionalFontFaces
+import com.markleaf.app.ui.UpdateAction
+import com.markleaf.app.ui.UpdateDialog
+import com.markleaf.app.ui.UpdateUi
+import com.markleaf.app.updates.Release
+import com.markleaf.app.updates.UpdateCheckService
+import com.markleaf.app.updates.UpdateInstaller
+import com.markleaf.app.updates.UpdatePolicy
 import com.markleaf.app.export.ExportController
 import com.markleaf.app.export.ExportFormat
 import com.markleaf.app.export.ExportDialog
@@ -87,6 +98,7 @@ import com.markleaf.app.export.PdfExporter
 import com.markleaf.app.export.loadExportDocument
 import com.markleaf.app.export.evaluateExportScript
 import com.markleaf.app.ui.OutlineItem
+import com.markleaf.app.ui.SelectionToolbarPolicy
 import com.markleaf.app.ui.ThemeSelectionPolicy
 import com.markleaf.app.ui.TopMenuBar
 import com.markleaf.app.ui.TopMenuEntry
@@ -166,6 +178,17 @@ class MainActivity : ComponentActivity() {
         }
     }
     private val showCloseConfirm = mutableStateOf(false)
+    // 「更多」菜单的帮助文档（欢迎 / 更新内容 / 示例文档）是内存文档，打开即替换
+    // 当前文档。当前文档有未保存的修改时先确认：被搁置的打开动作存在这里，
+    // 用户选择「不保存」后执行。桌面上这些文档各开一个标签，无此问题。
+    private val showReplaceConfirm = mutableStateOf(false)
+    private var pendingReplace: (() -> Unit)? = null
+    // 用户选「不保存」替换文档时写下的恢复快照：本次运行内不自动弹出「发现未保存的
+    // 修改」（用户刚做的决定不该被立刻推翻），仍可在「恢复未保存的文档…」里主动找回。
+    private val quietlyKeptRecoveryIds = mutableSetOf<String>()
+    private val showOptionalFonts = mutableStateOf(false)
+    // 可选字体的安装状态变过（装/卸）后自增：首选项里排版样式的「缺字体」提示据此重算
+    private val optionalFontsRevision = mutableStateOf(0)
     // 侧栏新建文件但未打开工作区：对齐桌面（桌面侧栏无工作区时只提供
     // 「打开文件夹」入口），弹窗引导用户先打开工作区文件夹。
     private val showNeedWorkspaceDialog = mutableStateOf(false)
@@ -205,6 +228,18 @@ class MainActivity : ComponentActivity() {
     }
     private val androidReadOnly = mutableStateOf(false)
     private var pendingReadOnlyOpen = false
+    /** 文档切换过渡的进度：0 = 文档在位，1 = 完全让位（透明并略微下沉）。
+     *  顶栏标题行与编辑区共用，由 postToEditor 驱动，时序见 DocumentSwitchPolicy。 */
+    private val documentSwitchProgress = androidx.compose.animation.core.Animatable(0f)
+    private val documentSwitch = DocumentSwitchPolicy()
+    /** 每开始一轮淡出加一；界面层的 LaunchedEffect 以它为键，重新跑一段过渡。 */
+    private val documentSwitchRun = mutableStateOf(0)
+    /** 淡出与等待期间为 true：标题行继续显示旧文档的标题和标记，淡入开始时才换成新文档的。
+     *  必须在下发载入的同一个主线程回合里置位——宿主紧接着就会改标题，等动画进度离开 0 就晚了。 */
+    private val documentSwitchTitleHeld = mutableStateOf(false)
+    /** 「等待」阶段用来接前端 documentLoaded 回执的信号。 */
+    private var documentSwitchLoaded: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+    private var visualStateRequestId = 0L
     private val saveAsLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("text/markdown"),
     ) { uri ->
@@ -217,7 +252,9 @@ class MainActivity : ComponentActivity() {
                 controller?.adoptRef(ref)
                 ref
             }.onSuccess { savedRef ->
-                activeTitle.value = Uri.parse(savedRef.uri).lastPathSegment?.substringAfterLast("%2F") ?: L10n.t("未命名")
+                // 文件名问文档提供方；给不出才从 URI 末段推断（「下载」根目录的 ID 是编号，推断不出）
+                activeTitle.value = queryDisplayName(savedRef.parsedUri)
+                    ?: Uri.parse(savedRef.uri).lastPathSegment?.substringAfterLast("%2F") ?: L10n.t("未命名")
                 dirty.value = false
                 androidReadOnly.value = false
                 showToast(L10n.f("已另存为 %s", activeTitle.value))
@@ -266,7 +303,6 @@ class MainActivity : ComponentActivity() {
     private val findCurrentCount = mutableStateOf(0)
     private val findTotalCount = mutableStateOf(0)
     private val findFocusRequester = androidx.compose.ui.focus.FocusRequester()
-    private var welcomeDocumentId = WELCOME_DOCUMENT_ID
     private var lastKnownMarkdown = ""
     private var pendingSnapshot: kotlinx.coroutines.CompletableDeferred<EditorMessage.Snapshot.SnapshotPayload>? = null
     private val pendingExportHtml = mutableMapOf<String, kotlinx.coroutines.CompletableDeferred<String>>()
@@ -345,6 +381,26 @@ SafDocumentSource.takePersistablePermission(this, uri)
         }
     }
 
+    // 「检查更新」：用户在系统设置里授权「允许安装未知应用」后返回，继续安装
+    private val installPermissionLauncher = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
+    ) {
+        val apk = pendingInstallApk
+        pendingInstallApk = null
+        if (apk != null) {
+            if (UpdateInstaller.installPermissionGranted(this)) {
+                UpdateInstaller.install(this, apk)
+            } else {
+                showToast(L10n.t("无法下载更新"))
+                updateUi.value = UpdateUi.Idle
+            }
+        }
+    }
+    private var pendingInstallApk: java.io.File? = null
+    private val updateUi = mutableStateOf<UpdateUi>(UpdateUi.Idle)
+    private val updateService = UpdateCheckService()
+    private var updateJob: kotlinx.coroutines.Job? = null
+
     @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -400,6 +456,9 @@ SafDocumentSource.takePersistablePermission(this, uri)
                 enableEdgeToEdge()
                 if (editorReadyState.value) applyStyles()
             }
+            // 文档切换过渡：每开始一轮淡出（documentSwitchRun 加一）重跑一段
+            // 淡出 → 下发新文档 → 淡入；上一段没跑完时从当前进度接着走。
+            LaunchedEffect(documentSwitchRun.value) { animateDocumentSwitch() }
             MaterialTheme(
                 colorScheme = if (systemDark) androidx.compose.material3.darkColorScheme()
                 else androidx.compose.material3.lightColorScheme(),
@@ -474,6 +533,9 @@ SafDocumentSource.takePersistablePermission(this, uri)
                             TopMenuBar(
                                 active = activeTitle.value,
                                 dirty = dirty.value,
+                                readOnly = androidReadOnly.value,
+                                switchProgress = { documentSwitchProgress.value },
+                                titleHeld = { documentSwitchTitleHeld.value },
                                 undoEnabled = editorActions.value["undo"]?.first == true,
                                 redoEnabled = editorActions.value["redo"]?.first == true,
                                 sections = topMenuSections(
@@ -501,6 +563,7 @@ SafDocumentSource.takePersistablePermission(this, uri)
                             }
                             EditorContainer(
                                 activeWebView = activeWebViewState.value,
+                                switchProgress = { documentSwitchProgress.value },
                                 onPinch = ::onPinchZoom,
                             )
                             StatusBarPlaceholder(
@@ -730,6 +793,7 @@ SafDocumentSource.takePersistablePermission(this, uri)
                 com.markleaf.app.ui.PreferencesScreen(
                     prefs = editorPrefs.value,
                     styleIds = StyleAssets.TYPOGRAPHY_STYLES,
+                    missingFontPacks = missingOptionalFontPacks(),
                     colorThemes = StyleAssets.colorThemes(this@MainActivity),
                     activeColorThemeId = effectiveColorThemeId(),
                     onChange = ::updatePrefs,
@@ -746,11 +810,27 @@ SafDocumentSource.takePersistablePermission(this, uri)
                 )
             }
             if (showAbout.value) {
-                val version = runCatching {
-                    packageManager.getPackageInfo(packageName, 0).versionName
-                }.getOrNull() ?: ""
-                com.markleaf.app.ui.AboutDialog(version = version, onDismiss = { showAbout.value = false })
+                com.markleaf.app.ui.AboutDialog(
+                    version = appVersionName(),
+                    build = appBuildNumber().toString(),
+                    onDismiss = { showAbout.value = false },
+                    onOpenLink = ::openExternalUrl,
+                )
             }
+            // 检查更新：自动检查进行中与空闲时不弹窗
+            if (updateUi.value !is UpdateUi.Idle && updateUi.value !is UpdateUi.CheckingSilently) {
+                UpdateDialog(state = updateUi.value, onDismiss = { updateUi.value = UpdateUi.Idle }, onAction = ::onUpdateAction)
+            }
+            com.markleaf.app.ui.OptionalFontsHost(
+                show = showOptionalFonts.value,
+                onDismiss = { showOptionalFonts.value = false },
+                // 安装/卸载后重新下发样式：@font-face 规则随 baseCss 一起下发
+                onInstalledChanged = {
+                    applyStyles()
+                    optionalFontsRevision.value++
+                },
+                onOpenLink = ::openExternalUrl,
+            )
             // 系统返回手势：有覆盖层时先关覆盖层（首选项/关于），不要退出应用
             androidx.activity.compose.BackHandler(enabled = showPreferences.value) {
                 showPreferences.value = false
@@ -854,6 +934,30 @@ SafDocumentSource.takePersistablePermission(this, uri)
                             }) { Text(L10n.t("不保存")) }
                             TextButton(onClick = { showCloseConfirm.value = false }) { Text(L10n.t("取消")) }
                         }
+                    },
+                )
+            }
+            // 「更多」菜单的帮助文档会替换当前文档：有未保存的修改时先确认。
+            // 与关闭文档的确认区分开——这里没有「保存」选项（内存文档无处可存）。
+            if (showReplaceConfirm.value) {
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = {
+                        showReplaceConfirm.value = false
+                        pendingReplace = null
+                    },
+                    title = { Text(L10n.t("放弃未保存的修改？")) },
+                    text = { Text(L10n.t("打开其他文档会替换当前文档，未保存的修改将丢失。")) },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            showReplaceConfirm.value = false
+                            confirmReplaceDocument()
+                        }) { Text(L10n.t("不保存")) }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = {
+                            showReplaceConfirm.value = false
+                            pendingReplace = null
+                        }) { Text(L10n.t("取消")) }
                     },
                 )
             }
@@ -1324,7 +1428,7 @@ SafDocumentSource.takePersistablePermission(this, uri)
         ) {
             lifecycleScope.launch { saveActiveDocument() }
         }
-        val active = controller ?: DocumentController(source, bridge::post, session).also {
+        val active = controller ?: DocumentController(source, ::postToEditor, session).also {
             // 新控制器落首选项的默认编码/换行；打开已有文件时会被探测值覆盖
             encodingInfoFromPref(editorPrefs.value.defaultEncoding)?.let(it::setEncoding)
             it.setNewline(editorPrefs.value.defaultNewline)
@@ -1345,7 +1449,7 @@ SafDocumentSource.takePersistablePermission(this, uri)
                     if (snapshot != null) {
                         pendingRecoveryMarkdown = null
                         pendingRecoveryId = null
-                        bridge.post(
+                        postToEditor(
                             HostMessage.LoadDocument(
                                 documentId = session.documentId,
                                 revision = session.confirmedRevision,
@@ -1611,6 +1715,76 @@ SafDocumentSource.takePersistablePermission(this, uri)
         )
     }
 
+    /** 发给前端的消息一律经此中转。把屏幕上已有的文档换成另一篇时先让旧文档淡出：淡出期间
+     *  扣住消息，淡出结束再按原序发出，前端回执后新文档淡入（时序见 DocumentSwitchPolicy）。
+     *  新文档要是抢在旧文档看不见之前下发，新内容就会在半透明时顶上来。 */
+    private fun postToEditor(message: HostMessage) {
+        val wasLeaving = documentSwitch.phase == DocumentSwitchPolicy.Phase.Leaving
+        if (documentSwitch.offer(message, documentDisplayed = documentLoaded.value)) {
+            bridge.post(message)
+            return
+        }
+        // 淡出途中又来了消息：已在扣留之列，无需重新开始
+        if (wasLeaving) return
+        documentSwitchRun.value += 1
+        documentSwitchTitleHeld.value = true
+    }
+
+    /** 文档切换过渡的一段：淡出 → 放行扣住的消息 → 等前端回执 → 淡入。
+     *  在界面层的 LaunchedEffect 里运行：Animatable 需要界面帧时钟，lifecycleScope 里没有。 */
+    private suspend fun animateDocumentSwitch() {
+        if (documentSwitch.phase != DocumentSwitchPolicy.Phase.Leaving) return
+        // 淡出快、带加速度：旧文档尽快让位
+        documentSwitchProgress.animateTo(
+            1f,
+            androidx.compose.animation.core.tween(DOCUMENT_SWITCH_OUT_MS, easing = androidx.compose.animation.core.FastOutLinearInEasing),
+        )
+        documentSwitch.onOutFinished().forEach { bridge.post(it) }
+        val loaded = kotlinx.coroutines.CompletableDeferred<Unit>()
+        documentSwitchLoaded = loaded
+        // 前端迟迟不回执（异常路径）也要把编辑区显示回来，不能一直隐身
+        kotlinx.coroutines.withTimeoutOrNull(DOCUMENT_SWITCH_MAX_WAIT_MS) { loaded.await() }
+        documentSwitchLoaded = null
+        // 回执到了，DOM 已经是新文档，但 WebView 要到之后的某一帧才把它画到屏幕上。
+        // 这时就开始淡入的话，前几帧透出来的还是上一篇的残影——等它报告「下一次绘制
+        // 反映当前内容」再开始。回调不触发时超时照常淡入。
+        kotlinx.coroutines.withTimeoutOrNull(DOCUMENT_SWITCH_PAINT_WAIT_MS) { awaitEditorPaint() }
+        // 淡入的是新文档：标题行这时才换成新标题和新标记
+        documentSwitchTitleHeld.value = false
+        // 淡入慢、带减速度：新文档回位
+        documentSwitchProgress.animateTo(
+            0f,
+            androidx.compose.animation.core.tween(DOCUMENT_SWITCH_IN_MS, easing = androidx.compose.animation.core.LinearOutSlowInEasing),
+        )
+        documentSwitch.onInFinished()
+    }
+
+    /** 等 webView 把当前内容画出来，用于文档切换淡入之前（见 animateDocumentSwitch）。
+     *
+     *  postVisualStateCallback 在 API 36 被标记弃用，但平台里只剩这一个入口；官方替代品
+     *  WebViewCompat.setOnVisualStateCallback 在 androidx.webkit 里，应用没有这个依赖。
+     *  方法本身在各版本上照常工作：DOM 更新之后调用，回调在「下一次绘制反映当前视觉状态」时触发。 */
+    @Suppress("DEPRECATION")
+    private suspend fun awaitEditorPaint() {
+        if (!::webView.isInitialized) return
+        val view = webView
+        kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
+            val resumed = booleanArrayOf(false)
+            view.postVisualStateCallback(
+                visualStateRequestId++,
+                object : WebView.VisualStateCallback() {
+                    override fun onComplete(requestId: Long) {
+                        // 只恢复一次；等待已超时取消后到来的回调直接忽略
+                        if (!resumed[0] && continuation.isActive) {
+                            resumed[0] = true
+                            continuation.resumeWith(Result.success(Unit))
+                        }
+                    }
+                },
+            )
+        }
+    }
+
     private fun handleEditorMessage(message: EditorMessage) {
         when (message) {
             is EditorMessage.Ready -> {
@@ -1619,39 +1793,27 @@ SafDocumentSource.takePersistablePermission(this, uri)
                 val frontendId = message.documentId
                 session.startDocument(frontendId, revision = 0)
                 editorReadyState.value = true
-                welcomeDocumentId = frontendId
                 Log.i(TAG, "editor ready; adopting documentId=$frontendId")
-                // 主题样式：baseCss 按序拼接 base → 颜色主题 → serif，保证
+                // 主题样式：baseCss 按序拼接 base → 颜色主题 → 当前排版样式，保证
                 // --ml-*/--bg-* 变量与排版规则完整且覆盖顺序正确。
                 lastAppliedStyleId = editorPrefs.value.styleId
-                val colorThemeId = effectiveColorThemeId()
-                bridge.post(
-                    HostMessage.ApplyStyles(
-                        documentId = frontendId,
-                        revision = 0,
-                        payload = HostMessage.ApplyStyles.ApplyStylesPayload(
-                            baseCss = StyleAssets.readBaseCss(this) + "\n" +
-                                StyleAssets.readColorThemeCss(this, colorThemeId) + "\n" +
-                                StyleAssets.readTypographyCss(this, editorPrefs.value.styleId),
-                            styles = styleCatalogJson(),
-                            activeStyle = editorPrefs.value.styleId,
-                        ),
-                    ),
-                )
+                bridge.post(stylesPayload(documentId = frontendId, revision = 0))
                 // 崩溃重建：重放崩溃前内容；普通冷启动：空白未命名 Markdown 文档。
+                // 前端每次载入都按载荷的 readOnly 重置，重建时要把当前文档的只读态一并带回。
                 val crashMarkdown = pendingCrashRestoreMarkdown
                 pendingCrashRestoreMarkdown = null
                 val activityMarkdown = pendingActivityRestoreMarkdown
                 val startupDocument = StartupDocumentPolicy.initialDocument(
                     crashMarkdown ?: if (pendingActivityRestoreRef == null) activityMarkdown else null,
                 )
-                bridge.post(
+                postToEditor(
                     HostMessage.LoadDocument(
                         documentId = frontendId,
                         revision = 0,
                         payload = HostMessage.LoadDocument.LoadDocumentPayload(
                             markdown = startupDocument.markdown,
                             documentType = startupDocument.documentType,
+                            readOnly = androidReadOnly.value,
                         ),
                     ),
                 )
@@ -1673,6 +1835,14 @@ SafDocumentSource.takePersistablePermission(this, uri)
                             600,
                         )
                     }
+                }
+                // 桌面 AppDelegate：开启「自动检查更新」时启动 3 秒后检查一次，
+                // 只有发现新版本才弹窗。
+                if (editorPrefs.value.autoCheckForUpdates) {
+                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
+                        { if (!isFinishing && !isDestroyed) checkForUpdates(automatic = true) },
+                        3000,
+                    )
                 }
             }
             is EditorMessage.StylesApplied -> Log.i(TAG, "styles applied")
@@ -1704,6 +1874,9 @@ SafDocumentSource.takePersistablePermission(this, uri)
                 pendingActivityRestoreDocumentId?.let(recoveryStore::discard)
                 pendingActivityRestoreDocumentId = null
                 pendingActivityRestoreDirty = false
+                // 文档切换过渡：等的就是这次回执，新文档开始淡入。不是切换、回执属于被顶替的那篇、
+                // 或迟到时返回 false
+                if (documentSwitch.onDocumentLoaded(message.documentId)) documentSwitchLoaded?.complete(Unit)
                 maybeShowRecoveryDialog()
             }
             is EditorMessage.Snapshot -> {
@@ -1731,9 +1904,20 @@ SafDocumentSource.takePersistablePermission(this, uri)
                 showLanguageDialog.value = Pair(message.payload.position, message.payload.language)
             }
             is EditorMessage.CodeFormatRequested -> {
-                // Android 第一版无外部代码格式化器：明示不可用（不静默吞）。
+                // Android 不配置外部代码格式化器：立即回「不支持」，让编辑器把
+                // 失败原因显示出来。此前只弹提示不回包，前端要等满 15 秒超时。
                 dismissKeyboard()
                 showToast(L10n.t("未配置代码格式化器"))
+                bridge.post(
+                    HostMessage.CodeFormatResult(
+                        documentId = session.documentId,
+                        revision = session.confirmedRevision,
+                        payload = kotlinx.serialization.json.JsonObject(
+                            mapOf("status" to kotlinx.serialization.json.JsonPrimitive("unsupported")),
+                        ),
+                        requestId = message.requestId,
+                    ),
+                )
             }
             is EditorMessage.UnsafeEmphasisRequested -> {
                 // 桌面同款流程：记住选择则直接回；否则弹对话框（可勾选不再询问）。
@@ -1754,13 +1938,7 @@ SafDocumentSource.takePersistablePermission(this, uri)
             is EditorMessage.OpenLink -> {
                 val url = (message.payload as? kotlinx.serialization.json.JsonObject)
                     ?.get("url")?.let { (it as kotlinx.serialization.json.JsonPrimitive).content }
-                if (!url.isNullOrEmpty()) {
-                    runCatching {
-                        startActivity(
-                            android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)),
-                        )
-                    }.onFailure { showToast(L10n.t("无法打开链接")) }
-                }
+                if (!url.isNullOrEmpty()) openExternalUrl(url)
             }
             is EditorMessage.SelectionExport -> {
                 // 原生工具条 剪切/拷贝 的取文本回包（requestId 关联）；
@@ -1963,20 +2141,39 @@ SafDocumentSource.takePersistablePermission(this, uri)
 
     /** 下发主题样式载荷（base + 当前颜色主题 + 排版样式目录）。 */
     private fun applyStyles() {
-        val colorThemeId = effectiveColorThemeId()
-        bridge.post(
-            HostMessage.ApplyStyles(
-                documentId = session.documentId,
-                revision = session.confirmedRevision,
-                payload = HostMessage.ApplyStyles.ApplyStylesPayload(
-                    baseCss = StyleAssets.readBaseCss(this) + "\n" +
-                        StyleAssets.readColorThemeCss(this, colorThemeId) + "\n" +
-                        StyleAssets.readTypographyCss(this, editorPrefs.value.styleId),
-                    styles = styleCatalogJson(),
-                    activeStyle = editorPrefs.value.styleId,
-                ),
+        bridge.post(stylesPayload(documentId = session.documentId, revision = session.confirmedRevision))
+    }
+
+    /** 组装 applyStyles 消息（编辑器 ready 与首选项改动共用）。
+     *  baseCss = base.css → 颜色主题 → 当前排版样式 → 已安装的可选字体（@font-face）。 */
+    private fun stylesPayload(documentId: String, revision: Long): HostMessage.ApplyStyles =
+        HostMessage.ApplyStyles(
+            documentId = documentId,
+            revision = revision,
+            payload = HostMessage.ApplyStyles.ApplyStylesPayload(
+                baseCss = baseCss(colorThemeId = effectiveColorThemeId(), styleId = editorPrefs.value.styleId),
+                styles = styleCatalogJson(),
+                activeStyle = editorPrefs.value.styleId,
             ),
         )
+
+    private fun baseCss(colorThemeId: String, styleId: String): String =
+        StyleAssets.readBaseCss(this) + "\n" +
+            StyleAssets.readColorThemeCss(this, colorThemeId) + "\n" +
+            StyleAssets.readTypographyCss(this, styleId) +
+            optionalFontFaces(this)
+
+    /** 各字体包当前的安装状态；key 为可选字体修订号，装/卸后重新读取。 */
+    @androidx.compose.runtime.Composable
+    private fun missingOptionalFontPacks(): Map<String, List<String>> {
+        val revision = optionalFontsRevision.value
+        return androidx.compose.runtime.remember(revision) {
+            val store = com.markleaf.app.fonts.OptionalFontStore(this)
+            val statuses = com.markleaf.app.fonts.OptionalFontCatalog.packs.associate { it.id to store.status(it) }
+            StyleAssets.TYPOGRAPHY_STYLES.associate { (styleId, _) ->
+                styleId to com.markleaf.app.fonts.OptionalFontCatalog.missingPacks(styleId, statuses).map { it.displayName }
+            }
+        }
     }
 
     /** 生效颜色主题（对齐桌面 EditorSession.applyStyles：开启「与操作系统同步」时
@@ -2139,29 +2336,25 @@ SafDocumentSource.takePersistablePermission(this, uri)
         return items
     }
 
-    /** 排版样式目录载荷（衬线/无衬线/极简/笔记本/杂志；依赖 base）。 */
+    /** 排版样式目录载荷：可选项 + 纯依赖项（print）。dependsOn 取自 css 头部
+     *  的 @depends，与桌面 StyleManager 一致；此前写死 "base" 会盖掉
+     *  latex / retro-print 对 print 的真实依赖。 */
     private fun styleCatalogJson(): kotlinx.serialization.json.JsonElement =
         kotlinx.serialization.json.buildJsonArray {
-            StyleAssets.TYPOGRAPHY_STYLES.forEach { (id, display) ->
+            StyleAssets.CATALOG_STYLES.forEach { id ->
+                val css = StyleAssets.readTypographyCss(this@MainActivity, id)
                 add(
                     kotlinx.serialization.json.buildJsonObject {
                         put("id", kotlinx.serialization.json.JsonPrimitive(id))
-                        put("displayName", kotlinx.serialization.json.JsonPrimitive(display))
-                        put("css", kotlinx.serialization.json.JsonPrimitive(StyleAssets.readTypographyCss(this@MainActivity, id)))
-                        put("dependsOn", kotlinx.serialization.json.JsonPrimitive("base"))
+                        put("displayName", kotlinx.serialization.json.JsonPrimitive(StyleAssets.TYPOGRAPHY_STYLES.firstOrNull { it.first == id }?.second ?: id))
+                        put("css", kotlinx.serialization.json.JsonPrimitive(css))
+                        StyleAssets.parseStyleDependency(css)?.let {
+                            put("dependsOn", kotlinx.serialization.json.JsonPrimitive(it))
+                        }
                     },
                 )
             }
         }
-
-    private fun welcomeDocumentMessage(): HostMessage.LoadDocument = HostMessage.LoadDocument(
-        documentId = welcomeDocumentId,
-        revision = 0,
-        payload = HostMessage.LoadDocument.LoadDocumentPayload(
-            markdown = WELCOME_MARKDOWN,
-            readOnly = false,
-        ),
-    )
 
     /** 顶栏菜单内容（条目与桌面 NativeMenuBuilder 同名命令对齐）。
      *  可用性共用 editorActions；粘贴走 pasteClipboard（读 Android 剪贴板）。 */
@@ -2446,9 +2639,26 @@ SafDocumentSource.takePersistablePermission(this, uri)
                 host(L10n.t("缩小"), enabled = hasDoc) { applyZoom(zoomPercent.value - 10) },
                 host(L10n.t("重置 100%"), enabled = hasDoc) { applyZoom(100) },
             )),
+            // 顺序对齐桌面：帮助菜单的条目在前，应用菜单的「检查更新…/首选项…/关于」在后。
+            // 桌面帮助菜单的「快捷键」在 Android 不提供（KeyboardShortcutPolicy 的
+            // 8 个按键绑定无展示名，且触屏设备无键盘时不适用）；「代码格式化器…」也
+            // 不提供：代码块由内置的 Prettier 格式化，桌面配置的外部工具在手机上无法调用。
             TopMenuSection(L10n.t("更多"), listOf(
+                host(L10n.t("欢迎")) { openHelpDocument { openWelcomeDocument() } },
+                host(L10n.t("更新内容")) { openHelpDocument { openChangelogDocument() } },
+                sub(L10n.t("示例文档"), children = HelpResources.sampleIds.map { sampleId ->
+                    host(L10n.t(HelpResources.sampleTitleKey(sampleId))) { openHelpDocument { openSampleDocument(sampleId) } }
+                }),
+                host(L10n.t("学习 Markdown…"), separator = true) {
+                    openExternalUrl("https://markdown.com.cn/basic-syntax/index.html")
+                },
+                host(L10n.t("在线帮助")) {
+                    openExternalUrl("https://github.com/zhuanshunjishi2017/markleaf/blob/main/README.md")
+                },
+                host(L10n.t("安装可选字体…")) { showOptionalFonts.value = true },
+                host(L10n.t("检查更新…"), separator = true) { checkForUpdates(automatic = false) },
                 host(L10n.t("首选项…")) { showPreferences.value = true },
-                host(L10n.t("关于 MarkLeaf"), separator = true) { showAbout.value = true },
+                host(L10n.t("关于 MarkLeaf")) { showAbout.value = true },
             )),
         )
     }
@@ -2465,7 +2675,7 @@ SafDocumentSource.takePersistablePermission(this, uri)
 
     /** 新建文档：清生命周期状态并下发空内容（纯文本另发文档类型）。 */
     private fun newDocument(documentType: String) {
-        val active = controller ?: DocumentController(source, bridge::post, session).also {
+        val active = controller ?: DocumentController(source, ::postToEditor, session).also {
             encodingInfoFromPref(editorPrefs.value.defaultEncoding)?.let { info -> it.setEncoding(info) }
             it.setNewline(editorPrefs.value.defaultNewline)
             controller = it
@@ -2481,7 +2691,7 @@ SafDocumentSource.takePersistablePermission(this, uri)
                 HostMessage.SetDocumentType(documentId = session.documentId, revision = 0),
             )
         }
-        bridge.post(
+        postToEditor(
             HostMessage.LoadDocument(
                 documentId = session.documentId,
                 revision = 0,
@@ -2496,10 +2706,20 @@ SafDocumentSource.takePersistablePermission(this, uri)
         showToast(if (documentType == "plainText") L10n.t("已新建纯文本") else L10n.t("已新建 Markdown 文档"))
     }
 
-    /** 关闭当前文档：丢弃前写恢复快照（重开应用可找回），回到欢迎文档。 */
+    /** 关闭当前文档：丢弃前写恢复快照（重开应用可找回），然后与启动、新建一样，
+     *  落在一篇空白的未命名 Markdown 文档上。
+     *
+     *  这里原先回到另一份硬编码的欢迎文本（只有简体、可编辑），与帮助菜单的「欢迎」
+     *  不是同一份；而且下发时用的是前端启动时的 documentId，与会话 ID 不一致，之后
+     *  这篇文档的消息全被会话守卫拒收——写了不算未保存，也不写恢复快照。 */
     private fun closeDocument() {
         lifecycleScope.launch {
-            if (dirty.value && lastKnownMarkdown.isNotEmpty()) {
+            // 快照以当前会话 id 为键；换会话之前先记下来
+            val closedId = session.documentId
+            // 判据是「文档脏了」，内容由 requestSnapshotBlocking 现取（与替换文档、切后台同一做法）。
+            // 不能用 lastKnownMarkdown 是否为空来把关——那是上一篇周期快照的缓存（默认 30 秒一份），
+            // 新文档刚输入就关闭时它还是空的，快照会被整个跳过，「不保存」就没有后悔药了。
+            if (dirty.value) {
                 runCatching {
                     val markdown = requestSnapshotBlocking().markdown
                     lastKnownMarkdown = markdown
@@ -2511,17 +2731,299 @@ SafDocumentSource.takePersistablePermission(this, uri)
                     }
                 }
             }
-            // 回到欢迎文档也采用新的会话 ID，避免旧文档回执污染新基线。
+            // 落地文档加载完会检查待恢复的快照（DocumentLoaded → maybeShowRecoveryDialog）。
+            // 刚关闭的文档的快照——用户选了「不保存」，或文档已改回未修改——不该在关闭的瞬间
+            // 又弹「发现未保存的修改」，那等于马上推翻用户刚才的选择（与替换文档同一处理）。
+            // 快照本身保留：仍可从「文件 › 恢复未保存的文档…」找回，下次启动照常提示。
+            quietlyKeptRecoveryIds.add(closedId)
+            // 与启动同一份策略。新的会话 ID 避免旧文档回执污染新基线；下发时必须带
+            // 会话的 documentId，前端才会跟着切到这个 ID 上，后续消息才进得了会话守卫。
             val documentId = "doc-" + UUID.randomUUID().toString().take(8)
             session.startDocument(documentId, revision = 0)
             controller?.startNewDocument(documentId)
             androidReadOnly.value = false
-            bridge.post(welcomeDocumentMessage())
+            val document = StartupDocumentPolicy.initialDocument(crashRestoreMarkdown = null)
+            postToEditor(
+                HostMessage.LoadDocument(
+                    documentId = session.documentId,
+                    revision = 0,
+                    payload = HostMessage.LoadDocument.LoadDocumentPayload(
+                        markdown = document.markdown,
+                        documentType = document.documentType,
+                    ),
+                ),
+            )
             activeTitle.value = L10n.t("未命名")
             dirty.value = false
             documentEncoding.value = "UTF-8"
             documentNewline.value = "LF"
             showToast(L10n.t("已关闭当前文档"))
+        }
+    }
+
+    /** 「更多」菜单的帮助文档入口：当前文档有未保存的修改时先确认，再执行打开。
+     *  帮助文档是内存文档，打开即替换当前文档（Android 单窗口无多标签）。 */
+    private fun openHelpDocument(action: () -> Unit) {
+        if (dirty.value) {
+            pendingReplace = action
+            showReplaceConfirm.value = true
+        } else {
+            action()
+        }
+    }
+
+    /** 用户在确认框选择「不保存」后：被替换的文档与关闭文档同样写一份恢复
+     *  快照（误选也能从「恢复未保存的文档…」找回），然后执行搁置的打开动作。 */
+    private fun confirmReplaceDocument() {
+        val action = pendingReplace ?: return
+        pendingReplace = null
+        lifecycleScope.launch {
+            // 判据是「文档脏了」，内容由 requestSnapshotBlocking 现取；不能用
+            // lastKnownMarkdown 是否为空来把关——那是上一篇快照的缓存，可能过期
+            if (dirty.value) {
+                // 快照以当前会话 id 为键；必须在 action() 换会话之前记下来
+                val replacedId = session.documentId
+                runCatching {
+                    val markdown = requestSnapshotBlocking().markdown
+                    lastKnownMarkdown = markdown
+                    recoveryStore.writePending(replacedId, controller?.activeRef, markdown)
+                }
+                    .onSuccess {
+                        // 用户刚明确选了「不保存」：这份快照留作后悔药，但不紧接着弹
+                        // 「发现未保存的修改」——那等于马上推翻用户刚才的选择
+                        quietlyKeptRecoveryIds.add(replacedId)
+                    }
+                    .onFailure { Log.w(TAG, "替换文档前写恢复快照失败: ${it.message}") }
+            }
+            action()
+        }
+    }
+
+    /** 把一段现成的 Markdown 作为新的内存文档打开（欢迎 / 更新内容 / 示例文档）。
+     *  与桌面帮助菜单一致：欢迎和更新内容只读查看（openWelcome / openChangelog 都以
+     *  isReadOnly 打开），示例是可编辑的练习文档，直接在内存副本上改。
+     *  readOnly 不设默认值：每篇帮助文档都要在这里明确表态，免得又默认成可编辑。 */
+    private fun openInMemoryDocument(markdown: String, title: String, readOnly: Boolean) {
+        val active = controller ?: DocumentController(source, ::postToEditor, session).also {
+            controller = it
+        }
+        // 新文档使用新的会话 ID，避免前端和宿主在同一文档上交错处理旧回执。
+        val documentId = "doc-" + UUID.randomUUID().toString().take(8)
+        session.startDocument(documentId, revision = 0)
+        active.startNewDocument(documentId)
+        active.setReadOnly(readOnly)
+        androidReadOnly.value = readOnly
+        postToEditor(
+            HostMessage.LoadDocument(
+                documentId = session.documentId,
+                revision = 0,
+                payload = HostMessage.LoadDocument.LoadDocumentPayload(
+                    markdown = markdown,
+                    readOnly = readOnly,
+                    // 换的是另一篇文档：不沿用上一篇的滚动位置和选区，从顶部开始
+                    restoreViewState = false,
+                ),
+            ),
+        )
+        activeTitle.value = title
+        dirty.value = false
+        documentEncoding.value = "UTF-8"
+        documentNewline.value = "LF"
+    }
+
+    private fun openWelcomeDocument() {
+        val markdown = HelpResources.readWelcome(this, L10n.language)
+        if (markdown == null) {
+            showToast(L10n.t("未找到欢迎文档"))
+            return
+        }
+        openInMemoryDocument(markdown, L10n.t("欢迎"), readOnly = true)
+    }
+
+    private fun openChangelogDocument() {
+        val markdown = HelpResources.readChangelog(this, L10n.language)
+        if (markdown == null) {
+            showToast(L10n.t("无法打开更新内容"))
+            return
+        }
+        openInMemoryDocument(markdown, L10n.t("更新内容"), readOnly = true)
+    }
+
+    private fun openSampleDocument(sampleId: String) {
+        val markdown = HelpResources.readSample(this, sampleId)
+        if (markdown == null) {
+            showToast(L10n.t("未找到示例文档"))
+            return
+        }
+        openInMemoryDocument(markdown, L10n.t(HelpResources.sampleTitleKey(sampleId)), readOnly = false)
+    }
+
+    /** 打开外部链接（浏览器）。菜单项与编辑器内的链接共用。 */
+    private fun openExternalUrl(url: String) {
+        runCatching {
+            startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+        }.onFailure { showToast(L10n.t("无法打开链接")) }
+    }
+
+    /** 市场版本号（versionName，与桌面产品版本一致）。 */
+    private fun appVersionName(): String = runCatching {
+        packageManager.getPackageInfo(packageName, 0).versionName
+    }.getOrNull() ?: ""
+
+    /** 构建号（versionCode = git 提交数，与桌面的 CFBundleVersion 同源）。 */
+    private fun appBuildNumber(): Long = runCatching {
+        packageManager.getPackageInfo(packageName, 0).longVersionCode
+    }.getOrDefault(0L)
+
+    /** 检查更新（对齐桌面 UpdateCheckController.begin(automatic:)）。
+     *  automatic=true 为启动后的自动检查：失败、已是最新、被跳过的版本都不弹窗，
+     *  只有发现新版本才提示；automatic=false 为菜单手动检查，所有结果都弹窗。 */
+    private fun checkForUpdates(automatic: Boolean) {
+        if (updateUi.value is UpdateUi.Downloading) return
+        updateJob?.cancel()
+        updateUi.value = if (automatic) UpdateUi.CheckingSilently else UpdateUi.Checking
+        updateJob = lifecycleScope.launch {
+            val next = when (val result = updateService.fetchLatestRelease()) {
+                is UpdateCheckService.Result.Success -> {
+                    val release = result.release
+                    val current = appVersionName()
+                    when (UpdatePolicy.availability(release, current)) {
+                        UpdatePolicy.Availability.UPDATE_AVAILABLE -> {
+                            val skipped = editorPrefs.value.skippedUpdateVersion
+                            if (automatic && UpdatePolicy.shouldSkipAutomatic(release, skipped)) {
+                                UpdateUi.Idle
+                            } else {
+                                UpdateUi.UpdateAvailable(
+                                    release = release,
+                                    versionNotes = UpdatePolicy.releaseNotes(release.body),
+                                    currentVersion = current,
+                                    currentBuild = appBuildNumber().toString(),
+                                )
+                            }
+                        }
+                        UpdatePolicy.Availability.UP_TO_DATE ->
+                            if (automatic) UpdateUi.Idle
+                            else UpdateUi.UpToDate(version = current, build = appBuildNumber().toString())
+                    }
+                }
+                is UpdateCheckService.Result.Failure ->
+                    if (automatic) UpdateUi.Idle
+                    else UpdateUi.Failed(
+                        title = L10n.t(updateFailureTitle(result.error)),
+                        message = L10n.t(updateFailureMessage(result.error)),
+                    )
+            }
+            updateUi.value = next
+        }
+    }
+
+    /** 用户在更新对话框上的选择。 */
+    private fun onUpdateAction(action: UpdateAction) {
+        when (action) {
+            UpdateAction.Cancel -> {
+                updateJob?.cancel()
+                updateUi.value = UpdateUi.Idle
+            }
+            UpdateAction.Retry -> checkForUpdates(automatic = false)
+            UpdateAction.Later -> updateUi.value = UpdateUi.Idle
+            UpdateAction.Download -> {
+                val state = updateUi.value as? UpdateUi.UpdateAvailable ?: return
+                downloadUpdate(state.release)
+            }
+            UpdateAction.OpenReleases -> {
+                val state = updateUi.value as? UpdateUi.UpdateAvailable
+                openExternalUrl(state?.let { UpdatePolicy.releasePageUrl(it.release.tagName) } ?: UpdatePolicy.RELEASES_URL)
+                updateUi.value = UpdateUi.Idle
+            }
+            UpdateAction.Skip -> {
+                val state = updateUi.value as? UpdateUi.UpdateAvailable ?: return
+                val tag = state.release.tagName
+                editorPrefs.value = editorPrefs.value.copy(skippedUpdateVersion = tag)
+                editorPrefs.value.save(prefsStore)
+                updateUi.value = UpdateUi.Idle
+                showToast(L10n.f("已跳过版本 %s", tag))
+            }
+        }
+    }
+
+    private fun updateFailureTitle(error: UpdateCheckService.FetchError): String = when (error) {
+        is UpdateCheckService.FetchError.TimedOut -> "检查更新超时"
+        is UpdateCheckService.FetchError.InvalidResponse -> "无法读取更新信息"
+        else -> "无法检查更新"
+    }
+
+    private fun updateFailureMessage(error: UpdateCheckService.FetchError): String = when (error) {
+        is UpdateCheckService.FetchError.TimedOut -> "连接 GitHub 超时，服务器可能繁忙或网络不稳定。"
+        is UpdateCheckService.FetchError.InvalidResponse -> "GitHub 返回的更新信息格式异常。"
+        else -> "无法连接 GitHub，请检查网络连接后重试。"
+    }
+
+    /** 下载并安装更新：安装包下载到 cacheDir/updates，核对同一 Release 的
+     *  SHA256SUMS.txt，校验通过才交给系统安装器。只用触发对话框的那一个
+     *  [release]（不重新请求，避免与用户看到的版本不一致）。 */
+    private fun downloadUpdate(release: Release) {
+        val apkAsset = UpdatePolicy.apkAsset(release)
+        val sumsAsset = UpdatePolicy.checksumsAsset(release)
+        if (apkAsset == null || sumsAsset == null) {
+            // Release 里没有安卓安装包或校验文件：退回到打开 Release 页面
+            openExternalUrl(UpdatePolicy.releasePageUrl(release.tagName))
+            updateUi.value = UpdateUi.Idle
+            return
+        }
+        updateUi.value = UpdateUi.Downloading(progress = 0f)
+        updateJob?.cancel()
+        updateJob = lifecycleScope.launch {
+            val dir = java.io.File(cacheDir, "updates").apply { mkdirs() }
+            // 旧下载残留先清掉，避免半截文件被当成完整的安装包
+            dir.listFiles()?.forEach { it.delete() }
+            val apk = java.io.File(dir, apkAsset.name)
+            try {
+                updateService.download(apkAsset.browserDownloadUrl, apk) { read, total ->
+                    if (total > 0) {
+                        updateUi.value = UpdateUi.Downloading((read.toDouble() / total).toFloat().coerceIn(0f, 1f))
+                    }
+                }
+            } catch (exception: kotlinx.coroutines.CancellationException) {
+                // 用户取消：清掉半截文件，回到空闲
+                apk.delete()
+                updateUi.value = UpdateUi.Idle
+                return@launch
+            } catch (exception: Exception) {
+                apk.delete()
+                updateUi.value = UpdateUi.Failed(
+                    L10n.t("无法下载更新"),
+                    L10n.t("无法连接 GitHub，请检查网络连接后重试。"),
+                )
+                return@launch
+            }
+            val expected = try {
+                UpdatePolicy.checksumFor(updateService.downloadText(sumsAsset.browserDownloadUrl), apkAsset.name)
+            } catch (exception: Exception) {
+                null
+            }
+            if (expected == null || !expected.equals(UpdateCheckService.sha256(apk), ignoreCase = true)) {
+                apk.delete()
+                updateUi.value = UpdateUi.Failed(
+                    L10n.t("无法下载更新"),
+                    L10n.t("安装包校验失败，未安装。"),
+                )
+                return@launch
+            }
+            launchInstall(apk)
+        }
+    }
+
+    /** 校验通过后调起安装器：需要用户先在系统设置里允许本应用安装未知来源。 */
+    private fun launchInstall(apk: java.io.File) {
+        if (UpdateInstaller.installPermissionGranted(this)) {
+            if (!UpdateInstaller.install(this, apk)) {
+                showToast(L10n.t("无法下载更新"))
+            }
+            updateUi.value = UpdateUi.Idle
+        } else {
+            pendingInstallApk = apk
+            updateUi.value = UpdateUi.Idle
+            UpdateInstaller.requestInstallPermission(this)
         }
     }
 
@@ -2681,10 +3183,7 @@ SafDocumentSource.takePersistablePermission(this, uri)
         return if (editorPrefs.value.prefixRelativeWithDotSlash) "./$relative" else relative
     }
 
-    private fun queryDisplayName(uri: Uri): String? = runCatching {
-        contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
-            ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
-    }.getOrNull()?.takeIf { it.isNotBlank() }
+    private fun queryDisplayName(uri: Uri): String? = SafDocumentSource.lookupDisplayName(contentResolver, uri)
 
     /** 剪贴板中的图片 URI（相册「复制图片」等来源）；无图片返回 null。 */
     private fun clipboardImageUri(): Uri? {
@@ -2927,6 +3426,8 @@ SafDocumentSource.takePersistablePermission(this, uri)
     private fun maybeShowRecoveryDialog() {
         if (recoveryEntry.value != null) return
         val newest = recoveryStore.pendingIds()
+            .asSequence()
+            .filterNot { it in quietlyKeptRecoveryIds }
             .mapNotNull { recoveryStore.consume(it) }
             .maxByOrNull { it.savedAt } ?: return
         recoveryEntry.value = newest
@@ -2939,13 +3440,17 @@ SafDocumentSource.takePersistablePermission(this, uri)
         val ref = entry.ref
         if (ref == null) {
             recoveryStore.discard(entry.documentId)
-            bridge.post(
+            postToEditor(
                 HostMessage.LoadDocument(
                     documentId = session.documentId,
                     revision = session.confirmedRevision,
                     payload = HostMessage.LoadDocument.LoadDocumentPayload(markdown = markdown),
                 ),
             )
+            // 载荷不带 readOnly，前端载入后是可编辑的：宿主与控制器的只读态跟着复位，
+            // 否则上一篇只读文档的状态会残留（保存被拦、顶栏仍标「只读」）
+            androidReadOnly.value = false
+            controller?.setReadOnly(false)
             dirty.value = true
             activeTitle.value = L10n.t("未命名（恢复）")
         } else {
@@ -3472,9 +3977,11 @@ SafDocumentSource.takePersistablePermission(this, uri)
                 item(L10n.t("删除图表"), "deleteMermaid", separator = true),
             )
             // 桌面 codeBlock：声明语言 / 格式化 / 复制整段 ─ 转为正文
-            "codeBlock" -> listOf(
+            "codeBlock" -> listOfNotNull(
                 SelectionToolbarItem(L10n.t("声明代码语言…"), true, onLanguagePicker),
-                item(L10n.t("格式化代码块"), "formatCodeBlock"),
+                // 格式化只在能用时才列：不支持的语言不列一条置灰的（见 SelectionToolbarPolicy）
+                item(L10n.t("格式化代码块"), "formatCodeBlock")
+                    .takeIf { SelectionToolbarPolicy.listsFormatCodeBlock(actions) },
                 item(L10n.t("复制整段代码"), "copyCodeBlock"),
                 item(L10n.t("转为正文"), "exitCode", separator = true),
             )
@@ -3595,12 +4102,21 @@ SafDocumentSource.takePersistablePermission(this, uri)
         private const val STATE_DOCUMENT_ID = "markleaf.state.documentId"
         private const val STATE_TITLE = "markleaf.state.title"
         private const val STATE_DIRTY = "markleaf.state.dirty"
+        /** 文档切换过渡：淡出 100ms、淡入 220ms。 */
+        private const val DOCUMENT_SWITCH_OUT_MS = 100
+        private const val DOCUMENT_SWITCH_IN_MS = 220
+        private const val DOCUMENT_SWITCH_MAX_WAIT_MS = 3000L
+        private const val DOCUMENT_SWITCH_PAINT_WAIT_MS = 1000L
     }
 }
+
+/** 文档切换过渡时编辑区的下沉幅度：占自身高度的比例，淡出时下沉、淡入时回位。 */
+private const val DOCUMENT_SWITCH_EDITOR_DRIFT = 0.03f
 
 @Composable
 private fun androidx.compose.foundation.layout.ColumnScope.EditorContainer(
     activeWebView: WebView?,
+    switchProgress: () -> Float,
     onPinch: (Float, Boolean) -> Unit,
 ) {
     androidx.compose.ui.viewinterop.AndroidView(
@@ -3639,7 +4155,13 @@ private fun androidx.compose.foundation.layout.ColumnScope.EditorContainer(
         },
         modifier = Modifier
             .fillMaxWidth()
-            .weight(1f),
+            .weight(1f)
+            // 文档切换过渡：与顶栏标题行共用一份进度。旧文档淡出时下沉，新文档从下方淡入回位
+            .graphicsLayer {
+                val progress = switchProgress()
+                alpha = 1f - progress
+                translationY = progress * size.height * DOCUMENT_SWITCH_EDITOR_DRIFT
+            },
     )
 }
 
@@ -3938,49 +4460,6 @@ private val COMMON_CODE_LANGUAGES = listOf(
     "latex", "go", "rust", "php", "ruby", "r", "toml", "ini", "diff",
     "mermaid",
 )
-
-/** 内置欢迎文档：覆盖表格/公式/mermaid/代码块/任务列表的渲染验收面。 */
-private val WELCOME_MARKDOWN = """
-# 欢迎使用 MarkLeaf
-
-这是一段 **加粗**、*斜体*、~~删除线~~ 与 `行内代码` 的示例。
-
-## 表格
-
-| 平台 | 状态 |
-| --- | --- |
-| macOS | 已发布 |
-| Windows | 已发布 |
-| Android | 构建中 |
-
-## 数学公式
-
-行内公式 ${'$'}E = mc^2$；块级公式：
-
-$$\int_0^1 x^2 \, dx = \frac{1}{3}$$
-
-## 代码块
-
-```kotlin
-fun main() {
-    println("Hello from MarkLeaf Android")
-}
-```
-
-## 任务列表
-
-- [x] WebView 骨架
-- [x] 协议桥
-- [x] 编辑闭环（进行中）
-
-## Mermaid
-
-```mermaid
-graph LR
-    A[打开文档] --> B[编辑]
-    B --> C[导出]
-```
-""".trim()
 
 /** 侧栏长按菜单行（bottom sheet 内），对齐桌面右键菜单的条目形态；
  *  destructive 项（删除）用 error 色。 */

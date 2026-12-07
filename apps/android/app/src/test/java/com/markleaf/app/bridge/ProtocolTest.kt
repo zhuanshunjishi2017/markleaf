@@ -30,6 +30,26 @@ class ProtocolTest {
     }
 
     @Test
+    fun `loadDocument emits restoreViewState only when it is set`() {
+        fun encodePayload(payload: HostMessage.LoadDocument.LoadDocumentPayload): String =
+            encodeHostMessage(
+                HostMessage.LoadDocument(documentId = "doc-1", revision = 0, payload = payload),
+            )
+        // 换一篇文档时显式关闭：前端默认沿用上一篇的滚动位置
+        assertTrue(
+            encodePayload(HostMessage.LoadDocument.LoadDocumentPayload(markdown = "x", restoreViewState = false))
+                .contains("\"restoreViewState\":false"),
+        )
+        // 其余调用不传：字段不出现在消息里，前端行为与加入该字段之前完全一样
+        val untouched = encodePayload(HostMessage.LoadDocument.LoadDocumentPayload(markdown = "x"))
+        assertTrue(untouched, !untouched.contains("restoreViewState"))
+        // 解析方向：带该字段的消息也能读回来
+        val parsed = parseHostMessage("""{"protocolVersion":1,"type":"loadDocument","documentId":"d","revision":0,
+            "payload":{"markdown":"","restoreViewState":false}}""") as HostMessage.LoadDocument
+        assertEquals(false, parsed.payload.restoreViewState)
+    }
+
+    @Test
     fun `parses command with command name and text`() {
         val json = """
             {"protocolVersion":1,"type":"command","documentId":"doc-1","revision":3,
