@@ -36,8 +36,31 @@ fn host_commands_route_to_host() {
     }
     // 先在对话框里拿到参数、再带着参数发给内核的命令由宿主处理(对齐 macOS 的同名命令)。
     for id in [
-        "insertLink", "editLink", "insertTable", "insertFootnote", "declareCodeLanguage", "setMathNumber",
-        "editTableCaption", "editImageCaption", "resetFootnoteLabel",
+        "insertLink",
+        "editLink",
+        "insertTable",
+        "insertFootnote",
+        "declareCodeLanguage",
+        "setMathNumber",
+        "editTableCaption",
+        "editImageCaption",
+        "resetFootnoteLabel",
+        // 图片:选文件、填地址、另存为。
+        "insertImage",
+        "changeImage",
+        "insertImageFromUrl",
+        "saveImageAs",
+        // 需要宿主配合的其余命令:跳转要等回包,复制要写剪贴板,公式与图表由内核处理。
+        "goToFootnoteReference",
+        "goToFootnoteDefinition",
+        "clearFootnoteReferences",
+        "deleteFootnote",
+        "deleteFootnoteReference",
+        "copyCodeBlock",
+        "editMath",
+        "editMermaid",
+        "rerenderMermaid",
+        "deleteMermaid",
     ] {
         assert!(matches!(route(id), CommandRoute::Host(_)), "{id} 应为宿主命令");
     }

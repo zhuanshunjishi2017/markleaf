@@ -92,6 +92,9 @@ mod dialogs;
 // 图片命令:真实的文件选择框,插入、更换、另存为的闭环。
 #[path = "probe/insert_image.rs"]
 mod insert_image;
+// 代码块、脚注与查找的宿主接线。
+#[path = "probe/objects.rs"]
+mod objects;
 // 诊断场景:只打印不断言,取内核实际发出的状态载荷。
 #[path = "probe/state.rs"]
 mod state;
@@ -121,6 +124,7 @@ fn main() {
         ("images", images::run),
         ("dialogs", dialogs::run),
         ("insert_image", insert_image::run),
+        ("objects", objects::run),
         ("lifecycle", menu_lifecycle::run),
         ("menu", menu::run),
         ("state", state::run),

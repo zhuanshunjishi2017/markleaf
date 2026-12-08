@@ -23,7 +23,9 @@ use crate::documents::store::{read_document, write_document, DocumentSnapshot, W
 use crate::editor::webview::{DownloadError, DownloadLimits, EditorWebView, WebContext};
 use crate::export::render::RenderBay;
 use crate::ui::context_menu;
-use crate::bridge::command_payload::{insert_footnote_text, insert_image_text, is_http_url, reset_footnote_label_text, table_command_text};
+use crate::bridge::command_payload::{
+    code_language_at_text, insert_footnote_text, insert_image_text, is_http_url, reset_footnote_label_text, table_command_text,
+};
 use crate::documents::images::{
     finish_original, image_source, import_image, read_local_original, suggested_image_name, write_bytes_atomically, ImageOriginal,
     ImageSource, ImportError, ReadError, IMPORT_EXTENSIONS, MAX_ORIGINAL_BYTES,
@@ -309,6 +311,8 @@ pub struct AppWindow {
     needs_rescan: std::sync::Arc<std::sync::atomic::AtomicBool>,
     find_bar: gtk::SearchBar,
     find_entry: gtk::SearchEntry,
+    /// 查找栏的「当前 / 总数」(内核 findResult 报来;没有结果时为空)。
+    find_count: gtk::Label,
     windows: Rc<RefCell<Vec<Rc<AppWindow>>>>,
     /// 未命名文档计数(每个窗口独立、单调递增;对齐 macOS TabStore.untitledCounter)。
     untitled_counter: std::cell::Cell<u32>,
@@ -519,6 +523,8 @@ impl AppWindow {
         find_box.append(&find_entry);
         find_box.append(&find_prev);
         find_box.append(&find_next);
+        let find_count = gtk::Label::builder().name("find-count").width_chars(9).build();
+        find_box.append(&find_count);
         find_box.append(&find_close);
         find_search_bar.set_child(Some(&find_box));
 
@@ -626,6 +632,7 @@ impl AppWindow {
             needs_rescan: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             find_bar: find_search_bar.clone(),
             find_entry: find_entry.clone(),
+            find_count,
             windows: windows.clone(),
             untitled_counter: std::cell::Cell::new(0),
             recovery_dialog: RefCell::new(None),
@@ -1369,6 +1376,35 @@ impl AppWindow {
                 {
                     self.sidebar.highlight_outline_position(position);
                 }
+            }
+            // 代码块的语言按钮:弹出语言选择器,选定后给那个位置的代码块声明。
+            EditorMessageType::CodeBlockLanguageRequested => {
+                let payload = message.payload.as_ref();
+                let position = payload.and_then(|payload| payload.get("position")).and_then(|v| v.as_i64());
+                let language = payload.and_then(|payload| payload.get("language")).and_then(|v| v.as_str());
+                if let (Some(position), Some(language)) = (position, language) {
+                    self.pick_code_language_at(state, position, language);
+                }
+            }
+            // 代码块的复制按钮(含 Front Matter):文本写进剪贴板。
+            EditorMessageType::CopyCodeBlockRequested => {
+                if let Some(text) = message.payload.as_ref().and_then(|payload| payload.get("text")).and_then(|v| v.as_str()) {
+                    self.copy_code_block_text(text);
+                }
+            }
+            // 查找结果:「当前 / 总数」。没有匹配时内核报 total = 0。
+            EditorMessageType::FindResult => {
+                let payload = message.payload.as_ref();
+                let current = payload.and_then(|payload| payload.get("current")).and_then(|v| v.as_u64());
+                let total = payload.and_then(|payload| payload.get("total")).and_then(|v| v.as_u64());
+                self.show_find_count(current, total);
+            }
+            // 内核自己找不到脚注的另一半时报这两条(经文档链接跳转、引用被改坏时)。
+            EditorMessageType::FootnoteDefinitionMissing => {
+                alert(&self.window, &self.tr_text("未找到该脚注的定义！"), self.language());
+            }
+            EditorMessageType::FootnoteReferenceMissing => {
+                alert(&self.window, &self.tr_text("找不到引用！"), self.language());
             }
             _ => {}
         }
@@ -2882,6 +2918,50 @@ impl AppWindow {
         crate::ui::dialogs::prompt_text(&self.window, Prompt::new(title, initial, &lang), &guard, on_confirm);
     }
 
+    /// 代码块的语言按钮报来某个位置的代码块与它当前的语言:弹出选择器,选定后给那个
+    /// 位置的代码块声明(用户此刻的光标可能不在那个代码块里,所以按位置改,不走当前选区)。
+    fn pick_code_language_at(self: &Rc<Self>, state: &Rc<TabState>, position: i64, current: &str) {
+        let current = current.to_string();
+        let this = self.clone();
+        let state = state.clone();
+        let lang = self.lang.clone();
+        let status = self.tr_text("代码语言已更新");
+        let guard = self.selection_guard();
+        pick_code_language(&self.window, &lang, &current, &guard, move |language| {
+            this.send_command(&state, "setCodeBlockLanguageAt", &code_language_at_text(position, &language));
+            this.set_status(&status);
+        });
+    }
+
+    /// 复制整段代码(代码块与 Front Matter 的复制按钮):写进剪贴板,状态栏报结果。
+    fn copy_code_block_text(self: &Rc<Self>, text: &str) {
+        self.window.clipboard().set_text(text);
+        self.set_status(&self.tr_text("已复制"));
+    }
+
+    /// 查找栏的「当前 / 总数」:`1 / 3`。没有匹配时空着;内核报来的总数是 0。
+    fn show_find_count(&self, current: Option<u64>, total: Option<u64>) {
+        let Some((current, total)) = current.zip(total).filter(|(_, total)| *total > 0) else {
+            self.find_count.set_text("");
+            return;
+        };
+        // 内核从第一个匹配起算,没有匹配时总数是 0。
+        self.find_count.set_text(&format!("{current} / {total}"));
+    }
+
+    /// 转到脚注引用:光标在脚注定义上时,跳到文档里第一处引用它的地方。内核找不到时报失败。
+    fn go_to_footnote_reference(self: &Rc<Self>) {
+        let Some(state) = self.active_tab() else { return };
+        let Some(label) = state.command_state.borrow().footnote_definition_label().map(str::to_string) else { return };
+        let this = self.clone();
+        let missing = self.tr_text("找不到引用！");
+        self.send_command_with_result(&state, "goToFootnoteReference", &label, move |success| {
+            if !success {
+                alert(&this.window, &missing, this.language());
+            }
+        });
+    }
+
     /// 重命名后同步已打开标签:路径、磁盘基线、标题、恢复快照 path 字段。
     fn sync_tabs_after_rename(self: &Rc<Self>, old_abs: &Path, new_abs: &Path) {
         let states: Vec<_> = self.tab_states.borrow().clone();
@@ -3588,6 +3668,12 @@ impl AppWindow {
         }
     }
 
+    /// 发一条无参的内核命令,并在状态栏报一声结果(`status` 是已经按界面语言翻好的)。
+    fn send_command_to_active_with_status(self: &Rc<Self>, command: &str, status: &str) {
+        self.send_command_to_active(command);
+        self.set_status(status);
+    }
+
     /// 命令入口:路由(透传 vs 宿主)后分发。
     fn dispatch_command(self: &Rc<Self>, command_id: &str) {
         match route(command_id) {
@@ -3668,6 +3754,21 @@ impl AppWindow {
             "editImageCaption" => self.prompt_caption("setImageCaption", self.tr_text("编辑图片标题")),
             "setMathNumber" => self.prompt_math_number(),
             "resetFootnoteLabel" => self.prompt_reset_footnote_label(),
+            // 公式与 Mermaid 的源码编辑、重新渲染、删除:内核自带实现,直接交给它。
+            "editMath" | "editMermaid" | "rerenderMermaid" | "deleteMermaid" => self.send_command_to_active(id),
+            // 脚注:转到引用要等内核回包(找不到时提示);删除类顺带报一声状态栏。
+            "goToFootnoteReference" => self.go_to_footnote_reference(),
+            "goToFootnoteDefinition" | "deleteFootnoteReference" => self.send_command_to_active(id),
+            "clearFootnoteReferences" => self.send_command_to_active_with_status(id, &self.tr_text("已清空引用")),
+            "deleteFootnote" => self.send_command_to_active_with_status(id, &self.tr_text("已删除脚注")),
+            // 复制整段代码:文本取自内核报来的命令状态(代码块与 Front Matter 的右键菜单)。
+            "copyCodeBlock" => {
+                let text = self.command_state().and_then(|context| context.code_block_text().map(str::to_string));
+                match text {
+                    Some(text) => self.copy_code_block_text(&text),
+                    None => self.set_status(&self.tr_text("无法复制整段代码")),
+                }
+            }
             // 图片:本地图片拷入 assets 或引用原位置;网络图片只写引用;另存为读原始数据。
             "insertImage" => self.pick_local_image(false),
             "changeImage" => self.pick_local_image(true),

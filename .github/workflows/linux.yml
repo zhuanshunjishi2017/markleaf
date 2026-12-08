@@ -74,13 +74,13 @@ jobs:
       # 探针按场景断言宿主自己的行为:文档图片经 markleaf-asset:// 真实加载;右键菜单的
       # 生命周期约定,以及走真实窗口的闭环(菜单命令、endContextMenu、焦点归还编辑器、
       # 主菜单命令作用在选区上);带参数的命令对话框(超链接、表格、脚注、代码语言)与选区看护;
-      # 图片命令(真实的文件选择框:插入、更换、网络图片、另存为)。
+      # 图片命令(真实的文件选择框:插入、更换、网络图片、另存为);代码块、脚注与查找的宿主接线。
       # state 场景只打印不断言,是取内核载荷的诊断,不在这里跑。
-      - name: Headless probe (document images; context menu lifecycle and loop; command dialogs; image commands)
+      - name: Headless probe (document images; context menu lifecycle and loop; command dialogs; image commands; code, footnotes, find)
         working-directory: apps/linux
         env:
           WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: '1'
         run: |
-          for scenario in images lifecycle menu dialogs insert_image; do
+          for scenario in images lifecycle menu dialogs insert_image objects; do
             xvfb-run -a -s "-screen 0 1024x768x24" cargo run --bin probe -- "$scenario"
           done

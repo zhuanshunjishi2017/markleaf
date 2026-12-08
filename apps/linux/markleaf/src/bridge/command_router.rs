@@ -74,7 +74,11 @@ mod tests {
             assert!(!HOST_COMMANDS.contains(&kernel_id), "{kernel_id} 误入宿主集合");
         }
         // 要先问用户、再带着参数发给内核的命令必须由宿主处理(参数在宿主对话框里拿)。
-        for host_id in ["insertLink", "insertFootnote", "insertTable", "declareCodeLanguage", "setMathNumber"] {
+        // 取自各端都要宿主配合的命令:拿参数的对话框、选文件的图片命令、等回包的跳转。
+        for host_id in [
+            "insertLink", "insertFootnote", "insertTable", "declareCodeLanguage", "setMathNumber",
+            "insertImage", "changeImage", "saveImageAs", "goToFootnoteReference", "copyCodeBlock", "editMath", "editMermaid",
+        ] {
             assert!(HOST_COMMANDS.contains(&host_id), "{host_id} 应由宿主处理");
         }
     }

@@ -22,8 +22,8 @@ use markleaf::editor::webview::build_context;
 use markleaf::ui::window::AppWindow;
 
 use super::widgets::{
-    caret_in, find_all_of_type, find_button, find_editor, find_label, find_of_type, js, open_alert, select, step, wait_closed,
-    with_dialog,
+    caret_in, find_all_of_type, find_button, find_editor, find_label, find_of_type, js, open_alert, select, step, wait_alert,
+    wait_closed, with_dialog,
 };
 use super::Session;
 
@@ -84,31 +84,6 @@ fn activate(window: &AppWindow, command: &str) {
 /// 对话框里的单行输入框。
 fn entry_row(dialog: &adw::AlertDialog) -> Option<adw::EntryRow> {
     find_of_type(dialog, adw::EntryRow::static_type()).and_then(|widget| widget.downcast::<adw::EntryRow>().ok())
-}
-
-/// 等标题为 `heading` 的对话框弹出(每 150ms 看一次,最多 `attempts` 次)再继续。
-/// 回包之后才弹的提示框(内核拒绝了一次操作)要走这里。
-fn wait_alert(
-    session: &Rc<Session>,
-    window: Rc<AppWindow>,
-    heading: &'static str,
-    attempts: u32,
-    next: impl FnOnce(&Rc<Session>, adw::AlertDialog) + 'static,
-) {
-    if attempts == 0 {
-        session.fail(format!("对话框「{heading}」没有弹出"));
-        return;
-    }
-    step(session, 150, move |session| {
-        let found = find_all_of_type(window.gtk_window(), adw::AlertDialog::static_type())
-            .into_iter()
-            .filter_map(|widget| widget.downcast::<adw::AlertDialog>().ok())
-            .find(|dialog| dialog.is_mapped() && dialog.heading().as_deref() == Some(heading));
-        match found {
-            Some(dialog) => next(session, dialog),
-            None => wait_alert(session, window, heading, attempts - 1, next),
-        }
-    });
 }
 
 /// 轮询编辑器状态直到 `ready` 成立(每 150ms 一次,最多 `attempts` 次)再继续。

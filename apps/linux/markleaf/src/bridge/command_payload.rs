@@ -65,6 +65,12 @@ pub fn table_command_text(rows: u32, columns: u32) -> String {
     format!("{},{}", clamp(rows), clamp(columns))
 }
 
+/// 给指定位置的代码块声明语言的命令文本:JSON 字符串 `{"position":…,"language":…}`。
+/// 代码块的语言按钮报出它在文档里的位置(内核 setCodeBlockLanguageAt 的载荷)。
+pub fn code_language_at_text(position: i64, language: &str) -> String {
+    json!({ "position": position, "language": language }).to_string()
+}
+
 /// 图片 URL 是否可用(对齐 macOS insertImageFromUrl):scheme 是 http 或 https,且主机部分非空。
 /// 不引入 URL 解析库:去掉 `scheme://` 前缀后看剩下什么。
 pub fn is_http_url(input: &str) -> bool {
@@ -139,5 +145,9 @@ mod tests {
         assert_eq!(table_command_text(1, 100), "1,100");
         assert_eq!(table_command_text(0, 5), "3,5");
         assert_eq!(table_command_text(4, 101), "4,3");
+        // 给指定位置的代码块声明语言:JSON 对象;空串表示清除声明。
+        assert_eq!(parse(code_language_at_text(42, "rust")), json!({ "position": 42, "language": "rust" }));
+        assert_eq!(parse(code_language_at_text(0, "")), json!({ "position": 0, "language": "" }));
+        assert_eq!(parse(code_language_at_text(7, "a\"b")), json!({ "position": 7, "language": "a\"b" }));
     }
 }

@@ -2,7 +2,7 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use gtk::prelude::*;
+use adw::prelude::*;
 
 use markleaf::ui::window::AppWindow;
 
@@ -364,6 +364,31 @@ pub fn with_dialog(session: &Rc<Session>, window: Rc<AppWindow>, next: impl FnOn
     step(session, 400, move |session| match open_alert(&window) {
         Some(dialog) => next(session, dialog),
         None => session.fail("命令没有弹出对话框"),
+    });
+}
+
+/// 等标题为 `heading` 的对话框弹出(每 150ms 看一次,最多 `attempts` 次)再继续。
+/// 回包之后才弹的提示框(内核拒绝了一次操作)要走这里。
+pub fn wait_alert(
+    session: &Rc<Session>,
+    window: Rc<AppWindow>,
+    heading: &'static str,
+    attempts: u32,
+    next: impl FnOnce(&Rc<Session>, adw::AlertDialog) + 'static,
+) {
+    if attempts == 0 {
+        session.fail(format!("对话框「{heading}」没有弹出"));
+        return;
+    }
+    step(session, 150, move |session| {
+        let found = find_all_of_type(window.gtk_window(), adw::AlertDialog::static_type())
+            .into_iter()
+            .filter_map(|widget| widget.downcast::<adw::AlertDialog>().ok())
+            .find(|dialog| dialog.is_mapped() && dialog.heading().as_deref() == Some(heading));
+        match found {
+            Some(dialog) => next(session, dialog),
+            None => wait_alert(session, window, heading, attempts - 1, next),
+        }
     });
 }
 
