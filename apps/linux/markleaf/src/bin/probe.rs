@@ -113,6 +113,8 @@ mod widgets;
 mod x11;
 #[path = "probe/drop.rs"]
 mod drop;
+#[path = "probe/readonly.rs"]
+mod readonly;
 
 const DEADLINE_SECONDS: u64 = 120;
 
@@ -134,6 +136,7 @@ fn main() {
         ("objects", objects::run),
         ("clipboard", clipboard::run),
         ("drop", drop::run),
+        ("readonly", readonly::run),
         ("lifecycle", menu_lifecycle::run),
         ("menu", menu::run),
         ("state", state::run),

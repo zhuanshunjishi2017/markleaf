@@ -7,6 +7,7 @@ pub mod command_state;
 pub mod editor_bridge;
 pub mod messages;
 pub mod protocol;
+pub mod read_only;
 pub mod session_state;
 
 pub use protocol::EditorEnvelope as EditorMessage;

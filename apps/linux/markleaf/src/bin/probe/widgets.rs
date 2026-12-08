@@ -253,6 +253,7 @@ fn wait_page_focus(session: &Rc<Session>, webview: Rc<webkit::WebView>, attempts
 }
 
 /// 把选区放到编辑器里第一个包含 `needle` 的文本节点上:`[start, end)` 相对 `needle` 的起点。
+/// 先让编辑器拿着键盘焦点:内核有焦点时才会跟随页面里的选区变化。
 pub fn select(
     session: &Rc<Session>,
     webview: Rc<webkit::WebView>,
@@ -261,22 +262,45 @@ pub fn select(
     end: u32,
     next: impl FnOnce(&Rc<Session>) + 'static,
 ) {
-    focus_editor(session, webview.clone(), move |session| {
-        let (detour, target) = (PLACE.to_owned(), PLACE.to_owned());
-        let detour = detour.replacen("__RANGE__", "range.setStart(node, at); range.setEnd(node, at);", 1);
-        let target = target.replacen(
-            "__RANGE__",
-            &format!("range.setStart(node, at + {start}); range.setEnd(node, at + {end});"),
-            1,
-        );
-        let (detour, target) = (
-            detour.replacen("__NEEDLE__", &serde_json::to_string(needle).expect("字符串总能序列化成 JSON"), 1),
-            target.replacen("__NEEDLE__", &serde_json::to_string(needle).expect("字符串总能序列化成 JSON"), 1),
-        );
-        place(session, webview, detour, target, move |session, value| {
-            expect!(session, value["placed"] == true, "没能在编辑器里定位「{needle}」:{value}");
-            next(session);
-        });
+    focus_editor(session, webview.clone(), move |session| place_selection(session, webview, needle, start, end, next));
+}
+
+/// 同 [`select`],但不强求键盘焦点:只读的编辑器不接受焦点,文字照样能选。
+/// 内核没有焦点时不会跟随页面里的选区,所以要拷贝这段文字得先让页面把选区报上去。
+pub fn select_without_focus(
+    session: &Rc<Session>,
+    webview: Rc<webkit::WebView>,
+    needle: &'static str,
+    start: u32,
+    end: u32,
+    next: impl FnOnce(&Rc<Session>) + 'static,
+) {
+    place_selection(session, webview, needle, start, end, next);
+}
+
+/// 摆选区(见 [`select`])。
+fn place_selection(
+    session: &Rc<Session>,
+    webview: Rc<webkit::WebView>,
+    needle: &'static str,
+    start: u32,
+    end: u32,
+    next: impl FnOnce(&Rc<Session>) + 'static,
+) {
+    let (detour, target) = (PLACE.to_owned(), PLACE.to_owned());
+    let detour = detour.replacen("__RANGE__", "range.setStart(node, at); range.setEnd(node, at);", 1);
+    let target = target.replacen(
+        "__RANGE__",
+        &format!("range.setStart(node, at + {start}); range.setEnd(node, at + {end});"),
+        1,
+    );
+    let (detour, target) = (
+        detour.replacen("__NEEDLE__", &serde_json::to_string(needle).expect("字符串总能序列化成 JSON"), 1),
+        target.replacen("__NEEDLE__", &serde_json::to_string(needle).expect("字符串总能序列化成 JSON"), 1),
+    );
+    place(session, webview, detour, target, move |session, value| {
+        expect!(session, value["placed"] == true, "没能在编辑器里定位「{needle}」:{value}");
+        next(session);
     });
 }
 

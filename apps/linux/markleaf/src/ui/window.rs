@@ -17,6 +17,7 @@ use crate::bridge::clipboard::{
     PasteStatus, SelectionExport,
 };
 use crate::bridge::messages::{EditorMessage, EditorMessageType, HostMessage};
+use crate::bridge::read_only::{is_blocked, needs_confirmation, state_after_save_as, ReadOnlyState, Toggle};
 use crate::bridge::session_state::EditorSessionState;
 use crate::data::recovery::{discard_recovery, save_recovery, RecoveryEntry};
 use crate::data::settings::AppSettings;
@@ -221,8 +222,8 @@ struct TabState {
     /// 右键菜单的结构、菜单项的启用态、各编辑命令的前提条件都从这里读。
     command_state: RefCell<crate::bridge::command_state::CommandState>,
     close_after_save: std::cell::Cell<bool>,
-    /// 只读模式(宿主切换;内核状态以 readOnly 面板字段为准)。
-    read_only: std::cell::Cell<bool>,
+    /// 「只读模式」遇上有未保存的修改、用户选了保存:保存成功后转只读。
+    read_only_after_save: std::cell::Cell<bool>,
 }
 
 struct TabDocument {
@@ -240,6 +241,9 @@ struct TabDocument {
     recovered_markdown: Option<String>,
     /// 未命名文档的序号:标签显示「未命名 N」(对齐 macOS);文档有路径后不再使用。
     untitled_sequence: Option<u32>,
+    /// 只读模式:载入文档的那一刻随 readOnly 下发给内核;权限只读的文档是锁定的
+    /// (见 bridge::read_only)。
+    read_only: crate::bridge::read_only::ReadOnlyState,
 }
 
 impl Default for TabDocument {
@@ -258,6 +262,7 @@ impl Default for TabDocument {
             pending_save: false,
             recovered_markdown: None,
             untitled_sequence: None,
+            read_only: Default::default(),
         }
     }
 }
@@ -1023,6 +1028,7 @@ impl AppWindow {
                 DocumentSnapshot::default(),
                 Some(markdown),
                 "markdown",
+                false,
             );
             self.tabs.borrow().set_selected_page(&page);
             return;
@@ -1047,11 +1053,16 @@ impl AppWindow {
         snapshot: DocumentSnapshot,
         recovered_markdown: Option<String>,
     ) -> adw::TabPage {
-        self.create_tab_inner(Some(path), snapshot, recovered_markdown, "markdown")
+        self.create_tab_inner(Some(path), snapshot, recovered_markdown, "markdown", false)
+    }
+
+    /// 以只读方式打开的文档:新标签从一开始就是只读的。
+    fn create_read_only_tab_with_snapshot(self: &Rc<Self>, path: PathBuf, snapshot: DocumentSnapshot) -> adw::TabPage {
+        self.create_tab_inner(Some(path), snapshot, None, "markdown", true)
     }
 
     fn create_tab_blank_with_type(self: &Rc<Self>, document_type: &str) {
-        let page = self.create_tab_inner(None, DocumentSnapshot::default(), None, document_type);
+        let page = self.create_tab_inner(None, DocumentSnapshot::default(), None, document_type, false);
         self.tabs.borrow().set_selected_page(&page);
     }
 
@@ -1061,6 +1072,7 @@ impl AppWindow {
         snapshot: DocumentSnapshot,
         recovered_markdown: Option<String>,
         document_type: &str,
+        open_read_only: bool,
     ) -> adw::TabPage {
         let detection = detect(&snapshot.bytes);
         let decision = EncodingDecision::from_detection(&detection);
@@ -1089,6 +1101,11 @@ impl AppWindow {
         } else {
             None
         };
+        // 只读:用户要求的,或者文件在磁盘上不可写(权限只读的文档锁定)。
+        let read_only = ReadOnlyState::on_open(
+            open_read_only,
+            path.as_deref().map(crate::bridge::read_only::file_is_writable),
+        );
         let document = TabDocument {
             path: path.clone(),
             disk: snapshot,
@@ -1100,6 +1117,7 @@ impl AppWindow {
             pending_save: false,
             recovered_markdown: recovered_markdown.clone(),
             untitled_sequence,
+            read_only,
         };
         let tab_name = self.tab_display_name(&document);
         page.set_title(tab_name.as_str());
@@ -1121,7 +1139,7 @@ impl AppWindow {
             last_editor_status: RefCell::new(None),
             command_state: RefCell::new(crate::bridge::command_state::CommandState::default()),
             close_after_save: std::cell::Cell::new(false),
-            read_only: std::cell::Cell::new(false),
+            read_only_after_save: std::cell::Cell::new(false),
         });
         self.tab_states.borrow_mut().push(state.clone());
         log::debug!("[create_tab] document_id={document_id} path={path:?} title={tab_name}");
@@ -1245,10 +1263,11 @@ impl AppWindow {
                 .unwrap_or_else(|| detect(&document.disk.bytes).decoded);
             let initial_dirty = document.recovered_markdown.is_some();
             let document_type = document.document_type.clone();
+            let read_only = document.read_only.read_only;
             let payload = serde_json::json!({
                 "markdown": markdown,
                 "documentType": document_type,
-                "readOnly": false,
+                "readOnly": read_only,
                 "initialDirty": initial_dirty,
                 "scrollTop": 0,
                 "restoreViewState": true,
@@ -1635,6 +1654,10 @@ impl AppWindow {
                 self.tabs.borrow().close_page(&state.page);
             }
         }
+        // 「保存后转只读」:保存失败(冲突等)就不转,内容原样留着等用户处置。
+        if saved && state.read_only_after_save.replace(false) {
+            self.apply_read_only(state, true);
+        }
     }
 
     fn save_tab(self: &Rc<Self>, state: &Rc<TabState>) {
@@ -1665,14 +1688,16 @@ impl AppWindow {
                 if state.close_after_save.replace(false) {
                     state.webview.widget().set_sensitive(true);
                 }
+                state.read_only_after_save.set(false);
                 return;
             };
-            // 另存:切换目标路径后走保存闭环。
+            // 另存:切换目标路径后走保存闭环。只读文档从此能保存了(对齐两端:只读文档只能另存为不同的文件)。
             {
                 let mut document = state.document.borrow_mut();
                 document.path = Some(path);
                 document.disk = DocumentSnapshot::default();
             }
+            this.refresh_read_only_after_move(&state);
             this.sync_image_root(&state);
             this.save_tab(&state);
         });
@@ -1954,7 +1979,10 @@ impl AppWindow {
         let document = state.document.borrow();
         let name = self.tab_display_name(&document);
         let marker = if document.dirty { " •" } else { "" };
-        state.page.set_title(&format!("{name}{marker}"));
+        // 只读的文档标题后面带「只读」(macOS 是标签上的状态标记)。
+        let read_only = if document.read_only.read_only { self.tr_text("只读") } else { String::new() };
+        let title = if read_only.is_empty() { format!("{name}{marker}") } else { format!("{name}{marker} · {read_only}") };
+        state.page.set_title(&title);
     }
 
     /// 把标签当前的文档目录登记给图片 scheme(相对路径的图片按它解析)。
@@ -2268,7 +2296,7 @@ impl AppWindow {
             let payload = serde_json::json!({
                 "markdown": markdown,
                 "documentType": state.document.borrow().document_type,
-                "readOnly": false,
+                "readOnly": state.document.borrow().read_only.read_only,
                 "initialDirty": true,
                 "scrollTop": 0,
                 "restoreViewState": true,
@@ -2750,19 +2778,82 @@ impl AppWindow {
         self.sidebar_animation.replace(Some(SidebarAnimation { source, opening }));
     }
 
-    /// 只读模式切换:内核 setReadOnly(1/0);状态写 TabDocument.read_only。
+    /// 「只读模式」命令(对齐 macOS toggleReadOnlyMode):权限只读的文档解不开,状态栏说明;
+    /// 有未保存的修改先走「保存 / 不保存 / 取消」;其余直接切换。
     fn toggle_read_only_mode(self: &Rc<Self>) {
         let Some(state) = self.active_tab() else { return };
-        let next = !state.read_only.get();
-        state.read_only.set(next);
-        let document_id = state.document.borrow().document_id.clone();
-        state.webview.post_to_editor(&HostMessage::command_with_request(
-            &document_id,
-            0,
-            serde_json::json!({ "command": "setReadOnly", "text": if next { "1" } else { "0" } }),
-            None,
-        ));
-        self.set_status(&self.tr_text(if next { "已开启只读模式" } else { "已关闭只读模式" }));
+        let (current, dirty) = {
+            let document = state.document.borrow();
+            (document.read_only, document.dirty)
+        };
+        match current.toggle(dirty) {
+            Toggle::BlockedFileNotWritable => self.set_status(&self.tr_text("文件系统权限为只读")),
+            Toggle::ResolveUnsavedChanges => self.request_read_only_disposition(&state),
+            Toggle::MakeReadOnly => self.apply_read_only(&state, true),
+            Toggle::MakeEditable => self.apply_read_only(&state, false),
+        }
+    }
+
+    /// 转只读之前处置未保存的修改:保存(有路径直接存,没有先另存为)/ 不保存 / 取消。
+    /// 保存是异步的,成功之后由 handle_snapshot 续做切换。
+    fn request_read_only_disposition(self: &Rc<Self>, state: &Rc<TabState>) {
+        let name = self.tab_display_name(&state.document.borrow());
+        let dialog = adw::MessageDialog::builder()
+            .heading(self.tr_fmt("是否保存对“%@”的修改？", &[&name]))
+            .body(self.tr_text("不保存将丢弃本次编辑内容。"))
+            .transient_for(&self.window)
+            .modal(true)
+            .build();
+        dialog.add_response("cancel", &self.tr_text("取消"));
+        dialog.add_response("discard", &self.tr_text("不保存"));
+        dialog.add_response("save", &self.tr_text("保存"));
+        dialog.set_response_appearance("save", adw::ResponseAppearance::Suggested);
+        dialog.set_close_response("cancel");
+        let this = self.clone();
+        let state_for_save = state.clone();
+        dialog.connect_response(None, move |dialog, response| {
+            dialog.close();
+            match response {
+                "save" => {
+                    state_for_save.read_only_after_save.set(true);
+                    this.save_tab(&state_for_save);
+                }
+                "discard" => {
+                    // 放弃修改:内容原样留在编辑器里,只是不再当作未保存。
+                    state_for_save.document.borrow_mut().dirty = false;
+                    this.update_tab_title(&state_for_save);
+                    this.apply_read_only(&state_for_save, true);
+                }
+                _ => {}
+            }
+        });
+        dialog.present();
+    }
+
+    /// 把只读状态下发给内核并记在文档上;标签标题带上只读标记,状态栏报一声。
+    fn apply_read_only(self: &Rc<Self>, state: &Rc<TabState>, read_only: bool) {
+        state.document.borrow_mut().read_only.read_only = read_only;
+        self.send_command(state, "setReadOnly", if read_only { "1" } else { "0" });
+        self.update_tab_title(state);
+        self.set_status(&self.tr_text(if read_only { "已开启只读模式" } else { "已关闭只读模式" }));
+    }
+
+    /// 另存为(或工作区重命名)之后文档按新文件重新推导只读状态:原先要求的只读取消,
+    /// 新文件不可写则锁定。返回状态有没有变。
+    fn refresh_read_only_after_move(self: &Rc<Self>, state: &Rc<TabState>) {
+        let path = state.document.borrow().path.clone();
+        let Some(path) = path else { return };
+        let next = state_after_save_as(&path);
+        let changed = {
+            let mut document = state.document.borrow_mut();
+            let changed = document.read_only != next;
+            document.read_only = next;
+            changed
+        };
+        if changed {
+            self.send_command(state, "setReadOnly", if next.read_only { "1" } else { "0" });
+            self.update_tab_title(state);
+        }
     }
 
     /// 文本写入系统剪贴板。
@@ -3068,6 +3159,7 @@ impl AppWindow {
                 document.path = Some(new_abs.to_path_buf());
                 document.disk.path = new_abs.to_path_buf();
             }
+            self.refresh_read_only_after_move(state);
             self.update_tab_title(state);
             self.sync_image_root(state);
             // 恢复快照(若存在)同步 path 与显示名,避免还原时打开旧路径。
@@ -3958,20 +4050,63 @@ impl AppWindow {
         });
     }
 
-    /// 打开文档为只读标签(工具提示与保存命令受 read_only 标志约束)。
+    /// 以只读方式打开文档。它已经在某个标签里时切到那个标签:已经只读的什么都不用做,
+    /// 还能编辑的先问一声再转(macOS 与 Windows 一致);不在任何标签里才新开一个只读标签。
     fn open_document_in_tab_read_only(self: &Rc<Self>, path: &Path) {
-        self.open_document_in_tab(path);
-        if let Some(state) = self.tab_states.borrow().last().cloned() {
-            state.read_only.set(true);
-            let document_id = state.document.borrow().document_id.clone();
-            state.webview.post_to_editor(&HostMessage::command_with_request(
-                &document_id,
-                0,
-                serde_json::json!({ "command": "setReadOnly", "text": "1" }),
-                None,
-            ));
-            self.set_status(&self.tr_fmt("已打开 %@", &[&path.display()]));
+        let existing = self.tab_states.borrow().iter().find(|state| state.document.borrow().path.as_deref() == Some(path)).cloned();
+        let Some(state) = existing else {
+            let this = self.clone();
+            let path = path.to_path_buf();
+            glib::spawn_future_local(async move {
+                let path_for_task = path.clone();
+                match gio::spawn_blocking(move || read_document(&path_for_task)).await {
+                    Ok(Ok(snapshot)) => {
+                        let page = this.create_read_only_tab_with_snapshot(path, snapshot);
+                        this.tabs.borrow().set_selected_page(&page);
+                    }
+                    Ok(Err(err)) => {
+                        log::warn!("[window] 无法读取 {}: {err}", path.display());
+                        this.set_status(&this.tr_fmt("无法读取 %@：%@", &[&path.display(), &err]));
+                    }
+                    Err(_) => {
+                        log::warn!("[window] 读取任务 panic:{}", path.display());
+                        this.set_status(&this.tr_fmt("无法读取 %@", &[&path.display()]));
+                    }
+                }
+            });
+            return;
+        };
+        self.tabs.borrow().set_selected_page(&state.page);
+        let current = state.document.borrow().read_only;
+        if !needs_confirmation(current) {
+            return;
         }
+        // 问一声:对话框开着期间用户可能关了标签或换了文档,回包时再核对。
+        let document_id = state.document.borrow().document_id.clone();
+        let dialog = adw::MessageDialog::builder()
+            .heading(self.tr_text("将已打开的文档转为只读？"))
+            .body(self.tr_text("当前内容、选区和未保存的修改将保留。"))
+            .transient_for(&self.window)
+            .modal(true)
+            .build();
+        dialog.add_response("cancel", &self.tr_text("取消"));
+        dialog.add_response("readonly", &self.tr_text("转为只读"));
+        dialog.set_response_appearance("readonly", adw::ResponseAppearance::Suggested);
+        dialog.set_close_response("cancel");
+        let this = self.clone();
+        dialog.connect_response(None, move |dialog, response| {
+            dialog.close();
+            if response == "readonly" && this.tab_still_shows(&state, &document_id) {
+                this.apply_read_only(&state, true);
+            }
+        });
+        dialog.present();
+    }
+
+    /// 对话框回包时核对:标签还开着,而且还是刚才那个文档(中间没有重新载入或换文档)。
+    fn tab_still_shows(&self, state: &Rc<TabState>, document_id: &str) -> bool {
+        let open = self.tab_states.borrow().iter().any(|tab| Rc::ptr_eq(tab, state));
+        open && state.document.borrow().document_id == document_id
     }
 
     /// 在工作区定位:侧栏树中选中当前文档(菜单入口)。
@@ -4136,9 +4271,19 @@ impl AppWindow {
         self.set_status(status);
     }
 
-    /// 命令入口:路由(透传 vs 宿主)后分发。
+    /// 命令入口:路由(透传 vs 宿主)后分发。只读文档先拦:改文档的命令到不了内核,
+    /// 需要宿主先做事的命令(弹对话框、拷图片)也不会白做一遍。
     fn dispatch_command(self: &Rc<Self>, command_id: &str) {
-        match route(command_id) {
+        let route = route(command_id);
+        let id = match route {
+            CommandRoute::Passthrough => command_id,
+            CommandRoute::Host(id) => id,
+        };
+        let read_only = self.active_tab().is_some_and(|state| state.document.borrow().read_only.read_only);
+        if read_only && is_blocked(true, id) {
+            return;
+        }
+        match route {
             CommandRoute::Passthrough => self.send_command_to_active(command_id),
             CommandRoute::Host(id) => self.dispatch_host_command(id),
         }
