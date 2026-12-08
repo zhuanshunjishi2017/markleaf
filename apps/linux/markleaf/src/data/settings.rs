@@ -3,7 +3,7 @@
 // 未知键保留策略:serde 无法表达"保留未知字段",save 以磁盘现有 JSON 为底、
 // 逐键覆盖已知字段(merge)——其他端/未来版本写入的键不丢失。
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -114,6 +114,11 @@ pub struct AppSettings {
     pub use_relative_paths: bool,
     /// 相对引用以 `./` 开头(对齐 macOS prefixRelativeWithDotSlash)。
     pub prefix_relative_with_dot_slash: bool,
+    /// 粘贴的剪贴板图片落到哪里:`"copyToAssets"`(文档目录 assets/)或其他(图片默认目录);
+    /// 键名与取值对齐 macOS clipboardImageHandling。
+    pub clipboard_image_handling: String,
+    /// 图片默认目录(空串表示系统的「图片」目录下的 MarkLeaf;对齐 macOS imageDefaultDirectory)。
+    pub image_default_directory: String,
 }
 
 impl AppSettings {
@@ -164,6 +169,22 @@ impl AppSettings {
         }
     }
 
+    /// 粘贴的剪贴板图片是否拷到文档目录 assets/。
+    pub fn clipboard_image_copied_to_assets(&self) -> bool {
+        self.clipboard_image_handling == "copyToAssets"
+    }
+
+    /// 剪贴板图片的默认目录:设置里指定了就用它,否则是系统「图片」目录下的 MarkLeaf,
+    /// 没有「图片」目录时是用户主目录下的 MarkLeaf(对齐 macOS imageTargetDirectory)。
+    pub fn clipboard_image_default_directory(&self) -> PathBuf {
+        if !self.image_default_directory.is_empty() {
+            return PathBuf::from(&self.image_default_directory);
+        }
+        gtk::glib::user_special_dir(gtk::glib::UserDirectory::Pictures)
+            .unwrap_or_else(gtk::glib::home_dir)
+            .join("MarkLeaf")
+    }
+
     /// 最近项目子菜单条目构造参数(文件与文件夹两组,供菜单层渲染)。
     pub fn recent_menu_entries(&self) -> (Vec<RecentEntry>, Vec<RecentEntry>) {
         (
@@ -210,6 +231,8 @@ impl Default for AppSettings {
             file_image_handling: "copyToAssets".into(),
             use_relative_paths: true,
             prefix_relative_with_dot_slash: true,
+            clipboard_image_handling: "copyToAssets".into(),
+            image_default_directory: String::new(),
         }
     }
 }

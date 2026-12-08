@@ -123,12 +123,14 @@ pub fn js(
     done: impl FnOnce(&Rc<Session>, serde_json::Value) + 'static,
 ) {
     let session = session.clone();
+    // 失败时把脚本的开头一起报出来:场景里求值的地方多,只报错误认不出是哪一处。
+    let head = script.chars().take(400).collect::<String>();
     eval_js(&webview, script, move |result| match result {
         Ok(raw) => match serde_json::from_str::<serde_json::Value>(&raw) {
             Ok(value) => done(&session, value),
             Err(error) => session.fail(format!("页面求值结果不是 JSON({error}):{raw}")),
         },
-        Err(error) => session.fail(format!("页面求值失败:{error}")),
+        Err(error) => session.fail(format!("页面求值失败:{error};脚本:{head}")),
     })
 }
 
@@ -163,6 +165,53 @@ pub fn read_clipboard(session: &Rc<Session>, attempts: u32, next: impl FnOnce(&R
             Ok(None) | Err(_) => read_clipboard(&session, attempts - 1, retry_with),
         });
     });
+}
+
+/// 系统剪贴板此刻声明的 MIME 类型。
+pub fn clipboard_mime_types() -> Vec<String> {
+    system_clipboard()
+        .map(|clipboard| clipboard.formats().mime_types().iter().map(|mime| mime.to_string()).collect())
+        .unwrap_or_default()
+}
+
+/// 把一个内容提供者放进系统剪贴板。
+pub fn set_clipboard_content(content: Option<&gtk::gdk::ContentProvider>) {
+    if let Some(clipboard) = system_clipboard() {
+        clipboard.set_content(content).expect("写系统剪贴板");
+    }
+}
+
+/// 读剪贴板里 text/html 的内容(剪贴板不提供或读不到时为 None)交给 `next`。
+pub fn read_clipboard_html(session: &Rc<Session>, attempts: u32, next: impl FnOnce(&Rc<Session>, Option<String>) + Clone + 'static) {
+    let Some(clipboard) = system_clipboard() else {
+        session.fail("这个显示上没有系统剪贴板");
+        return;
+    };
+    step(session, 150, move |session| {
+        let session = session.clone();
+        let retry_with = next.clone();
+        clipboard.read_async(&["text/html"], gtk::glib::Priority::DEFAULT, None::<&gtk::gio::Cancellable>, move |result| {
+            let Ok((stream, _mime)) = result else {
+                retry_or_finish(session, attempts, retry_with, None);
+                return;
+            };
+            let session = session.clone();
+            let retry_with = retry_with.clone();
+            stream.read_bytes_async(64 * 1024 * 1024, gtk::glib::Priority::DEFAULT, None::<&gtk::gio::Cancellable>, move |bytes| {
+                let html = bytes.ok().map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+                retry_or_finish(session, attempts, retry_with, html);
+            });
+        });
+    });
+}
+
+/// 剪贴板读不到 HTML:还有次数就再读一次,用完就把 None 交给 `next`(它可能本来就不提供 HTML)。
+fn retry_or_finish(session: Rc<Session>, attempts: u32, next: impl FnOnce(&Rc<Session>, Option<String>) + Clone + 'static, html: Option<String>) {
+    if html.is_some() || attempts <= 1 {
+        next(&session, html);
+    } else {
+        read_clipboard_html(&session, attempts - 1, next);
+    }
 }
 
 /// 让编辑器拿着键盘焦点,等页面安定下来再继续。

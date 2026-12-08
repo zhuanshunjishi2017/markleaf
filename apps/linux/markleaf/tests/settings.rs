@@ -58,6 +58,26 @@ fn image_settings_use_the_macos_keys_and_default_when_absent() {
 }
 
 #[test]
+fn clipboard_image_settings_use_the_macos_keys() {
+    // 默认与 macOS 一致:拷到 assets,没有自定义的默认目录。
+    let settings = AppSettings::default();
+    assert_eq!(settings.clipboard_image_handling, "copyToAssets");
+    assert!(settings.image_default_directory.is_empty());
+    assert!(settings.clipboard_image_copied_to_assets());
+
+    let path = temp_path("clipboard-image");
+    std::fs::write(&path, r#"{"clipboardImageHandling":"defaultDirectory","imageDefaultDirectory":"/home/u/Pictures"}"#).expect("预置");
+    let loaded = load_settings(&path);
+    // 与 macOS 的 `== "copyToAssets"` 语义一致:其他取值都落到默认目录。
+    assert!(!loaded.clipboard_image_copied_to_assets());
+    assert_eq!(loaded.clipboard_image_default_directory(), std::path::PathBuf::from("/home/u/Pictures"));
+
+    // 没有自定义目录:系统「图片」目录(没有就是主目录)下的 MarkLeaf。
+    let base = gtk::glib::user_special_dir(gtk::glib::UserDirectory::Pictures).unwrap_or_else(gtk::glib::home_dir);
+    assert_eq!(AppSettings::default().clipboard_image_default_directory(), base.join("MarkLeaf"));
+}
+
+#[test]
 fn round_trip_preserves_values() {
     let path = temp_path("roundtrip");
     let mut settings = AppSettings { markdown_style: "latex".into(), color_theme: "nord".into(), zoom_percent: 150, ..AppSettings::default() };

@@ -12,6 +12,10 @@ use gtk::pango;
 use gtk::PopoverMenu;
 
 use crate::bridge::command_router::{route, CommandRoute};
+use crate::bridge::clipboard::{
+    copy_content, paste_command, paste_status, read_clipboard, ClipboardKinds, ClipboardRead, CommandReply, CopyContent, CopyMode, PasteCommand,
+    PasteStatus, SelectionExport,
+};
 use crate::bridge::messages::{EditorMessage, EditorMessageType, HostMessage};
 use crate::bridge::session_state::EditorSessionState;
 use crate::data::recovery::{discard_recovery, save_recovery, RecoveryEntry};
@@ -19,6 +23,7 @@ use crate::data::settings::AppSettings;
 use crate::data::settings::StatusBarCommandDisplayMode;
 use crate::documents::controller::EncodingDecision;
 use crate::documents::encoding::{apply_newline, detect_newline, detect, encode};
+use crate::documents::drop::{classify, pasted_images};
 use crate::documents::store::{read_document, write_document, DocumentSnapshot, WriteError};
 use crate::editor::webview::{DownloadError, DownloadLimits, EditorWebView, WebContext};
 use crate::export::render::RenderBay;
@@ -27,8 +32,9 @@ use crate::bridge::command_payload::{
     code_language_at_text, insert_footnote_text, insert_image_text, is_http_url, reset_footnote_label_text, table_command_text,
 };
 use crate::documents::images::{
-    finish_original, image_source, import_image, read_local_original, suggested_image_name, write_bytes_atomically, ImageOriginal,
-    ImageSource, ImportError, ReadError, IMPORT_EXTENSIONS, MAX_ORIGINAL_BYTES,
+    finish_original, image_source, import_image, markdown_reference_path, read_local_original, suggested_image_name,
+    unique_target, write_bytes_atomically, ImageOriginal, ImageSource, ImportError, ReadError, IMPORT_EXTENSIONS,
+    MAX_ORIGINAL_BYTES,
 };
 use crate::ui::dialogs::{alert, guard_popover, pick_code_language, prompt_footnote, prompt_table_size, prompt_text, Prompt, SelectionGuard};
 use crate::workspace::mutation::NewFileKind;
@@ -328,6 +334,11 @@ pub struct AppWindow {
     /// 等待内核 commandResult 回包的命令:requestId → 回调。
     command_requests: RefCell<std::collections::HashMap<String, CommandResultCallback>>,
     command_request_seq: std::cell::Cell<u64>,
+    /// 等待内核 selectionExport 回包的复制请求:requestId → 回调。
+    selection_export_requests: RefCell<std::collections::HashMap<String, SelectionExportCallback>>,
+    selection_export_seq: std::cell::Cell<u64>,
+    /// 等待内核 commandResult 回包的粘贴命令:requestId → 发命令时的状态。
+    paste_requests: RefCell<std::collections::HashMap<String, PastePending>>,
 }
 
 /// 「图片另存为」读原始数据的失败:本地读取的,或网络下载的。
@@ -342,6 +353,63 @@ type ExportHtmlCallback = Box<dyn FnOnce(Result<String, String>)>;
 
 /// 等待内核回包的命令的回调(commandResult 的 success;超时按失败)。
 type CommandResultCallback = Box<dyn FnOnce(bool)>;
+
+/// 等待内核 selectionExport 回包的复制请求(回包,或超时)。
+type SelectionExportCallback = Box<dyn FnOnce(Rc<AppWindow>, Result<SelectionExport, ()>)>;
+
+/// 粘贴命令发出去那一刻的状态:内核的 commandResult 回来之后据此挑提示。
+#[derive(Debug, Clone, Copy)]
+struct PastePending {
+    source_mode: bool,
+    requests_formatted: bool,
+}
+
+/// 从剪贴板读 HTML 的上限:再大的内容读到这个字节数为止。
+const MAX_CLIPBOARD_HTML_BYTES: usize = 64 * 1024 * 1024;
+
+/// 一次粘贴的已知条件。读剪贴板是异步的,几个阶段之间靠它传递。
+#[derive(Debug, Clone, Copy)]
+struct PasteRequest {
+    kinds: ClipboardKinds,
+    source_mode: bool,
+    plain_only: bool,
+}
+
+/// 「粘贴」的几个阶段,按优先级排列。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PasteStage {
+    Files,
+    Bitmap,
+    Text,
+}
+
+/// 系统剪贴板此刻有什么(由它声明的格式得出)。GDK 把能转换成的类型并进了格式表,
+/// 所以文件管理器复制出来的文件、别的应用放的图片在这里都认得出,不分本进程还是别的进程写的。
+fn clipboard_kinds(clipboard: &gdk::Clipboard) -> ClipboardKinds {
+    let formats = clipboard.formats();
+    ClipboardKinds {
+        files: formats.contains_type(gdk::FileList::static_type()),
+        bitmap: formats.contains_type(gdk::Texture::static_type()),
+        text: formats.contains_type(glib::types::Type::STRING),
+        html: formats.contain_mime_type("text/html"),
+    }
+}
+
+/// 剪贴板里的文件列表换成本地路径(远程位置上的文件没有路径,跳过)。
+fn file_list_paths(value: &glib::Value) -> Vec<PathBuf> {
+    value
+        .get::<gdk::FileList>()
+        .map(|list| list.files().into_iter().filter_map(|file| file.path()).collect())
+        .unwrap_or_default()
+}
+
+/// 读剪贴板里的纯文本(没有或读不到时为 None)交给 `next`;最多等 10 秒,见 bridge::clipboard::read_clipboard。
+fn read_clipboard_plain(clipboard: &gdk::Clipboard, next: impl FnOnce(ClipboardRead<String>) + 'static) {
+    read_clipboard(
+        |done| clipboard.read_text_async(None::<&gio::Cancellable>, move |result| done(result.ok().flatten().map(|text| text.to_string()))),
+        next,
+    );
+}
 
 /// 导出所需的当前文档信息(活动标签)。
 #[derive(Clone)]
@@ -642,6 +710,9 @@ impl AppWindow {
             export_request_seq: std::cell::Cell::new(0),
             command_requests: RefCell::new(std::collections::HashMap::new()),
             command_request_seq: std::cell::Cell::new(0),
+            selection_export_requests: RefCell::new(std::collections::HashMap::new()),
+            selection_export_seq: std::cell::Cell::new(0),
+            paste_requests: RefCell::new(std::collections::HashMap::new()),
         });
 
         {
@@ -1060,6 +1131,7 @@ impl AppWindow {
             let state = state.clone();
             webview.connect_message(move |message| this.handle_editor_message(&state, message));
         }
+        self.attach_drop_target(&state);
 
         self.send_after_ready(&state);
 
@@ -1310,6 +1382,12 @@ impl AppWindow {
             }
             EditorMessageType::EditorStatusChanged => self.update_status_from_editor(state, &message),
             EditorMessageType::CommandResult => {
+                // 粘贴命令先看:回包里除了成功与否还有结果类型,状态栏报哪一句由它决定。
+                if let Some(pending) = message.request_id.as_deref().and_then(|request_id| self.paste_requests.borrow_mut().remove(request_id)) {
+                    let reply = CommandReply::from_payload(message.payload.as_ref());
+                    self.show_paste_status(paste_status(&reply, pending.source_mode, pending.requests_formatted));
+                    return;
+                }
                 // 带 requestId 的命令在这里等回包;没登记过的 requestId 一律丢弃。
                 let success = message.payload.as_ref().and_then(|p| p.get("success")).and_then(|v| v.as_bool()).unwrap_or(false);
                 let done = message.request_id.as_deref().and_then(|request_id| self.command_requests.borrow_mut().remove(request_id));
@@ -1317,6 +1395,18 @@ impl AppWindow {
                     done(success);
                 }
             }
+            // 复制命令等的就是这条:内核导出的选区(text / markdown / html)。
+            EditorMessageType::SelectionExport => {
+                let Some(done) = message.request_id.as_deref().and_then(|request_id| self.selection_export_requests.borrow_mut().remove(request_id)) else {
+                    return;
+                };
+                done(self.clone(), Ok(SelectionExport::from_payload(message.payload.as_ref())));
+            }
+            // 键盘粘贴走 WebKit 的原生路径:内核在 paste 事件里发现图片时交给宿主,
+            // 宿主按「粘贴」的同一套策略读剪贴板(不接的话,粘贴截图没有任何反应)。
+            EditorMessageType::PasteImage => self.paste_clipboard_into(state.clone(), false),
+            // dropFiles:从别的程序拖进来的文件由 WebView 上的放置目标截获(见 attach_drop_target),
+            // 页面收不到那次放置,这条消息到不了;到了也只带数量、不带路径,无事可做。
             EditorMessageType::ExportContent => {
                 // 导出窗口 / 导出流程按 requestId 登记的回调;别的回包一律丢弃。
                 let Some(request_id) = message.request_id.as_deref() else {
@@ -1625,11 +1715,8 @@ impl AppWindow {
         let zoom = state.zoom.get();
         let rect = gdk::Rectangle::new((x * zoom) as i32, (y * zoom) as i32, 1, 1);
 
-        // 剪贴板里有文本或图片才算有内容(GDK 只暴露 GType 列表)。
-        let clipboard_has_content = gtk::gdk::Display::default().is_some_and(|display| {
-            let types = display.clipboard().formats().types();
-            types.contains(&gtk::glib::Type::STRING) || types.contains(&gdk::Texture::static_type())
-        });
+        // 剪贴板里有能粘贴的东西(文件、图片、文本或 HTML)才算有内容。
+        let clipboard_has_content = clipboard_kinds(&self.window.clipboard()).has_content();
         let entries = context_menu::build(&state.command_state.borrow(), &self.lang, clipboard_has_content, read_only);
 
         // 消息多播会让本函数在一次右键里被调用多次:弹新前关旧,只留一个。
@@ -3264,6 +3351,367 @@ impl AppWindow {
         open_uri(url);
     }
 
+    // ---- 剪贴板 ----
+
+    /// 「拷贝」「拷贝为」与「剪切」:请内核导出选区,按模式写进系统剪贴板。
+    /// 剪切在复制之后删除选区;只读文档只复制、不删除(与两端一致)。
+    fn copy_selection_as(self: &Rc<Self>, mode: CopyMode, cut: bool) {
+        let Some(state) = self.active_tab() else { return };
+        let state_for_cut = state.clone();
+        self.request_selection_export(&state, move |this, result| {
+            let Ok(export) = result else {
+                this.set_status(&this.tr_text("剪贴板操作失败"));
+                return;
+            };
+            let Some(content) = copy_content(mode, &export) else {
+                this.set_status(&this.tr_text("当前没有可复制的文本"));
+                return;
+            };
+            if !this.write_clipboard(&content) {
+                this.set_status(&this.tr_text("剪贴板操作失败"));
+                return;
+            }
+            if cut && !state_for_cut.command_state.borrow().read_only() {
+                this.send_command(&state_for_cut, "deleteSelection", "");
+            }
+            let status = match mode {
+                CopyMode::Formatted => this.tr_text("已复制格式化内容"),
+                CopyMode::Html => this.tr_text("已复制 HTML"),
+                CopyMode::Markdown | CopyMode::PlainText => this.tr_text("已复制"),
+            };
+            this.set_status(&status);
+        });
+    }
+
+    /// 复制链接地址:光标所在链接的地址写进剪贴板(地址取自内核最近的命令状态)。
+    fn copy_link_address(self: &Rc<Self>) {
+        let Some(href) = self.command_state().and_then(|state| state.link_href().map(str::to_string)) else { return };
+        self.copy_text_to_clipboard(&href);
+    }
+
+    /// 把复制内容写进系统剪贴板:带 HTML 时与纯文本并列提供(text/html),其余只写纯文本。
+    fn write_clipboard(&self, content: &CopyContent) -> bool {
+        let clipboard = self.window.clipboard();
+        let text = gdk::ContentProvider::for_value(&content.text.to_value());
+        let provider = match &content.html {
+            Some(html) => gdk::ContentProvider::new_union(&[
+                text,
+                gdk::ContentProvider::for_bytes("text/html", &glib::Bytes::from(html.as_bytes())),
+            ]),
+            None => text,
+        };
+        clipboard.set_content(Some(&provider)).is_ok()
+    }
+
+    /// 请内核导出当前选区(exportSelection → selectionExport)。回包或超时(10 秒)时调用 `done`。
+    fn request_selection_export(
+        self: &Rc<Self>,
+        state: &Rc<TabState>,
+        done: impl FnOnce(Rc<AppWindow>, Result<SelectionExport, ()>) + 'static,
+    ) {
+        let request_id = format!("selection-{}", self.selection_export_seq.get() + 1);
+        self.selection_export_seq.set(self.selection_export_seq.get() + 1);
+        self.selection_export_requests.borrow_mut().insert(request_id.clone(), Box::new(done));
+        let document_id = state.document.borrow().document_id.clone();
+        state.webview.post_to_editor(&HostMessage::command_with_request(
+            &document_id,
+            0,
+            serde_json::json!({ "command": "exportSelection" }),
+            Some(&request_id),
+        ));
+        let this = self.clone();
+        glib::timeout_add_local_once(std::time::Duration::from_secs(10), move || {
+            if let Some(done) = this.selection_export_requests.borrow_mut().remove(&request_id) {
+                done(this.clone(), Err(()));
+            }
+        });
+    }
+
+    /// 菜单与右键菜单的「粘贴」「粘贴为纯文本」:作用于当前标签。
+    fn paste_into_active(self: &Rc<Self>, plain_only: bool) {
+        let Some(state) = self.active_tab() else { return };
+        self.paste_clipboard_into(state, plain_only);
+    }
+
+    /// 粘贴到指定标签。读剪贴板是异步的,读完时用户可能已经切换了标签,所以一开始就定下标签。
+    /// 只读文档不粘贴。
+    ///
+    /// 「粘贴为纯文本」只读纯文本(可视模式仍按 Markdown 解析)。「粘贴」在源码模式下先取文本、
+    /// 按字面插入;其余情况按优先级:文件管理器复制的文件 > 位图 > 文本或 HTML。
+    fn paste_clipboard_into(self: &Rc<Self>, state: Rc<TabState>, plain_only: bool) {
+        if state.command_state.borrow().read_only() {
+            return;
+        }
+        let clipboard = self.window.clipboard();
+        let request = PasteRequest {
+            kinds: clipboard_kinds(&clipboard),
+            source_mode: state.command_state.borrow().source_mode(),
+            plain_only,
+        };
+        // 源码模式先取文本;取不到(剪贴板里只有图片)再按「粘贴」的优先级往下走。
+        if plain_only || (request.source_mode && request.kinds.text) {
+            let (this, state) = (self.clone(), state.clone());
+            read_clipboard_plain(&clipboard, move |read| match read {
+                ClipboardRead::TimedOut => this.clipboard_read_timed_out(),
+                ClipboardRead::Read(plain) => {
+                    if !request.source_mode || paste_command(true, plain.as_deref(), None).is_some() {
+                        this.finish_paste(&state, request, plain, None);
+                    } else {
+                        this.paste_from_stage(&state, request, PasteStage::Files);
+                    }
+                }
+            });
+            return;
+        }
+        self.paste_from_stage(&state, request, PasteStage::Files);
+    }
+
+    /// 剪贴板的主人不回应:与等内核回包超时说同一句。
+    fn clipboard_read_timed_out(self: &Rc<Self>) {
+        self.set_status(&self.tr_text("剪贴板操作失败"));
+    }
+
+    /// 「粘贴」的后几个阶段:先看文件,再看位图,最后读文本(可视模式下连同 HTML)。
+    /// 前一阶段读不出东西就落到下一阶段;读到一半等不下去(剪贴板的主人不回应)就收场。
+    fn paste_from_stage(self: &Rc<Self>, state: &Rc<TabState>, request: PasteRequest, stage: PasteStage) {
+        let clipboard = self.window.clipboard();
+        match stage {
+            PasteStage::Files if request.kinds.files => {
+                let (this, state) = (self.clone(), state.clone());
+                read_clipboard(
+                    |done| {
+                        clipboard.read_value_async(
+                            gdk::FileList::static_type(),
+                            glib::Priority::DEFAULT,
+                            None::<&gio::Cancellable>,
+                            move |result| done(result.ok().map(|value| file_list_paths(&value))),
+                        )
+                    },
+                    move |read| match read {
+                        ClipboardRead::TimedOut => this.clipboard_read_timed_out(),
+                        ClipboardRead::Read(paths) => match paths {
+                            Some(paths) if !paths.is_empty() => this.paste_copied_files(&state, paths),
+                            _ => this.paste_from_stage(&state, request, PasteStage::Bitmap),
+                        },
+                    },
+                );
+            }
+            PasteStage::Bitmap if request.kinds.bitmap => {
+                let (this, state) = (self.clone(), state.clone());
+                read_clipboard(
+                    |done| clipboard.read_texture_async(None::<&gio::Cancellable>, move |result| done(result.ok().flatten())),
+                    move |read| match read {
+                        ClipboardRead::TimedOut => this.clipboard_read_timed_out(),
+                        ClipboardRead::Read(Some(texture)) => this.paste_bitmap(&state, &texture),
+                        ClipboardRead::Read(None) => this.paste_from_stage(&state, request, PasteStage::Text),
+                    },
+                );
+            }
+            PasteStage::Files => self.paste_from_stage(state, request, PasteStage::Bitmap),
+            PasteStage::Bitmap | PasteStage::Text => {
+                let (this, state) = (self.clone(), state.clone());
+                // 只有可视模式下的「粘贴」用得上 HTML:源码模式与「粘贴为纯文本」只取文本。
+                let wants_html = !request.source_mode && !request.plain_only && request.kinds.html;
+                let html_clipboard = clipboard.clone();
+                read_clipboard_plain(&clipboard, move |read| {
+                    let ClipboardRead::Read(plain) = read else {
+                        this.clipboard_read_timed_out();
+                        return;
+                    };
+                    if !wants_html {
+                        this.finish_paste(&state, request, plain, None);
+                        return;
+                    }
+                    let (this, state) = (this.clone(), state.clone());
+                    read_clipboard(
+                        |done| {
+                            html_clipboard.read_async(
+                                &["text/html"],
+                                glib::Priority::DEFAULT,
+                                None::<&gio::Cancellable>,
+                                move |result| done(result.ok().map(|(stream, _mime)| stream)),
+                            )
+                        },
+                        move |read| match read {
+                            // 文字已经读到了:HTML 读不到、等不到,都按只有文字粘贴。
+                            ClipboardRead::Read(None) | ClipboardRead::TimedOut => this.finish_paste(&state, request, plain, None),
+                            ClipboardRead::Read(Some(stream)) => {
+                                let (this, state) = (this.clone(), state.clone());
+                                read_clipboard(
+                                    |done| {
+                                        stream.read_bytes_async(
+                                            MAX_CLIPBOARD_HTML_BYTES,
+                                            glib::Priority::DEFAULT,
+                                            None::<&gio::Cancellable>,
+                                            move |bytes| done(bytes.ok().map(|bytes| String::from_utf8_lossy(&bytes).into_owned())),
+                                        )
+                                    },
+                                    move |read| {
+                                        let html = match read {
+                                            ClipboardRead::Read(html) => html,
+                                            ClipboardRead::TimedOut => None,
+                                        };
+                                        this.finish_paste(&state, request, plain, html);
+                                    },
+                                );
+                            }
+                        },
+                    );
+                });
+            }
+        }
+    }
+
+    /// 剪贴板读完了:按策略决定发给内核的命令;没有可粘贴的内容就在状态栏说明。
+    fn finish_paste(self: &Rc<Self>, state: &Rc<TabState>, request: PasteRequest, plain: Option<String>, html: Option<String>) {
+        match paste_command(request.source_mode, plain.as_deref(), html.as_deref()) {
+            Some(command) => self.execute_paste(state, request.source_mode, command),
+            None => self.set_status(&self.tr_text("剪贴板中没有可粘贴的内容")),
+        }
+    }
+
+    /// 发粘贴命令并等内核回包:内核会说明结果是按 Markdown、富文本还是纯文本粘贴的
+    /// (也可能拒收),状态栏据此报;10 秒不回包按剪贴板操作失败处理。
+    fn execute_paste(self: &Rc<Self>, state: &Rc<TabState>, source_mode: bool, command: PasteCommand) {
+        let request_id = format!("command-{}", self.command_request_seq.get() + 1);
+        self.command_request_seq.set(self.command_request_seq.get() + 1);
+        self.paste_requests.borrow_mut().insert(
+            request_id.clone(),
+            PastePending { source_mode, requests_formatted: command.requests_formatted() },
+        );
+        let document_id = state.document.borrow().document_id.clone();
+        state.webview.post_to_editor(&HostMessage::command_with_request(
+            &document_id,
+            0,
+            command.payload(),
+            Some(&request_id),
+        ));
+        let this = self.clone();
+        glib::timeout_add_local_once(std::time::Duration::from_secs(10), move || {
+            if this.paste_requests.borrow_mut().remove(&request_id).is_some() {
+                this.set_status(&this.tr_text("剪贴板操作失败"));
+            }
+        });
+    }
+
+    /// 粘贴命令的回包对应的状态栏提示。
+    fn show_paste_status(self: &Rc<Self>, status: PasteStatus) {
+        let text = match status {
+            PasteStatus::Failed => self.tr_text("无法粘贴剪贴板内容"),
+            PasteStatus::Markdown => self.tr_text("已粘贴 Markdown"),
+            PasteStatus::Normalized => self.tr_text("已粘贴 Markdown，并转换了不兼容的格式"),
+            PasteStatus::PlainTextWithReason(reason) => self.tr_fmt("已作为纯文本粘贴：%@", &[&reason]),
+            PasteStatus::PlainTextFallback => self.tr_text("Markdown 格式不兼容，已作为纯文本粘贴"),
+            PasteStatus::Formatted => self.tr_text("已粘贴格式化内容"),
+            PasteStatus::PlainText => self.tr_text("已粘贴纯文本"),
+        };
+        self.set_status(&text);
+    }
+
+    /// 粘贴从文件管理器复制的文件:其中的图片逐张插入,其余文件忽略;全部插完报插入的张数。
+    fn paste_copied_files(self: &Rc<Self>, state: &Rc<TabState>, paths: Vec<PathBuf>) {
+        let images = pasted_images(paths);
+        if images.is_empty() {
+            self.set_status(&self.tr_text("未找到可插入的图片"));
+            return;
+        }
+        // (还没回包的张数,插入成功的张数,有没有失败的):最后一张回包时报张数。
+        let progress = Rc::new(std::cell::Cell::new((images.len(), 0usize, false)));
+        for source in images {
+            let progress = progress.clone();
+            self.insert_image_file(state, &source, false, false, move |this, success| {
+                let (remaining, inserted, failed) = progress.get();
+                let (inserted, failed) = (inserted + usize::from(success), failed || !success);
+                if remaining > 1 {
+                    progress.set((remaining - 1, inserted, failed));
+                    return;
+                }
+                if failed {
+                    this.set_status(&this.tr_text("未能插入图片"));
+                } else {
+                    this.set_status(&this.tr_fmt("已插入 %d 张图片", &[&inserted]));
+                }
+            });
+        }
+    }
+
+    /// 粘贴剪贴板里的位图:存成 PNG(文件名 clipboard-日期-时间)放进文档目录的 assets/,
+    /// 文档未保存或设置指定了默认目录时放进图片默认目录,再插入引用(对齐 macOS importClipboardImage)。
+    fn paste_bitmap(self: &Rc<Self>, state: &Rc<TabState>, texture: &gdk::Texture) {
+        if state.command_state.borrow().read_only() {
+            return;
+        }
+        let document_path = state.document.borrow().path.clone();
+        let (directory, options) = {
+            let settings = self.settings.borrow();
+            // 设置是拷到 assets 而文档已保存:文档目录下的 assets;否则是图片默认目录。
+            let assets = settings.clipboard_image_copied_to_assets().then(|| {
+                document_path.as_deref().and_then(|path| path.parent()).map(|dir| dir.join("assets"))
+            }).flatten();
+            (assets.unwrap_or_else(|| settings.clipboard_image_default_directory()), settings.image_path_options())
+        };
+        let saved = (|| -> Result<PathBuf, String> {
+            std::fs::create_dir_all(&directory).map_err(|err| err.to_string())?;
+            let stamp = glib::DateTime::now_local()
+                .and_then(|now| now.format("%Y%m%d-%H%M%S"))
+                .map(|text| text.to_string())
+                .unwrap_or_default();
+            // 同一秒里连着粘贴两张也不互相覆盖:重名时自动编号。
+            let target = unique_target(&directory, Path::new(&format!("clipboard-{stamp}.png")));
+            let path = target.to_str().ok_or_else(|| format!("{}: not valid UTF-8", directory.display()))?;
+            texture.save_to_png(path).map_err(|err| err.to_string())?;
+            Ok(target)
+        })();
+        match saved {
+            Ok(target) => {
+                let markdown = markdown_reference_path(&target, document_path.as_deref(), options);
+                self.send_command(state, "insertImage", &insert_image_text(&markdown));
+                self.set_status(&self.tr_text("图片已插入文档"));
+            }
+            Err(err) => alert(&self.window, &self.tr_fmt("保存剪贴板图片失败：%@", &[&err]), self.language()),
+        }
+    }
+
+    // ---- 拖放 ----
+
+    /// 拖入文件的放置目标,每个标签的 WebView 上一个。只认文件列表(文件管理器拖出来的
+    /// `x-special/gnome-copied-files` / `text/uri-list`),文字和页面内部的拖动照旧归 WebKit。
+    ///
+    /// 挂在捕获阶段:WebKit 自己的放置目标注册在先,排在它后面的话文件会被它接走,
+    /// 内核只发来一条不带路径的 dropFiles。实测(GTK 4.22)两种阶段都接得到;
+    /// 更早的 GTK 按控制器的先后处理放置事件,只有捕获阶段排在前面。
+    fn attach_drop_target(self: &Rc<Self>, state: &Rc<TabState>) {
+        let target = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
+        target.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let this = Rc::downgrade(self);
+        let weak_state = Rc::downgrade(state);
+        target.connect_drop(move |_target, value, _x, _y| {
+            let paths = file_list_paths(value);
+            let (Some(this), Some(state)) = (this.upgrade(), weak_state.upgrade()) else { return false };
+            if paths.is_empty() {
+                return false;
+            }
+            this.handle_dropped_files(&state, paths);
+            true
+        });
+        state.webview.widget().add_controller(target);
+    }
+
+    /// 拖到编辑器上的文件(对齐 macOS EditorDropPolicy):图片按「文件图片」设置插入,
+    /// Markdown 与纯文本文档在新标签打开,其余扩展名不处理。
+    fn handle_dropped_files(self: &Rc<Self>, state: &Rc<TabState>, paths: Vec<PathBuf>) {
+        let classified = classify(paths);
+        // 只读文档不插入图片(内核也会拒收),免得白拷一份到 assets。
+        if !state.command_state.borrow().read_only() {
+            for image in classified.images {
+                self.insert_image_file(state, &image, false, true, |_, _| {});
+            }
+        }
+        for document in classified.documents {
+            self.open_document_in_tab(&document);
+        }
+    }
+
     /// 可导入的图片在文件对话框里归成一组(下拉里显示为「图片」)。
     fn image_filters(&self) -> gio::ListStore {
         let filter = gtk::FileFilter::new();
@@ -3276,18 +3724,13 @@ impl AppWindow {
         filters
     }
 
-    /// 插入本地图片(`change` 为假)或更换选中的图片:文件对话框选图 → 按设置拷到
-    /// 文档目录 assets/ 或引用原位置 → 发 insertImage / changeImage(对齐两端)。
+    /// 插入本地图片(`change` 为假)或更换选中的图片:文件对话框选图,交给
+    /// [`Self::insert_image_file`] 导入(对齐两端)。
     ///
     /// 文件对话框与对话框一样会抢走编辑器的键盘焦点,所以同样带着选区看护:不布防的话
     /// 内核收到 changeImage 时选区已经塌缩,找不到要更换的图片。命令作用于发起时的那个标签。
     fn pick_local_image(self: &Rc<Self>, change: bool) {
         let Some(state) = self.active_tab() else { return };
-        let document_path = state.document.borrow().path.clone();
-        let (placement, options) = {
-            let settings = self.settings.borrow();
-            (settings.image_placement(), settings.image_path_options())
-        };
         let dialog = gtk::FileDialog::builder().title(self.tr_text(if change { "更换图片" } else { "插入图片" })).build();
         dialog.set_filters(Some(&self.image_filters()));
         let this = self.clone();
@@ -3297,33 +3740,59 @@ impl AppWindow {
             guard.close(&this.window);
             let Ok(file) = result else { return };
             let Some(source) = file.path() else { return };
-            let imported = match import_image(&source, document_path.as_deref(), placement, options) {
-                Ok(imported) => imported,
-                Err(ImportError::UnsupportedFormat) => {
-                    this.set_status(&this.tr_text("不支持此图片格式"));
-                    return;
-                }
-                Err(ImportError::Read(err)) | Err(ImportError::Copy(err)) => {
-                    this.set_status(&this.tr_fmt("复制图片失败：%@", &[&err]));
-                    return;
-                }
-            };
-            let on_result = this.clone();
-            // 拷到 assets 而文档未保存:引用的是原位置,要说明(与 macOS 的收尾提示一致)。
-            let unsaved = imported.unsaved_fallback && !change;
-            let (command, text) = match change {
-                true => ("changeImage", imported.markdown.clone()),
-                false => ("insertImage", insert_image_text(&imported.markdown)),
-            };
-            this.send_command_with_result(&state, command, &text, move |success| {
-                if !success {
-                    on_result.set_status(&on_result.tr_text("未能插入图片"));
-                } else if unsaved {
+            this.insert_image_file(&state, &source, change, true, |_, _| {});
+        });
+    }
+
+    /// 插入一张本地图片:按「文件图片」设置拷到文档目录 assets/ 或引用原位置,再发 insertImage
+    /// (`change` 为真时发 changeImage,更换选中的图片)。拷贝失败或内核拒收时状态栏会说明。
+    ///
+    /// 命令作用于 `state` 这个标签。内核回包(或当场失败)之后调用 `on_done`,参数是是否插入成功;
+    /// `report` 为假时不逐张报成功(一次插入多张时由调用方报张数)。
+    fn insert_image_file(
+        self: &Rc<Self>,
+        state: &Rc<TabState>,
+        source: &Path,
+        change: bool,
+        report: bool,
+        on_done: impl FnOnce(Rc<AppWindow>, bool) + 'static,
+    ) {
+        let document_path = state.document.borrow().path.clone();
+        let (placement, options) = {
+            let settings = self.settings.borrow();
+            (settings.image_placement(), settings.image_path_options())
+        };
+        let imported = match import_image(source, document_path.as_deref(), placement, options) {
+            Ok(imported) => imported,
+            Err(ImportError::UnsupportedFormat) => {
+                self.set_status(&self.tr_text("不支持此图片格式"));
+                on_done(self.clone(), false);
+                return;
+            }
+            Err(ImportError::Read(err)) | Err(ImportError::Copy(err)) => {
+                self.set_status(&self.tr_fmt("复制图片失败：%@", &[&err]));
+                on_done(self.clone(), false);
+                return;
+            }
+        };
+        let on_result = self.clone();
+        // 拷到 assets 而文档未保存:引用的是原位置,要说明(与 macOS 的收尾提示一致)。
+        let unsaved = imported.unsaved_fallback && !change;
+        let (command, text) = match change {
+            true => ("changeImage", imported.markdown.clone()),
+            false => ("insertImage", insert_image_text(&imported.markdown)),
+        };
+        self.send_command_with_result(state, command, &text, move |success| {
+            if !success {
+                on_result.set_status(&on_result.tr_text("未能插入图片"));
+            } else if report {
+                if unsaved {
                     on_result.set_status(&on_result.tr_text("文档未保存，无法复制到 .assets 目录，图片将引用原位置"));
                 } else {
                     on_result.set_status(&on_result.tr_text(if change { "图片已更换" } else { "图片已插入文档" }));
                 }
-            });
+            }
+            on_done(on_result.clone(), success);
         });
     }
 
@@ -3636,13 +4105,6 @@ impl AppWindow {
         self.set_status(&self.tr_text("已关闭工作区"));
     }
 
-    /// WebKit 原生编辑命令(剪切/拷贝/粘贴):作用于编辑器当前选区,
-    /// 与 macOS 转发第一响应者的剪贴板行为等价。
-    fn exec_editing_command(self: &Rc<Self>, command: &str) {
-        let Some(state) = self.active_tab() else { return };
-        state.webview.widget().execute_editing_command(command);
-    }
-
     fn send_command_to_active(self: &Rc<Self>, command: &str) {
         if let Some(state) = self.active_tab() {
             let document_id = state.document.borrow().document_id.clone();
@@ -3782,11 +4244,15 @@ impl AppWindow {
             | "insertLineBefore" | "insertLineAfter" | "clearFormat" | "setParagraph" => {
                 self.send_command_to_active(id)
             }
-            // 剪贴板:WebKit 原生编辑命令(作用于编辑器选区)。
-            "cut" => self.exec_editing_command("cut"),
-            "copy" => self.exec_editing_command("copy"),
-            "paste" => self.exec_editing_command("paste"),
-            "pastePlainText" => self.exec_editing_command("paste-plain-text"),
+            // 剪贴板:请内核导出选区 / 把剪贴板内容交给内核(与两端同一套流程)。
+            "cut" => self.copy_selection_as(CopyMode::Formatted, true),
+            "copy" => self.copy_selection_as(CopyMode::Formatted, false),
+            "copyMarkdown" => self.copy_selection_as(CopyMode::Markdown, false),
+            "copyPlain" => self.copy_selection_as(CopyMode::PlainText, false),
+            "copyHtml" => self.copy_selection_as(CopyMode::Html, false),
+            "copyLinkAddress" => self.copy_link_address(),
+            "paste" => self.paste_into_active(false),
+            "pastePlainText" => self.paste_into_active(true),
             // 插入类命令内核自带无参实现:透传。
             "toggleCodeBlock" | "insertMathInline" | "insertMathBlock" | "insertMermaid"
             | "showFrontMatter" | "rerenderAllMermaid" | "formatPainter"

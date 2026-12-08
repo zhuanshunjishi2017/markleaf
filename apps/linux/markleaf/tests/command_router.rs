@@ -50,6 +50,8 @@ fn host_commands_route_to_host() {
         "changeImage",
         "insertImageFromUrl",
         "saveImageAs",
+        // 剪贴板:复制要先向内核导出选区再写系统剪贴板,粘贴要读系统剪贴板再交给内核。
+        "cut", "copy", "copyMarkdown", "copyPlain", "copyHtml", "copyLinkAddress", "paste", "pastePlainText",
         // 需要宿主配合的其余命令:跳转要等回包,复制要写剪贴板,公式与图表由内核处理。
         "goToFootnoteReference",
         "goToFootnoteDefinition",
