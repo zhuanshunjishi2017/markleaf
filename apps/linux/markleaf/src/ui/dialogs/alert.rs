@@ -25,11 +25,24 @@ pub struct ConfirmDialog {
 
 impl ConfirmDialog {
     /// `heading` 是标题,`body` 是一句说明(可空),`extra_child` 是主体内容,
-    /// 弹出时焦点落在 `focus` 上。
+    /// 弹出时焦点落在 `focus` 上;「确定」按钮就叫「确定」。
     pub fn new(
         heading: &str,
         body: Option<&str>,
         lang: &str,
+        extra_child: &impl IsA<gtk::Widget>,
+        focus: Option<&impl IsA<gtk::Widget>>,
+        on_confirm: impl FnOnce() + 'static,
+    ) -> Self {
+        Self::with_confirm_label(heading, body, lang, &tr(lang, "确定"), extra_child, focus, on_confirm)
+    }
+
+    /// 与 [`new`](Self::new) 相同,只是确认按钮换成 `confirm_label`(如「插入」)。
+    pub fn with_confirm_label(
+        heading: &str,
+        body: Option<&str>,
+        lang: &str,
+        confirm_label: &str,
         extra_child: &impl IsA<gtk::Widget>,
         focus: Option<&impl IsA<gtk::Widget>>,
         on_confirm: impl FnOnce() + 'static,
@@ -44,7 +57,7 @@ impl ConfirmDialog {
             None => builder.build(),
         };
         dialog.add_response(CANCEL, &tr(lang, "取消"));
-        dialog.add_response(CONFIRM, &tr(lang, "确定"));
+        dialog.add_response(CONFIRM, confirm_label);
         dialog.set_response_appearance(CONFIRM, adw::ResponseAppearance::Suggested);
         dialog.set_default_response(Some(CONFIRM));
         dialog.set_close_response(CANCEL);
@@ -112,7 +125,7 @@ pub struct SelectionGuard {
 }
 
 impl SelectionGuard {
-    /// `run` 在目标标签的页面里执行一段脚本。
+    /// `run` 在目标标签的页面里执行一段脚本,`refocus` 把键盘焦点交给那个标签的编辑器。
     pub fn new(run: impl Fn(&str) + 'static, refocus: impl Fn() + 'static) -> Self {
         let id = GUARD_IDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let run = Rc::new(run);
@@ -123,6 +136,24 @@ impl SelectionGuard {
         let release = Rc::new(move || run(&format!("window.__markleafLinux && window.__markleafLinux.releaseSelection({id})")));
         Self { arm, release, refocus: Rc::new(refocus) }
     }
+
+    /// 会抢焦点的系统对话框(文件选择框)关闭时的收尾:收防,并在焦点停在标题栏按钮上时
+    /// 把它交还编辑器。`parent` 取弹出它的那个窗口。
+    pub fn close(&self, parent: &impl IsA<gtk::Widget>) {
+        (self.release)();
+        let window = parent.upcast_ref::<gtk::Widget>().downgrade();
+        settle_after_close(window, self.refocus.clone());
+    }
+}
+
+/// 浮层或对话框关闭之后:收防是即时的;交还焦点等界面安定下来再看(关闭动画、libadwaita
+/// 把焦点还给原来的控件,都发生在关闭通知前后)。
+fn settle_after_close(window: gtk::glib::WeakRef<gtk::Widget>, refocus: Rc<dyn Fn()>) {
+    gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(80), move || {
+        if let Some(window) = window.upgrade() {
+            return_focus_to_editor(&window, &refocus);
+        }
+    });
 }
 
 /// 给会抢编辑器键盘焦点的浮层(主菜单)挂上选区看护:显示时布防,关闭时收防。
@@ -150,16 +181,6 @@ pub(super) fn present(dialog: &adw::AlertDialog, parent: &impl IsA<gtk::Widget>,
         settle_after_close(window.clone(), refocus.clone());
     });
     dialog.present(Some(parent));
-}
-
-/// 浮层或对话框关闭之后:收防是即时的;交还焦点等界面安定下来再看(关闭动画、libadwaita
-/// 把焦点还给原来的控件,都发生在关闭通知前后)。
-fn settle_after_close(window: gtk::glib::WeakRef<gtk::Widget>, refocus: Rc<dyn Fn()>) {
-    gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(80), move || {
-        if let Some(window) = window.upgrade() {
-            return_focus_to_editor(&window, &refocus);
-        }
-    });
 }
 
 /// 主菜单收起、对话框关闭之后:键盘焦点若停在标题栏的按钮上,交还给编辑器。

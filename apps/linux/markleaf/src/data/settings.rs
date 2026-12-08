@@ -107,6 +107,13 @@ pub struct AppSettings {
     pub sidebar_width: i32,
     /// 导出窗口的上次选项(对齐 macOS exportSettings)。
     pub export: crate::export::settings::ExportSettings,
+    /// 插入本地图片时的落点:`"copyToAssets"`(拷到文档目录 assets/)或
+    /// `"referenceOriginal"`(键名与取值对齐 macOS fileImageHandling)。
+    pub file_image_handling: String,
+    /// 图片在文档目录之内时用相对路径(对齐 macOS useRelativePaths)。
+    pub use_relative_paths: bool,
+    /// 相对引用以 `./` 开头(对齐 macOS prefixRelativeWithDotSlash)。
+    pub prefix_relative_with_dot_slash: bool,
 }
 
 impl AppSettings {
@@ -142,6 +149,19 @@ impl AppSettings {
             },
         );
         self.recent_folders.truncate(10);
+    }
+
+    /// 插入本地图片时的落点。
+    pub fn image_placement(&self) -> crate::documents::images::ImagePlacement {
+        crate::documents::images::ImagePlacement::from_setting(&self.file_image_handling)
+    }
+
+    /// 图片引用路径的写法(相对路径、`./` 前缀)。
+    pub fn image_path_options(&self) -> crate::documents::images::ImagePathOptions {
+        crate::documents::images::ImagePathOptions {
+            relative: self.use_relative_paths,
+            prefix_dot_slash: self.prefix_relative_with_dot_slash,
+        }
     }
 
     /// 最近项目子菜单条目构造参数(文件与文件夹两组,供菜单层渲染)。
@@ -187,6 +207,9 @@ impl Default for AppSettings {
             status_bar: StatusBarSettings::all_on(),
             sidebar_width: 280,
             export: Default::default(),
+            file_image_handling: "copyToAssets".into(),
+            use_relative_paths: true,
+            prefix_relative_with_dot_slash: true,
         }
     }
 }

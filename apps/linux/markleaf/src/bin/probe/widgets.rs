@@ -136,7 +136,7 @@ pub fn js(
 /// 内核有焦点时才会跟随页面里的选区变化。焦点回到 WebView 之后,WebKitGTK 在页面层面处理
 /// 「获得焦点」要晚上几百毫秒,还会把失焦时记下的选区写回来:先等页面拿到焦点、编辑器拿到焦点,
 /// 再留一小段让它写完,之后摆的选区才不会被盖掉。
-fn focus_editor(session: &Rc<Session>, webview: Rc<webkit::WebView>, next: impl FnOnce(&Rc<Session>) + 'static) {
+pub fn focus_editor(session: &Rc<Session>, webview: Rc<webkit::WebView>, next: impl FnOnce(&Rc<Session>) + 'static) {
     webview.grab_focus();
     wait_page_focus(session, webview, 12, next);
 }
@@ -279,6 +279,86 @@ pub fn open_alert(window: &AppWindow) -> Option<adw::AlertDialog> {
         .and_then(|widget| widget.downcast::<adw::AlertDialog>().ok())
 }
 
+/// 进程里正开着的文件选择框。`gtk::FileDialog` 回落成进程内的 `GtkFileChooserDialog`
+/// (探针启动时关掉了 portal,见 probe.rs 的 `disable_portals`):它是一个独立的顶层窗口,
+/// 不在主窗口的控件树里,从 GTK 的顶层列表里找。只认已经映射出来的:内嵌对话框是随
+/// `GtkFileChooserNative` 预先建好的,没开的时候也在列表里,只是没显示。
+pub fn open_file_chooser() -> Option<gtk::FileChooserDialog> {
+    gtk::Window::list_toplevels().into_iter().find_map(|widget| {
+        widget
+            .downcast::<gtk::FileChooserDialog>()
+            .ok()
+            .filter(|dialog| dialog.is_mapped())
+    })
+}
+
+/// 文件选择框此刻的状态(断言失败时一并报出,分清「还没出现」「开着没关」「关了」)。
+fn describe_file_chooser() -> String {
+    match open_file_chooser() {
+        Some(dialog) => format!("开着(title={:?}, action={:?})", dialog.title(), dialog.action()),
+        None => "没有映射出来的文件选择框".to_string(),
+    }
+}
+
+/// 点文件选择框上响应为 `wanted` 的按钮(「打开」「保存」是 Accept,「取消」是 Cancel)。
+/// 按响应 id 找,不按文字找:按钮上的字跟着界面语言变。
+///
+/// 要点按钮,不能只发 `response` 信号:`GtkDialog::response` 只通知「有人回应了」,窗口还开着;
+/// 真正关掉它的是按钮自己的处理流程。
+pub fn click_file_chooser_response(
+    session: &Rc<Session>,
+    dialog: &gtk::FileChooserDialog,
+    wanted: gtk::ResponseType,
+) {
+    let button = find_widget(dialog.upcast_ref::<gtk::Widget>(), &|widget| {
+        widget
+            .downcast_ref::<gtk::Button>()
+            .is_some_and(|button| dialog.response_for_widget(button) == wanted && button.is_sensitive())
+    });
+    match button.and_then(|widget| widget.downcast::<gtk::Button>().ok()) {
+        Some(button) => button.emit_clicked(),
+        None => session.fail(format!(
+            "文件选择框里没有响应为 {wanted:?} 的可用按钮({})",
+            describe_file_chooser()
+        )),
+    }
+}
+
+/// 等文件选择框开起来(每 150ms 看一次,最多 `attempts` 次)再继续。
+pub fn with_file_chooser(
+    session: &Rc<Session>,
+    attempts: u32,
+    next: impl FnOnce(&Rc<Session>, gtk::FileChooserDialog) + 'static,
+) {
+    if attempts == 0 {
+        session.fail(format!("命令没有弹出文件选择框({})", describe_file_chooser()));
+        return;
+    }
+    step(session, 150, move |session| match open_file_chooser() {
+        Some(dialog) => next(session, dialog),
+        None => with_file_chooser(session, attempts - 1, next),
+    });
+}
+
+/// 等文件选择框关掉(每 150ms 看一次)再继续。
+pub fn wait_file_chooser_closed(
+    session: &Rc<Session>,
+    attempts: u32,
+    next: impl FnOnce(&Rc<Session>) + 'static,
+) {
+    if attempts == 0 {
+        session.fail(format!("文件选择框没有在限定时间内关闭({})", describe_file_chooser()));
+        return;
+    }
+    step(session, 150, move |session| {
+        if open_file_chooser().is_some() {
+            wait_file_chooser_closed(session, attempts - 1, next);
+            return;
+        }
+        next(session);
+    });
+}
+
 /// 等对话框弹出再继续;没弹出即场景失败。
 pub fn with_dialog(session: &Rc<Session>, window: Rc<AppWindow>, next: impl FnOnce(&Rc<Session>, adw::AlertDialog) + 'static) {
     step(session, 400, move |session| match open_alert(&window) {
@@ -334,5 +414,15 @@ pub fn click_menu_item(root: &impl IsA<gtk::Widget>, text: &str) -> bool {
 /// 窗口里的编辑器 WebView(递归找第一个)。
 pub fn find_editor(root: &adw::ApplicationWindow) -> Option<webkit::WebView> {
     find_widget(root.upcast_ref::<gtk::Widget>(), &|widget| widget.type_() == webkit::WebView::static_type())
+        .and_then(|widget| widget.downcast::<webkit::WebView>().ok())
+}
+
+/// 选中标签里的编辑器 WebView(多标签时 `find_editor` 拿到的是第一个标签的)。
+pub fn find_active_editor(root: &adw::ApplicationWindow) -> Option<webkit::WebView> {
+    let view = find_widget(root.upcast_ref::<gtk::Widget>(), &|widget| widget.type_() == adw::TabView::static_type())
+        .and_then(|widget| widget.downcast::<adw::TabView>().ok())?;
+    let page = view.selected_page()?;
+    let child = page.child();
+    find_widget(&child, &|widget| widget.type_() == webkit::WebView::static_type())
         .and_then(|widget| widget.downcast::<webkit::WebView>().ok())
 }

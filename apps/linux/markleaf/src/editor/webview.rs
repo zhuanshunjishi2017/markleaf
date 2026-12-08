@@ -3,12 +3,31 @@
 // 在构造后注册,便于桥/宿主以共享状态模式接线(规避构造期循环引用)。
 use std::path::Path;
 
+use gtk::glib;
 use webkit::prelude::WebViewExt;
 use webkit::{UserContentManager, WebView};
 
 pub use webkit::WebContext;
 
 use crate::bridge::messages::{EditorMessage, HostMessage};
+
+/// 一次下载的限制(对齐两端读取原始图片的 30 秒与 64 MiB)。
+#[derive(Debug, Clone, Copy)]
+pub struct DownloadLimits {
+    pub max_bytes: u64,
+    pub timeout: std::time::Duration,
+}
+
+/// 下载失败的原因。`Failed` 带一句技术描述(HTTP 状态码或 WebKit 的错误信息),
+/// 给日志和调试信息用,界面文案另由调用方按变体给出。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DownloadError {
+    /// 超过大小上限,已取消。
+    TooLarge,
+    /// 等到超时仍未完成,已取消。
+    TimedOut,
+    Failed(String),
+}
 
 /// script message handler 名(与 native-shim.js 的 markleafHost 对齐)。
 const HANDLER_NAME: &str = "markleafHost";
@@ -117,6 +136,88 @@ impl EditorWebView {
             None::<&gtk::gio::Cancellable>,
             |_| {},
         );
+    }
+
+    /// 经这个 WebView 的网络进程下载一个地址(沿用它的 Cookie、缓存与代理设置:页面里
+    /// 显示的就是这条网络栈取回的数据),把收到的字节交给 `on_done`。只回调一次:成功、
+    /// HTTP 状态不是 2xx、网络失败、超过 `limits.max_bytes`、等了 `limits.timeout` 仍未完成。
+    ///
+    /// WebKitGTK 只能把下载落到文件,所以先写进临时目录,读完即删。
+    pub fn download(
+        &self,
+        uri: &str,
+        limits: DownloadLimits,
+        on_done: impl FnOnce(Result<Vec<u8>, DownloadError>) + 'static,
+    ) {
+        type Done = Box<dyn FnOnce(Result<Vec<u8>, DownloadError>)>;
+        struct Pending {
+            temporary: std::path::PathBuf,
+            done: std::cell::RefCell<Option<Done>>,
+        }
+        // 先到的结局负责回调并清掉临时文件;之后的(超时取消会再触发一次 failed)无事可做。
+        fn settle(pending: &std::rc::Rc<Pending>) -> Option<Done> {
+            let done = pending.done.borrow_mut().take()?;
+            let _ = std::fs::remove_file(&pending.temporary);
+            Some(done)
+        }
+        let temporary = std::env::temp_dir().join(format!("markleaf-download-{}.part", glib::uuid_string_random()));
+        let pending = std::rc::Rc::new(Pending { temporary, done: std::cell::RefCell::new(Some(Box::new(on_done))) });
+        let Some(download) = self.webview.download_uri(uri) else {
+            if let Some(done) = settle(&pending) {
+                done(Err(DownloadError::Failed("unsupported URI".into())));
+            }
+            return;
+        };
+        // 不指定落点,WebKit 会直接取消这次下载。
+        download.connect_decide_destination({
+            let pending = pending.clone();
+            move |download, _suggested| {
+                download.set_allow_overwrite(true);
+                download.set_destination(&pending.temporary.to_string_lossy());
+                true
+            }
+        });
+        download.connect_received_data({
+            let pending = pending.clone();
+            move |download, _length| {
+                if download.received_data_length() > limits.max_bytes {
+                    if let Some(done) = settle(&pending) {
+                        download.cancel();
+                        done(Err(DownloadError::TooLarge));
+                    }
+                }
+            }
+        });
+        download.connect_failed({
+            let pending = pending.clone();
+            move |_download, error| {
+                if let Some(done) = settle(&pending) {
+                    done(Err(DownloadError::Failed(error.to_string())));
+                }
+            }
+        });
+        download.connect_finished({
+            let pending = pending.clone();
+            move |download| {
+                let status = download.response().map(|response| response.status_code()).unwrap_or_default();
+                let result = match status {
+                    200..=299 => std::fs::read(&pending.temporary).map_err(|err| DownloadError::Failed(err.to_string())),
+                    _ => Err(DownloadError::Failed(format!("HTTP {status}"))),
+                };
+                if let Some(done) = settle(&pending) {
+                    done(result);
+                }
+            }
+        });
+        // 超时:取消下载;回调在这里就发出,随后 failed 因回调已被取走而不会再发一次。
+        let expiring = download.clone();
+        let pending = pending.clone();
+        glib::timeout_add_local_once(limits.timeout, move || {
+            if let Some(done) = settle(&pending) {
+                expiring.cancel();
+                done(Err(DownloadError::TimedOut));
+            }
+        });
     }
 
     /// 宿主→前端:与 macOS/Android 同构的 window.postMessage(JSON.parse('…')) 注入。

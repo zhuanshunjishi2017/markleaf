@@ -21,6 +21,40 @@ fn defaults_match_desktop_shape() {
     assert!(settings.record_recent_files);
     assert!(settings.shortcuts.is_empty());
     assert!(settings.recent_files.is_empty());
+    // 图片设置与 macOS 的默认值一致:拷到 assets、相对路径、./ 前缀。
+    assert_eq!(settings.file_image_handling, "copyToAssets");
+    assert!(settings.use_relative_paths);
+    assert!(settings.prefix_relative_with_dot_slash);
+    assert_eq!(settings.image_placement(), markleaf::documents::images::ImagePlacement::CopyToAssets);
+    assert_eq!(
+        settings.image_path_options(),
+        markleaf::documents::images::ImagePathOptions { relative: true, prefix_dot_slash: true }
+    );
+}
+
+#[test]
+fn image_settings_use_the_macos_keys_and_default_when_absent() {
+    let path = temp_path("images");
+    std::fs::write(
+        &path,
+        r#"{"fileImageHandling":"referenceOriginal","useRelativePaths":false,"prefixRelativeWithDotSlash":false}"#,
+    )
+    .expect("预置");
+    let settings = load_settings(&path);
+    assert_eq!(settings.file_image_handling, "referenceOriginal");
+    assert!(!settings.use_relative_paths);
+    assert!(!settings.prefix_relative_with_dot_slash);
+    assert_eq!(settings.image_placement(), markleaf::documents::images::ImagePlacement::ReferenceOriginal);
+    assert_eq!(
+        settings.image_path_options(),
+        markleaf::documents::images::ImagePathOptions { relative: false, prefix_dot_slash: false }
+    );
+    // 一个键都没写:默认值。
+    let fresh = load_settings(&temp_path("absent"));
+    assert_eq!(fresh.image_placement(), markleaf::documents::images::ImagePlacement::CopyToAssets);
+    // 非法的落点值按 macOS 的 `!= "copyToAssets"` 语义:引用原位置。
+    let unknown = AppSettings { file_image_handling: "something-else".into(), ..AppSettings::default() };
+    assert_eq!(unknown.image_placement(), markleaf::documents::images::ImagePlacement::ReferenceOriginal);
 }
 
 #[test]

@@ -20,10 +20,14 @@ use crate::data::settings::StatusBarCommandDisplayMode;
 use crate::documents::controller::EncodingDecision;
 use crate::documents::encoding::{apply_newline, detect_newline, detect, encode};
 use crate::documents::store::{read_document, write_document, DocumentSnapshot, WriteError};
-use crate::editor::webview::{EditorWebView, WebContext};
+use crate::editor::webview::{DownloadError, DownloadLimits, EditorWebView, WebContext};
 use crate::export::render::RenderBay;
 use crate::ui::context_menu;
-use crate::bridge::command_payload::{insert_footnote_text, reset_footnote_label_text, table_command_text};
+use crate::bridge::command_payload::{insert_footnote_text, insert_image_text, is_http_url, reset_footnote_label_text, table_command_text};
+use crate::documents::images::{
+    finish_original, image_source, import_image, read_local_original, suggested_image_name, write_bytes_atomically, ImageOriginal,
+    ImageSource, ImportError, ReadError, IMPORT_EXTENSIONS, MAX_ORIGINAL_BYTES,
+};
 use crate::ui::dialogs::{alert, guard_popover, pick_code_language, prompt_footnote, prompt_table_size, prompt_text, Prompt, SelectionGuard};
 use crate::workspace::mutation::NewFileKind;
 use crate::ui::export_dialog;
@@ -320,6 +324,13 @@ pub struct AppWindow {
     /// 等待内核 commandResult 回包的命令:requestId → 回调。
     command_requests: RefCell<std::collections::HashMap<String, CommandResultCallback>>,
     command_request_seq: std::cell::Cell<u64>,
+}
+
+/// 「图片另存为」读原始数据的失败:本地读取的,或网络下载的。
+#[derive(Debug)]
+enum ImageReadFailure {
+    Read(ReadError),
+    Download(DownloadError),
 }
 
 /// 导出 HTML 请求的回调(内核 exportContent 回包,或超时)。
@@ -3173,82 +3184,200 @@ impl AppWindow {
         open_uri(url);
     }
 
-    /// 本地图片插入:文件对话框选择 → 拷贝到文档目录 assets/ →
-    /// 发 insertImage(相对路径 + 提示文本)命令(对齐 macOS copyToAssets)。
-    fn insert_local_image(self: &Rc<Self>) {
+    /// 可导入的图片在文件对话框里归成一组(下拉里显示为「图片」)。
+    fn image_filters(&self) -> gio::ListStore {
+        let filter = gtk::FileFilter::new();
+        filter.set_name(Some(&self.tr_text("图片")));
+        for extension in IMPORT_EXTENSIONS {
+            filter.add_suffix(extension);
+        }
+        let filters = gio::ListStore::new::<gtk::FileFilter>();
+        filters.append(&filter);
+        filters
+    }
+
+    /// 插入本地图片(`change` 为假)或更换选中的图片:文件对话框选图 → 按设置拷到
+    /// 文档目录 assets/ 或引用原位置 → 发 insertImage / changeImage(对齐两端)。
+    ///
+    /// 文件对话框与对话框一样会抢走编辑器的键盘焦点,所以同样带着选区看护:不布防的话
+    /// 内核收到 changeImage 时选区已经塌缩,找不到要更换的图片。命令作用于发起时的那个标签。
+    fn pick_local_image(self: &Rc<Self>, change: bool) {
         let Some(state) = self.active_tab() else { return };
-        let Some(document_path) = state.document.borrow().path.clone() else {
-            self.set_status(&self.tr_text("请先将文档保存到磁盘后再插入图片"));
-            return;
+        let document_path = state.document.borrow().path.clone();
+        let (placement, options) = {
+            let settings = self.settings.borrow();
+            (settings.image_placement(), settings.image_path_options())
         };
-        let dialog = gtk::FileDialog::new();
+        let dialog = gtk::FileDialog::builder().title(self.tr_text(if change { "更换图片" } else { "插入图片" })).build();
+        dialog.set_filters(Some(&self.image_filters()));
         let this = self.clone();
+        let guard = self.selection_guard();
+        (guard.arm)();
         dialog.open(Some(&self.window), None::<&gio::Cancellable>, move |result| {
+            guard.close(&this.window);
             let Ok(file) = result else { return };
             let Some(source) = file.path() else { return };
-            let Some(target) = this.copy_image_to_assets(&document_path, &source) else {
-                return;
+            let imported = match import_image(&source, document_path.as_deref(), placement, options) {
+                Ok(imported) => imported,
+                Err(ImportError::UnsupportedFormat) => {
+                    this.set_status(&this.tr_text("不支持此图片格式"));
+                    return;
+                }
+                Err(ImportError::Read(err)) | Err(ImportError::Copy(err)) => {
+                    this.set_status(&this.tr_fmt("复制图片失败：%@", &[&err]));
+                    return;
+                }
             };
-            let Some(relative) = target
-                .strip_prefix(
-                    document_path
-                        .parent()
-                        .map(|p| p.to_path_buf())
-                        .as_deref()
-                        .unwrap_or(Path::new(".")),
-                )
-                .map(|p| p.to_string_lossy().into_owned())
-                .ok()
-            else {
-                return;
+            let on_result = this.clone();
+            // 拷到 assets 而文档未保存:引用的是原位置,要说明(与 macOS 的收尾提示一致)。
+            let unsaved = imported.unsaved_fallback && !change;
+            let (command, text) = match change {
+                true => ("changeImage", imported.markdown.clone()),
+                false => ("insertImage", insert_image_text(&imported.markdown)),
             };
-            let Some(state) = this.active_tab() else { return };
-            let document_id = state.document.borrow().document_id.clone();
-            state.webview.post_to_editor(&HostMessage::command_with_request(
-                &document_id,
-                0,
-                // 「路径⏎图片」是内核 insertImage 的协议文本(alt 文本),各端一致,不走翻译。
-                serde_json::json!({ "command": "insertImage", "text": crate::bridge::command_payload::insert_image_text(&relative) }),
-                None,
-            ));
-            this.set_status(&this.tr_text("图片已插入文档"));
+            this.send_command_with_result(&state, command, &text, move |success| {
+                if !success {
+                    on_result.set_status(&on_result.tr_text("未能插入图片"));
+                } else if unsaved {
+                    on_result.set_status(&on_result.tr_text("文档未保存，无法复制到 .assets 目录，图片将引用原位置"));
+                } else {
+                    on_result.set_status(&on_result.tr_text(if change { "图片已更换" } else { "图片已插入文档" }));
+                }
+            });
         });
     }
 
-    /// 拷贝图片到文档同目录 assets/ 下,返回目标路径(无法定位文档目录时
-    /// 返回 None 并提示)。
-    fn copy_image_to_assets(
-        self: &Rc<Self>,
-        document_path: &Path,
-        source: &Path,
-    ) -> Option<PathBuf> {
-        let assets_dir = document_path.parent()?.join("assets");
-        let _ = std::fs::create_dir_all(&assets_dir);
-        let file_name = source
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| format!("image-{}", glib::uuid_string_random()));
-        let mut target = assets_dir.join(&file_name);
-        let mut index = 2;
-        while target.exists() {
-            let stem = Path::new(&file_name)
-                .file_stem()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            let ext = source
-                .extension()
-                .map(|e| format!(".{}", e.to_string_lossy()))
-                .unwrap_or_default();
-            target = assets_dir.join(format!("{stem}-{index}{ext}"));
-            index += 1;
+    /// 插入来自互联网的图片:输入 http/https 地址,只写入引用、不下载(对齐两端)。
+    fn prompt_image_url(self: &Rc<Self>) {
+        let Some(state) = self.active_tab() else { return };
+        let heading = self.tr_text("插入来自互联网的图片");
+        let body = self.tr_text("请输入图片URL：");
+        let confirm = self.tr_text("插入");
+        let prompt = Prompt::new(&heading, "", &self.lang)
+            .body(&body)
+            .hint("https://example.com/image.png")
+            .confirm_label(&confirm)
+            .accept(is_http_url);
+        let this = self.clone();
+        let unsupported = self.tr_text("仅支持 http/https 图片地址");
+        let guard = self.selection_guard();
+        prompt_text(&self.window, prompt, &guard, move |url| {
+            // 「插入」只在地址合法时可用;这里与两端一样再拦一次。
+            if !is_http_url(&url) {
+                alert(&this.window, &unsupported, this.language());
+                return;
+            }
+            let on_result = this.clone();
+            this.send_command_with_result(&state, "insertImage", &insert_image_text(&url), move |success| {
+                on_result.set_status(&on_result.tr_text(if success { "图片已插入文档" } else { "未能插入图片" }));
+            });
+        });
+    }
+
+    /// 将选中的图片另存为(对齐两端):先读出原始数据(本地文件直接读,网络图片经页面
+    /// 的网络进程下载),按文件头识别出格式后弹出保存对话框。
+    fn save_image_as(self: &Rc<Self>) {
+        let Some(state) = self.active_tab() else { return };
+        let context = state.command_state.borrow().clone();
+        if !context.image_selected() {
+            return;
         }
-        match std::fs::copy(source, &target) {
-            Ok(_) => Some(target),
-            Err(err) => {
-                self.set_status(&self.tr_fmt("复制图片失败：%@", &[&err]));
-                None
+        let Some(source) = context.image_source().map(str::to_string) else { return };
+        let document_path = state.document.borrow().path.clone();
+        let this = self.clone();
+        // 读文件对话框与对话框一样会抢焦点:先布防,读完(或弹出保存框前后)再收防。
+        let guard = self.selection_guard();
+        (guard.arm)();
+        let limits = DownloadLimits { max_bytes: MAX_ORIGINAL_BYTES, timeout: std::time::Duration::from_secs(30) };
+        // 来源分类放在闭包之外:闭包按值拿着标签与图片地址,下面还要用它们发下载。
+        let kind = image_source(&source, document_path.as_deref());
+        let guarded_state = state.clone();
+        let finish = move |result: Result<ImageOriginal, ImageReadFailure>| {
+            // 读数据期间布的防到此为止。
+            (guard.release)();
+            // 下载要等:期间用户若换了选中的图片或标签,这次另存为作废。
+            if !this.still_shows_image(&guarded_state, &source) {
+                guard.close(&this.window);
+                return;
+            }
+            match result {
+                // 保存框自己重新布防,关闭时收防并交还焦点。
+                Ok(original) => this.pick_image_destination(&source, original),
+                Err(failure) => {
+                    // 没有后续对话框了:收尾,把焦点交还编辑器。
+                    guard.close(&this.window);
+                    log::warn!("[image] 图片另存为失败:{failure:?}");
+                    let detail = this.image_read_failure(&failure);
+                    alert(&this.window, &this.tr_fmt("图片另存为失败：%@", &[&detail]), this.language());
+                }
+            }
+        };
+        match kind {
+            ImageSource::Remote(url) => state.webview.download(&url, limits, move |result| {
+                // 下载本身的失败是下载错误;下到了但不是图片,是读取错误。
+                finish(match result {
+                    Err(error) => Err(ImageReadFailure::Download(error)),
+                    Ok(data) => finish_original(data).map_err(ImageReadFailure::Read),
+                })
+            }),
+            ImageSource::Local(path) => {
+                finish(read_local_original(&path).and_then(finish_original).map_err(ImageReadFailure::Read))
+            }
+            ImageSource::Unavailable => finish(Err(ImageReadFailure::Read(ReadError::Unavailable))),
+        }
+    }
+
+    /// 另存为的目标还在不在:标签仍是活动标签,选中的仍是那张图片。
+    fn still_shows_image(self: &Rc<Self>, state: &Rc<TabState>, source: &str) -> bool {
+        match self.active_tab() {
+            Some(active) if Rc::ptr_eq(&active, state) => {}
+            _ => return false,
+        }
+        state.command_state.borrow().image_source() == Some(source)
+    }
+
+    /// 读原始数据失败时给用户看的一句(系统错误用它自己的话)。
+    fn image_read_failure(&self, failure: &ImageReadFailure) -> String {
+        match failure {
+            ImageReadFailure::Read(ReadError::Unavailable) => self.tr_text("不支持此图片来源"),
+            ImageReadFailure::Read(ReadError::Io(err)) => err.to_string(),
+            ImageReadFailure::Read(ReadError::TooLarge) => self.tr_text("图片超过 64 MiB 大小限制。"),
+            ImageReadFailure::Read(ReadError::UnsupportedFormat) => self.tr_text("不支持此图片格式"),
+            ImageReadFailure::Download(DownloadError::TooLarge) => self.tr_text("图片超过 64 MiB 大小限制。"),
+            ImageReadFailure::Download(DownloadError::TimedOut) => self.tr_text("下载原始图片超时，请稍后重试。"),
+            ImageReadFailure::Download(DownloadError::Failed(detail)) => {
+                format!("{}({detail})", self.tr_text("下载原始图片失败"))
             }
         }
+    }
+
+    /// 另存为的保存对话框:文件类型限定为识别出的格式,初始文件名取自图片地址。
+    fn pick_image_destination(self: &Rc<Self>, source: &str, original: ImageOriginal) {
+        let dialog = gtk::FileDialog::builder().title(self.tr_text("将图片另存为")).build();
+        let filter = gtk::FileFilter::new();
+        filter.set_name(Some(original.kind.extension.to_uppercase().as_str()));
+        filter.add_suffix(original.kind.extension);
+        let filters = gio::ListStore::new::<gtk::FileFilter>();
+        filters.append(&filter);
+        dialog.set_filters(Some(&filters));
+        // 只给文件名:给成路径的话,选择框会把落点定到那个路径所在的目录。
+        dialog.set_initial_name(Some(&suggested_image_name(source, original.kind)));
+        let this = self.clone();
+        let saved = self.tr_text("图片已另存为");
+        let guard = self.selection_guard();
+        (guard.arm)();
+        dialog.save(Some(&self.window), None::<&gio::Cancellable>, move |result| {
+            guard.close(&this.window);
+            let Ok(file) = result else { return };
+            let Some(path) = file.path() else { return };
+            match write_bytes_atomically(&path, &original.data) {
+                Ok(()) => this.set_status(&saved),
+                Err(err) => {
+                    let detail = this.tr_fmt("图片另存为失败：%@", &[&err]);
+                    alert(&this.window, &detail, this.language());
+                }
+            }
+        });
     }
 
     /// 以只读方式打开:选择文件后以 readOnly=true 载入新标签。
@@ -3539,12 +3668,11 @@ impl AppWindow {
             "editImageCaption" => self.prompt_caption("setImageCaption", self.tr_text("编辑图片标题")),
             "setMathNumber" => self.prompt_math_number(),
             "resetFootnoteLabel" => self.prompt_reset_footnote_label(),
-            // 本地图片:文件对话框选择后拷入文档目录 assets 并插入相对引用。
-            "insertImage" => self.insert_local_image(),
-            "changeImage" => self.insert_local_image(),
-            "insertImageFromUrl" => {
-                self.set_status(&self.tr_text("此功能在 Linux 版尚未支持"));
-            }
+            // 图片:本地图片拷入 assets 或引用原位置;网络图片只写引用;另存为读原始数据。
+            "insertImage" => self.pick_local_image(false),
+            "changeImage" => self.pick_local_image(true),
+            "insertImageFromUrl" => self.prompt_image_url(),
+            "saveImageAs" => self.save_image_as(),
             // macOS 将菜单 id rotateImage 映射为内核 rotateImageClockwise(M1 审计顺延项)。
             "rotateImage" => self.send_command_to_active("rotateImageClockwise"),
             "undo" | "redo" | "toggleBold" | "toggleItalic" | "toggleUnderline" | "toggleStrike"

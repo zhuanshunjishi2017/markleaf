@@ -3,6 +3,7 @@
 //
 // 用法: probe <场景名>;`probe list` 列出全部场景。
 use std::cell::RefCell;
+use std::ffi::CString;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
@@ -88,6 +89,9 @@ macro_rules! expect {
 mod images;
 #[path = "probe/dialogs.rs"]
 mod dialogs;
+// 图片命令:真实的文件选择框,插入、更换、另存为的闭环。
+#[path = "probe/insert_image.rs"]
+mod insert_image;
 // 诊断场景:只打印不断言,取内核实际发出的状态载荷。
 #[path = "probe/state.rs"]
 mod state;
@@ -116,6 +120,7 @@ fn main() {
     let scenarios: &[Scenario] = &[
         ("images", images::run),
         ("dialogs", dialogs::run),
+        ("insert_image", insert_image::run),
         ("lifecycle", menu_lifecycle::run),
         ("menu", menu::run),
         ("state", state::run),
@@ -136,6 +141,8 @@ fn main() {
         std::process::exit(2);
     };
 
+    // 要在 gtk::init() 之前:GTK 初始化之后就不接受这个开关了。
+    disable_portals();
     gtk::init().expect("gtk init");
     let session = Rc::new(Session {
         main_loop: glib::MainLoop::new(None, false),
@@ -164,6 +171,53 @@ fn main() {
             eprintln!("[probe] FAIL {name}: 主循环结束但场景没有报告结果");
             std::process::exit(1);
         }
+    }
+}
+
+/// 让 `gtk::FileDialog` 不走桌面 portal,回落成进程内的文件选择框。
+///
+/// 有会话总线时 GTK 把文件选择框交给 xdg-desktop-portal——那是另一个进程,选择框弹在
+/// 用户真正的桌面上,既不在这个进程的控件树里,也不一定在探针的虚拟显示上,探针无从驱动。
+/// GTK 4.18 起有 `gtk_disable_portals()`;更早的 GTK(基线 Ubuntu 24.04 是 4.14,CI 也是)
+/// 没有这个函数,那里通常也没有 portal,选择框本来就在进程内,不必也不能调用。
+/// 所以运行时按名字查符号:查到才调用。
+///
+/// `glib` 的 FFI 层没有带 `g_module_*`,这里直接声明用到的三个(链接到进程里已经加载的
+/// glib),不给探针添依赖。只用于探针,宿主永远走用户桌面上的正常选择框。
+fn disable_portals() {
+    // GModule 的不透明句柄:只进出下面三个 C 函数,从不解引用。带一个字段是为了让它的
+    // FFI 布局有定义(空结构体没有)。
+    #[repr(C)]
+    struct GModule {
+        _opaque: [u8; 0],
+    }
+    unsafe extern "C" {
+        fn g_module_open(file_name: *const std::ffi::c_char, flags: u32) -> *mut GModule;
+        fn g_module_symbol(module: *mut GModule, symbol: *const std::ffi::c_char, symbol_ptr: *mut *mut ()) -> i32;
+        fn g_module_close(module: *mut GModule) -> i32;
+    }
+    // G_MODULE_BIND_LAZY:只解析符号,不把模块里所有符号都绑定上。
+    const BIND_LAZY: u32 = 1;
+
+    let found = (|| unsafe {
+        let library = CString::new("libgtk-4.so.1").expect("库名里没有 NUL");
+        let symbol = CString::new("gtk_disable_portals").expect("符号名里没有 NUL");
+        let module = g_module_open(library.as_ptr(), BIND_LAZY);
+        if module.is_null() {
+            return false;
+        }
+        let mut address = std::ptr::null_mut();
+        let looked_up = g_module_symbol(module, symbol.as_ptr(), &mut address);
+        g_module_close(module);
+        if looked_up == 0 || address.is_null() {
+            return false;
+        }
+        let disable: unsafe extern "C" fn() = std::mem::transmute(address);
+        disable();
+        true
+    })();
+    if !found {
+        println!("[probe] 这里的 GTK 没有 gtk_disable_portals(4.18 之前),文件选择框按平台默认方式弹出");
     }
 }
 
