@@ -107,19 +107,24 @@ impl EditorWebView {
         self.webview.set_zoom_level(level);
     }
 
-    /// 宿主→前端:与 macOS/Android 同构的 window.postMessage(JSON.parse('…')) 注入。
-    pub fn post_to_editor(&self, message: &HostMessage) {
-        let json = serde_json::to_string(message).expect("HostMessage 序列化");
-        let script = format!(
-            "window.postMessage(JSON.parse('{}'), '*')",
-            crate::bridge::escape_for_js_literal(&json)
-        );
+    /// 在页面里执行一段脚本(不关心结果)。协议之外的宿主级入口走这里,
+    /// 例如 native-shim.js 的选区看护。
+    pub fn run_script(&self, script: &str) {
         self.webview.evaluate_javascript(
-            &script,
+            script,
             None::<&str>,
             None::<&str>,
             None::<&gtk::gio::Cancellable>,
             |_| {},
         );
+    }
+
+    /// 宿主→前端:与 macOS/Android 同构的 window.postMessage(JSON.parse('…')) 注入。
+    pub fn post_to_editor(&self, message: &HostMessage) {
+        let json = serde_json::to_string(message).expect("HostMessage 序列化");
+        self.run_script(&format!(
+            "window.postMessage(JSON.parse('{}'), '*')",
+            crate::bridge::escape_for_js_literal(&json)
+        ));
     }
 }

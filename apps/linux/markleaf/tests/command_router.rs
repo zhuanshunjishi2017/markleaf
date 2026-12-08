@@ -34,12 +34,19 @@ fn host_commands_route_to_host() {
     for id in ["save", "saveAs", "open", "new", "print", "export", "showPreferences", "sourceMode"] {
         assert!(matches!(route(id), CommandRoute::Host(_)), "{id} 应为宿主命令");
     }
+    // 先在对话框里拿到参数、再带着参数发给内核的命令由宿主处理(对齐 macOS 的同名命令)。
+    for id in [
+        "insertLink", "editLink", "insertTable", "insertFootnote", "declareCodeLanguage", "setMathNumber",
+        "editTableCaption", "editImageCaption", "resetFootnoteLabel",
+    ] {
+        assert!(matches!(route(id), CommandRoute::Host(_)), "{id} 应为宿主命令");
+    }
 }
 
 #[test]
 fn kernel_commands_route_to_passthrough() {
     for id in [
-        "undo", "redo", "toggleBold", "toggleItalic", "insertTable", "toggleBlockquote",
+        "undo", "redo", "toggleBold", "toggleItalic", "insertHorizontalRule", "toggleBlockquote",
         "promoteHeading", "selectAll", "exitCode", "insertAlertNote", "addRowBefore",
     ] {
         assert!(matches!(route(id), CommandRoute::Passthrough), "{id} 应为透传命令");

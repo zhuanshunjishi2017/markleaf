@@ -37,7 +37,7 @@ const HOST_COMMANDS: &[&str] = &[
     "clearFootnoteReferences", "deleteFootnote", "editMermaid",
     "rerenderMermaid", "deleteMermaid",
     "declareCodeLanguage", "copyCodeBlock", "editMath", "setMathNumber",
-    "editTableCaption", "editImageCaption",
+    "editTableCaption", "editImageCaption", "insertFootnote", "insertTable",
     // 导出/打印
     "export", "exportWithLastSettings", "print",
     // 工作区/文件系统
@@ -64,9 +64,18 @@ mod tests {
 
     #[test]
     fn host_set_has_no_duplicate_or_kernel_overlap() {
-        // 关键内核命令绝不能进宿主集合。
-        for kernel_id in ["undo", "redo", "toggleBold", "insertTable"] {
+        // 没有重复的 id。
+        let mut seen = std::collections::HashSet::new();
+        for id in HOST_COMMANDS {
+            assert!(seen.insert(*id), "{id} 在宿主集合里出现两次");
+        }
+        // 直接作用于选区的内核命令不能进宿主集合:宿主没有对应的处理,进了就会被吞掉。
+        for kernel_id in ["undo", "redo", "toggleBold", "duplicateParagraph"] {
             assert!(!HOST_COMMANDS.contains(&kernel_id), "{kernel_id} 误入宿主集合");
+        }
+        // 要先问用户、再带着参数发给内核的命令必须由宿主处理(参数在宿主对话框里拿)。
+        for host_id in ["insertLink", "insertFootnote", "insertTable", "declareCodeLanguage", "setMathNumber"] {
+            assert!(HOST_COMMANDS.contains(&host_id), "{host_id} 应由宿主处理");
         }
     }
 }

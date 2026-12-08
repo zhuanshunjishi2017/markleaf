@@ -4,18 +4,24 @@
 //   endContextMenu(右键时打上的「保留选区」标记被清除),键盘焦点回到 WebView;
 //   再开一次直接收起(点到别处走的是同一条 closed 路径);
 //   连开两次只留一个菜单,旧菜单的关闭不会提前结束内核的右键会话。
+//   然后转到标题栏的主菜单(汉堡菜单),它同样会抢编辑器的键盘焦点:
+//   「格式 › 加粗」落在刚才的选区上,收起后键盘焦点回到编辑器;
+//   「插入 › 插入脚注…」弹出对话框,取消后选区仍在,焦点也回到编辑器。
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use adw::prelude::*;
 use gtk::gio;
-use gtk::prelude::*;
 
 use markleaf::data::settings::AppSettings;
 use markleaf::editor::webview::build_context;
 use markleaf::ui::window::AppWindow;
 
-use super::widgets::{find_button, find_editor, find_menu_button, focused, popovers_under, step};
-use super::{eval_js, Session};
+use super::widgets::{
+    click_menu_item, find_all_of_type, find_button, find_editor, find_menu_button, find_menu_item, focus_is, focused_name, js,
+    popovers_under, select, step, wait_closed, with_dialog,
+};
+use super::Session;
 
 /// 两段正文;第一段用来右键,重复后应出现两次。
 const MARKDOWN: &str = "第一段正文。\n\n第二段正文。\n";
@@ -28,30 +34,11 @@ const STATE: &str = r#"(() => {
   return {
     loaded: true,
     paragraphs: [...editor.querySelectorAll('p')].map((paragraph) => paragraph.textContent),
+    selection: editor.editor ? editor.editor.state.selection.toJSON() : null,
+    strong: [...editor.querySelectorAll('strong')].map((bold) => bold.textContent),
     session: editor.hasAttribute('data-markleaf-preserve-selection'),
   };
 })()"#;
-
-macro_rules! expect {
-    ($session:expr, $condition:expr, $($arg:tt)+) => {
-        if !($condition) {
-            $session.fail(format!($($arg)+));
-            return;
-        }
-    };
-}
-
-/// 求值一段 JS,把结果(必须是 JSON 值)交给 `done`;求值失败即场景失败。
-fn js(session: &Rc<Session>, webview: Rc<webkit::WebView>, script: &str, done: impl FnOnce(&Rc<Session>, serde_json::Value) + 'static) {
-    let session = session.clone();
-    eval_js(&webview, script, move |result| match result {
-        Ok(raw) => match serde_json::from_str::<serde_json::Value>(&raw) {
-            Ok(value) => done(&session, value),
-            Err(error) => session.fail(format!("页面求值结果不是 JSON({error}):{raw}")),
-        },
-        Err(error) => session.fail(format!("页面求值失败:{error}")),
-    });
-}
 
 /// 在第一段上合成 `times` 次 contextmenu;稍等后把 WebView 下的菜单交给 `next`。
 fn request_context_menu(
@@ -82,14 +69,6 @@ fn request_context_menu(
             step(session, 400, move |session| next(session, popovers_under(webview.as_ref())));
         },
     );
-}
-
-fn focus_is_editor(window: &AppWindow, webview: &webkit::WebView) -> bool {
-    focused(window.gtk_window()).is_some_and(|widget| std::ptr::eq(widget.as_ptr() as *const (), webview.as_ptr() as *const ()))
-}
-
-fn focused_name(window: &AppWindow) -> String {
-    focused(window.gtk_window()).map_or_else(|| "无".to_string(), |widget| widget.type_().to_string())
 }
 
 /// 第一步:点子菜单里的条目。
@@ -125,7 +104,7 @@ fn pick_nested_item(session: &Rc<Session>, window: Rc<AppWindow>, webview: Rc<we
                                 popovers_under(webview.as_ref()).iter().all(|popover| !popover.is_visible()),
                                 "点了子菜单条目后整个菜单应收起"
                             );
-                            expect!(session, focus_is_editor(&window, &webview), "菜单收起后键盘焦点应回到 WebView,实际在 {}", focused_name(&window));
+                            expect!(session, focus_is(window.gtk_window(), webview.as_ref()), "菜单收起后键盘焦点应回到 WebView,实际在 {}", focused_name(window.gtk_window()));
                             step(
                                 session,
                                 300,
@@ -164,7 +143,7 @@ fn dismiss_from_outside(session: &Rc<Session>, window: Rc<AppWindow>, webview: R
             expect!(session, popovers.len() == 1 && popovers[0].is_mapped(), "再右键一次应有 1 个菜单,实际 {} 个", popovers.len());
             popovers[0].popdown();
             expect!(session, !popovers[0].is_visible(), "popdown 应立刻隐藏菜单");
-            expect!(session, focus_is_editor(&window, &webview), "菜单收起后键盘焦点应回到 WebView,实际在 {}", focused_name(&window));
+            expect!(session, focus_is(window.gtk_window(), webview.as_ref()), "菜单收起后键盘焦点应回到 WebView,实际在 {}", focused_name(window.gtk_window()));
             step(
                 session,
                 300,
@@ -206,7 +185,7 @@ fn replace_with_new_menu(session: &Rc<Session>, window: Rc<AppWindow>, webview: 
                         300,
                         move |session| {
                             expect!(session, popovers_under(webview.as_ref()).is_empty(), "最后一个菜单关闭后 WebView 下不应留浮层");
-                            expect!(session, focus_is_editor(&window, &webview), "菜单收起后键盘焦点应回到 WebView,实际在 {}", focused_name(&window));
+                            expect!(session, focus_is(window.gtk_window(), webview.as_ref()), "菜单收起后键盘焦点应回到 WebView,实际在 {}", focused_name(window.gtk_window()));
                             js(
                                 session,
                                 webview.clone(),
@@ -214,7 +193,7 @@ fn replace_with_new_menu(session: &Rc<Session>, window: Rc<AppWindow>, webview: 
                                 move |session, state| {
                                     expect!(session, state["session"] == false, "最后一个菜单关闭后右键会话应结束:{state}");
                                     println!("[probe] 右键菜单闭环通过:子菜单条目生效,三次关闭都结束了内核的右键会话,焦点都回到了编辑器");
-                                    session.finish(Ok(()));
+                                    main_menu_command_uses_selection(session, window, webview);
                                 },
                             );
                         },
@@ -223,6 +202,85 @@ fn replace_with_new_menu(session: &Rc<Session>, window: Rc<AppWindow>, webview: 
             );
         },
     );
+}
+
+/// 找到标题栏的主菜单按钮(汉堡菜单)并打开,稍等后交给 `next`。
+fn open_main_menu(session: &Rc<Session>, window: Rc<AppWindow>, next: impl FnOnce(&Rc<Session>) + 'static) {
+    let menu_button = find_all_of_type(window.gtk_window(), gtk::MenuButton::static_type())
+        .into_iter()
+        .filter_map(|widget| widget.downcast::<gtk::MenuButton>().ok())
+        .find(|button| button.icon_name().as_deref() == Some("open-menu-symbolic"));
+    let Some(menu_button) = menu_button else {
+        session.fail("标题栏里找不到主菜单按钮");
+        return;
+    };
+    menu_button.set_active(true);
+    step(session, 400, next);
+}
+
+/// 第四步:标题栏的主菜单(汉堡菜单)里的命令要落在刚才的选区上,收起后键盘焦点回到编辑器。
+/// 菜单浮层会抢走编辑器的键盘焦点,而 WebKitGTK 失焦时会清掉选区:与对话框同一件事。
+fn main_menu_command_uses_selection(session: &Rc<Session>, window: Rc<AppWindow>, webview: Rc<webkit::WebView>) {
+    println!("[probe] 右键菜单场景:主菜单 › 格式 › 加粗");
+    select(session, webview.clone(), "第二段正文", 0, 5, move |session| {
+        open_main_menu(
+            session,
+            window.clone(),
+            move |session| {
+                expect!(session, click_menu_item(window.gtk_window(), "格式"), "主菜单没有打开,或里面没有「格式」子菜单");
+                step(session, 400, move |session| {
+                    let item = find_menu_item(window.gtk_window(), "加粗");
+                    expect!(session, item.as_ref().is_some_and(|widget| widget.is_mapped()), "「格式」子菜单没有展开,或里面没有「加粗」");
+                    let focus_while_open = focused_name(window.gtk_window());
+                    item.expect("上面已断言").emit_by_name::<()>("clicked", &[]);
+                    step(session, 300, move |session| {
+                        js(session, webview.clone(), STATE, move |session, state| {
+                            expect!(session, state["strong"] == serde_json::json!(["第二段正文"]), "主菜单的「加粗」没有落在刚才的选区上:{state}");
+                            // 菜单收起后键盘焦点回到编辑器:用户接着打字才有着落。
+                            expect!(session, focus_is(window.gtk_window(), webview.as_ref()), "主菜单收起后键盘焦点应回到编辑器,实际在 {}", focused_name(window.gtk_window()));
+                            println!("[probe] 主菜单开着时键盘焦点在:{focus_while_open};菜单里的「加粗」落在刚才的选区上,收起后焦点回到编辑器");
+                            dialog_from_main_menu(session, window, webview);
+                        });
+                    });
+                });
+            },
+        );
+    });
+}
+
+/// 第五步:从主菜单打开的对话框(插入 › 插入脚注…):取消后选区仍在,键盘焦点回到编辑器。
+fn dialog_from_main_menu(session: &Rc<Session>, window: Rc<AppWindow>, webview: Rc<webkit::WebView>) {
+    println!("[probe] 右键菜单场景:主菜单 › 插入 › 插入脚注…,取消");
+    select(session, webview.clone(), "第二段正文", 0, 5, move |session| {
+        js(session, webview.clone(), STATE, move |session, before| {
+            let selection_before = before["selection"].clone();
+            open_main_menu(
+                session,
+                window.clone(),
+                move |session| {
+                    expect!(session, click_menu_item(window.gtk_window(), "插入"), "主菜单没有打开,或里面没有「插入」子菜单");
+                    step(session, 400, move |session| {
+                        expect!(session, click_menu_item(window.gtk_window(), "插入脚注…"), "「插入」子菜单没有展开,或里面没有「插入脚注…」");
+                        with_dialog(
+                            session,
+                            window.clone(),
+                            move |session, dialog| {
+                                expect!(session, dialog.heading().as_deref() == Some("插入脚注"), "从主菜单应弹出「插入脚注」对话框:{:?}", dialog.heading());
+                                find_button(&dialog, "取消").expect("对话框有「取消」").emit_clicked();
+                                wait_closed(session, window.clone(), webview.clone(), 15, move |session| {
+                                    js(session, webview.clone(), STATE, move |session, state| {
+                                        expect!(session, state["selection"] == selection_before, "从主菜单打开的对话框取消后选区应恢复:之前 {selection_before},之后 {state}");
+                                        println!("[probe] 从主菜单打开的对话框取消后选区仍在,焦点回到编辑器");
+                                        session.finish(Ok(()));
+                                    });
+                                });
+                            },
+                        );
+                    });
+                },
+            );
+        });
+    });
 }
 
 /// 等编辑器把文档画出来(每次间隔 250ms,最多 `attempts` 次)。

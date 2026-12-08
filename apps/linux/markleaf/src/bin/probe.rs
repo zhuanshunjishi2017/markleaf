@@ -73,9 +73,21 @@ pub fn eval_js(
     );
 }
 
+/// 断言:条件不成立就结束场景,并从当前闭包返回。
+macro_rules! expect {
+    ($session:expr, $condition:expr, $($arg:tt)+) => {
+        if !($condition) {
+            $session.fail(format!($($arg)+));
+            return;
+        }
+    };
+}
+
 // 场景放在 probe/ 子目录:每个功能点一个文件。
 #[path = "probe/images.rs"]
 mod images;
+#[path = "probe/dialogs.rs"]
+mod dialogs;
 // 诊断场景:只打印不断言,取内核实际发出的状态载荷。
 #[path = "probe/state.rs"]
 mod state;
@@ -103,6 +115,7 @@ fn main() {
     let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).try_init();
     let scenarios: &[Scenario] = &[
         ("images", images::run),
+        ("dialogs", dialogs::run),
         ("lifecycle", menu_lifecycle::run),
         ("menu", menu::run),
         ("state", state::run),

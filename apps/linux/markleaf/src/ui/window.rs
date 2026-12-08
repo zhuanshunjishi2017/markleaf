@@ -23,7 +23,8 @@ use crate::documents::store::{read_document, write_document, DocumentSnapshot, W
 use crate::editor::webview::{EditorWebView, WebContext};
 use crate::export::render::RenderBay;
 use crate::ui::context_menu;
-use crate::ui::dialogs::Prompt;
+use crate::bridge::command_payload::{insert_footnote_text, reset_footnote_label_text, table_command_text};
+use crate::ui::dialogs::{alert, guard_popover, pick_code_language, prompt_footnote, prompt_table_size, prompt_text, Prompt, SelectionGuard};
 use crate::workspace::mutation::NewFileKind;
 use crate::ui::export_dialog;
 use webkit::prelude::WebViewExt;
@@ -316,10 +317,16 @@ pub struct AppWindow {
     /// 等待内核回包的导出请求:requestId → 回调。
     export_requests: RefCell<std::collections::HashMap<String, ExportHtmlCallback>>,
     export_request_seq: std::cell::Cell<u64>,
+    /// 等待内核 commandResult 回包的命令:requestId → 回调。
+    command_requests: RefCell<std::collections::HashMap<String, CommandResultCallback>>,
+    command_request_seq: std::cell::Cell<u64>,
 }
 
 /// 导出 HTML 请求的回调(内核 exportContent 回包,或超时)。
 type ExportHtmlCallback = Box<dyn FnOnce(Result<String, String>)>;
+
+/// 等待内核回包的命令的回调(commandResult 的 success;超时按失败)。
+type CommandResultCallback = Box<dyn FnOnce(bool)>;
 
 /// 导出所需的当前文档信息(活动标签)。
 #[derive(Clone)]
@@ -615,6 +622,8 @@ impl AppWindow {
             export_bay,
             export_requests: RefCell::new(std::collections::HashMap::new()),
             export_request_seq: std::cell::Cell::new(0),
+            command_requests: RefCell::new(std::collections::HashMap::new()),
+            command_request_seq: std::cell::Cell::new(0),
         });
 
         {
@@ -699,6 +708,7 @@ impl AppWindow {
         this.wire_tab_view();
         this.wire_status_bar();
         this.install_command_action();
+        this.guard_main_menu(menu_button);
         this.apply_shortcuts(app);
         this.follow_dark_mode();
         this
@@ -1281,6 +1291,14 @@ impl AppWindow {
                 self.sidebar.set_outline(&items);
             }
             EditorMessageType::EditorStatusChanged => self.update_status_from_editor(state, &message),
+            EditorMessageType::CommandResult => {
+                // 带 requestId 的命令在这里等回包;没登记过的 requestId 一律丢弃。
+                let success = message.payload.as_ref().and_then(|p| p.get("success")).and_then(|v| v.as_bool()).unwrap_or(false);
+                let done = message.request_id.as_deref().and_then(|request_id| self.command_requests.borrow_mut().remove(request_id));
+                if let Some(done) = done {
+                    done(success);
+                }
+            }
             EditorMessageType::ExportContent => {
                 // 导出窗口 / 导出流程按 requestId 登记的回调;别的回包一律丢弃。
                 let Some(request_id) = message.request_id.as_deref() else {
@@ -2450,62 +2468,6 @@ impl AppWindow {
         ));
     }
 
-    /// 代码语言声明对话框(对齐桌面 declareCodeBlockLanguage):预设下拉 + 自由输入,
-    /// 确认后发 setCodeBlockLanguage(text)。
-    #[allow(deprecated)]
-    fn show_code_language_dialog(self: &Rc<Self>) {
-        let dialog = gtk::Dialog::builder()
-            .title(self.tr_text("声明代码语言…"))
-            .transient_for(&self.window)
-            .modal(true)
-            .build();
-        let content = dialog.content_area();
-        let box_ = gtk::Box::new(gtk::Orientation::Vertical, 8);
-        box_.set_margin_top(12);
-        box_.set_margin_bottom(4);
-        box_.set_margin_start(12);
-        box_.set_margin_end(12);
-        let entry = gtk::Entry::new();
-        entry.set_placeholder_text(Some("kotlin"));
-        let dropdown = gtk::DropDown::from_strings(&[
-            "swift", "c", "cpp", "objective-c", "java", "kotlin", "python",
-            "javascript", "typescript", "jsx", "tsx", "html", "css", "json",
-            "yaml", "xml", "shell", "powershell", "sql", "markdown", "go",
-            "rust", "php", "ruby", "r", "latex", "mermaid",
-        ]);
-        dropdown.connect_selected_notify({
-            let entry = entry.clone();
-            move |dd| {
-                if let Some(text) = dd.selected_item().and_then(|i| i.downcast::<gtk::StringObject>().ok()) {
-                    entry.set_text(&text.string());
-                }
-            }
-        });
-        box_.append(&entry);
-        box_.append(&dropdown);
-        content.append(&box_);
-        dialog.add_button(&self.tr_text("取消"), gtk::ResponseType::Cancel);
-        dialog.add_button(&self.tr_text("确定"), gtk::ResponseType::Ok);
-        let this = self.clone();
-        dialog.connect_response(move |dialog, response| {
-            if response == gtk::ResponseType::Ok {
-                let language = entry.text().to_string();
-                if let Some(state) = this.active_tab() {
-                    let document_id = state.document.borrow().document_id.clone();
-                    state.webview.post_to_editor(&HostMessage::command_with_request(
-                        &document_id,
-                        0,
-                        serde_json::json!({ "command": "setCodeBlockLanguage", "text": language }),
-                        None,
-                    ));
-                    this.set_status(&this.tr_text("代码语言已更新"));
-                }
-            }
-            dialog.close();
-        });
-        dialog.present();
-    }
-
     /// 打开文件夹作为工作区:文件夹对话框 → 侧栏扫描 + inotify 监视 + 记录最近文件夹。
     /// win.openFolder 专用 action 和 win.command::openFolder 共用这一处。
     fn run_open_folder_dialog(self: &Rc<Self>) {
@@ -2526,42 +2488,6 @@ impl AppWindow {
             }
             crate::app::persist_settings(&this.settings.borrow());
         });
-    }
-
-    /// 插入超链接:输入地址后交给内核 setLink,由内核包裹选区或插入链接文字。
-    fn show_insert_link_dialog(self: &Rc<Self>) {
-        let dialog = gtk::Dialog::builder()
-            .title(self.tr_text("插入超链接…"))
-            .transient_for(&self.window)
-            .modal(true)
-            .build();
-        let content = dialog.content_area();
-        let box_ = gtk::Box::new(gtk::Orientation::Vertical, 8);
-        box_.set_margin_top(12);
-        box_.set_margin_bottom(4);
-        box_.set_margin_start(12);
-        box_.set_margin_end(12);
-        let entry = gtk::Entry::new();
-        entry.set_placeholder_text(Some("https://"));
-        entry.set_activates_default(true);
-        box_.append(&entry);
-        content.append(&box_);
-        dialog.add_button(&self.tr_text("取消"), gtk::ResponseType::Cancel);
-        dialog.add_button(&self.tr_text("确定"), gtk::ResponseType::Ok);
-        dialog.set_default_response(gtk::ResponseType::Ok);
-        let this = self.clone();
-        let entry_for_reply = entry.clone();
-        dialog.connect_response(move |dialog, response| {
-            if response == gtk::ResponseType::Ok {
-                let href = entry_for_reply.text().trim().to_string();
-                if !href.is_empty() {
-                    this.send_command_to_active_with_text("setLink", &href);
-                }
-            }
-            dialog.close();
-        });
-        dialog.present();
-        entry.grab_focus();
     }
 
     fn save_active_tab(self: &Rc<Self>) {
@@ -2712,6 +2638,227 @@ impl AppWindow {
             .set_text(text);
     }
 
+    /// 当前标签的命令状态(右键菜单与宿主命令的前提都从这里读)。
+    fn command_state(self: &Rc<Self>) -> Option<crate::bridge::command_state::CommandState> {
+        self.active_tab().map(|state| state.command_state.borrow().clone())
+    }
+
+    /// 对话框的选区看护(见 ui::dialogs::SelectionGuard):布防/收防都发给弹出那一刻的活动标签,
+    /// 对话框开着期间用户切了标签也不会发错。
+    fn selection_guard(self: &Rc<Self>) -> SelectionGuard {
+        let webview = Rc::new(self.active_tab().map(|state| state.webview.clone()));
+        let for_scripts = webview.clone();
+        SelectionGuard::new(
+            move |script| {
+                if let Some(webview) = for_scripts.as_ref() {
+                    webview.run_script(script);
+                }
+            },
+            move || {
+                if let Some(webview) = webview.as_ref() {
+                    webview.widget().grab_focus();
+                }
+            },
+        )
+    }
+
+    /// 给主菜单的浮层挂上选区看护:菜单浮层同样会抢编辑器的键盘焦点,不布防的话
+    /// 「选中文字 › 格式 › 加粗」落不到选区上。布防/收防每次都发给当时的活动标签。
+    /// 菜单模型以后重建时要重新调用:模型一换,浮层也会换一个新的。
+    fn guard_main_menu(self: &Rc<Self>, menu_button: gtk::MenuButton) {
+        let Some(popover) = menu_button.popover() else {
+            return;
+        };
+        let this = self.clone();
+        let script_to = this.clone();
+        guard_popover(
+            &popover,
+            &SelectionGuard::new(
+                move |script| {
+                    if let Some(state) = script_to.active_tab() {
+                        state.webview.run_script(script);
+                    }
+                },
+                move || {
+                    if let Some(state) = this.active_tab() {
+                        state.webview.widget().grab_focus();
+                    }
+                },
+            ),
+        );
+    }
+
+    /// 发一条带 text 的内核命令到指定标签。
+    fn send_command(&self, state: &Rc<TabState>, command: &str, text: &str) {
+        let document_id = state.document.borrow().document_id.clone();
+        state.webview.post_to_editor(&HostMessage::command_with_request(
+            &document_id,
+            0,
+            serde_json::json!({ "command": command, "text": text }),
+            None,
+        ));
+    }
+
+    /// 发一条命令并等内核回包:commandResult 到达时把 success 交给 `on_result`;
+    /// 内核迟迟不回包(10 秒)按失败处理。权威校验在内核,宿主负责把结果告诉用户。
+    fn send_command_with_result(
+        self: &Rc<Self>,
+        state: &Rc<TabState>,
+        command: &str,
+        text: &str,
+        on_result: impl FnOnce(bool) + 'static,
+    ) {
+        let request_id = format!("command-{}", self.command_request_seq.get() + 1);
+        self.command_request_seq.set(self.command_request_seq.get() + 1);
+        self.command_requests.borrow_mut().insert(request_id.clone(), Box::new(on_result));
+        let document_id = state.document.borrow().document_id.clone();
+        state.webview.post_to_editor(&HostMessage::command_with_request(
+            &document_id,
+            0,
+            serde_json::json!({ "command": command, "text": text }),
+            Some(&request_id),
+        ));
+        let this = self.clone();
+        glib::timeout_add_local_once(std::time::Duration::from_secs(10), move || {
+            if let Some(done) = this.command_requests.borrow_mut().remove(&request_id) {
+                done(false);
+            }
+        });
+    }
+
+    /// 插入/编辑超链接:输入地址,地址合法时才可确认,确认后交给内核 setLink。
+    fn prompt_link(self: &Rc<Self>, initial: Option<String>) {
+        let Some(state) = self.active_tab() else { return };
+        let heading = self.tr_text("插入超链接");
+        let body = self.tr_text("输入链接地址：");
+        let initial = initial.unwrap_or_default();
+        let prompt =
+            Prompt::new(&heading, &initial, &self.lang).body(&body).accept(crate::bridge::command_payload::is_allowed_link_address);
+        let this = self.clone();
+        prompt_text(&self.window, prompt, &self.selection_guard(), move |address| this.send_command(&state, "setLink", &address));
+    }
+
+    /// 编辑表格/图片标题:留空即清除,确认后发对应的内核命令。
+    /// `heading` 是已经翻好的对话框标题(「编辑表格标题」/「编辑图片标题」)。
+    fn prompt_caption(self: &Rc<Self>, command: &'static str, heading: String) {
+        let Some(state) = self.active_tab() else { return };
+        let body = self.tr_text("输入标题：");
+        let label = self.tr_text("标题");
+        let caption = state.command_state.borrow().caption().unwrap_or_default().to_string();
+        let prompt = Prompt::new(&heading, &caption, &self.lang).body(&body).label(&label).accept(|_| true);
+        let this = self.clone();
+        let status = self.tr_text("标题已更新");
+        let guard = self.selection_guard();
+        prompt_text(&self.window, prompt, &guard, move |text| {
+            this.send_command(&state, command, &text);
+            this.set_status(&status);
+        });
+    }
+
+    /// 块级公式的编号:留空即清除;只有 `1` 或 `1.1` 这样的分级数字可用。
+    fn prompt_math_number(self: &Rc<Self>) {
+        let Some(state) = self.active_tab() else { return };
+        let context = state.command_state.borrow().clone();
+        // 前提与 macOS setMathNumber 一致:光标在块级公式里,非源码模式,非只读。
+        if !context.math_block() || context.source_mode() || context.read_only() {
+            return;
+        }
+        let heading = self.tr_text("公式编号");
+        let initial = context.math_number().unwrap_or_default().to_string();
+        let prompt = Prompt::new(&heading, &initial, &self.lang).accept(crate::bridge::command_payload::is_valid_math_number);
+        let this = self.clone();
+        let status = self.tr_text("公式编号已更新");
+        let guard = self.selection_guard();
+        prompt_text(&self.window, prompt, &guard, move |number| {
+            this.send_command(&state, "setMathNumber", &number);
+            this.set_status(&status);
+        });
+    }
+
+    /// 重设脚注编号:内核确认后,定义与所有引用一并改成新的标识。
+    fn prompt_reset_footnote_label(self: &Rc<Self>) {
+        let Some(state) = self.active_tab() else { return };
+        let context = state.command_state.borrow().clone();
+        let Some(old_label) = context.footnote_definition_label().map(str::to_string) else { return };
+        let heading = self.tr_text("重设脚注编号");
+        let body = self.tr_text("新的脚注编号：");
+        let initial = old_label.clone();
+        let prompt = Prompt::new(&heading, &initial, &self.lang).body(&body);
+        let this = self.clone();
+        let status = self.tr_text("已重设脚注编号");
+        let failure = self.tr_text("脚注编号不能为空，且不能包含 ] 或换行符");
+        let guard = self.selection_guard();
+        prompt_text(&self.window, prompt, &guard, move |new_label| {
+            // 与原编号相同:没有要做的事。
+            if new_label == old_label {
+                return;
+            }
+            let on_result = this.clone();
+            this.send_command_with_result(
+                &state,
+                "resetFootnoteLabel",
+                &reset_footnote_label_text(&old_label, &new_label),
+                move |success| {
+                    if success {
+                        on_result.set_status(&status);
+                    } else {
+                        alert(&on_result.window, &failure, on_result.language());
+                    }
+                },
+            );
+        });
+    }
+
+    /// 插入脚注:填标识与正文,内核确认后插入引用和定义。
+    fn prompt_insert_footnote(self: &Rc<Self>) {
+        let Some(state) = self.active_tab() else { return };
+        let this = self.clone();
+        let status = self.tr_text("已插入脚注");
+        let failure = self.tr_text("脚注编号已存在或无效，请使用其他编号。");
+        let lang = self.lang.clone();
+        let guard = self.selection_guard();
+        prompt_footnote(&self.window, &lang, &guard, move |footnote| {
+            let on_result = this.clone();
+            this.send_command_with_result(
+                &state,
+                "insertFootnote",
+                &insert_footnote_text(&footnote.label, &footnote.note),
+                move |success| {
+                    if success {
+                        on_result.set_status(&status);
+                    } else {
+                        alert(&on_result.window, &failure, on_result.language());
+                    }
+                },
+            );
+        });
+    }
+
+    /// 插入表格:在网格或数字框里选定行列数后交给内核。
+    fn prompt_table_size(self: &Rc<Self>) {
+        let Some(state) = self.active_tab() else { return };
+        let this = self.clone();
+        let lang = self.lang.clone();
+        let guard = self.selection_guard();
+        prompt_table_size(&self.window, &lang, &guard, move |rows, columns| {
+            this.send_command(&state, "insertTable", &table_command_text(rows, columns));
+        });
+    }
+
+    /// 声明代码语言:选常用语言或自定义;「未指定」清除声明。
+    fn prompt_code_language(self: &Rc<Self>) {
+        let Some(state) = self.active_tab() else { return };
+        let current = state.command_state.borrow().code_block_language().unwrap_or_default().to_string();
+        let this = self.clone();
+        let lang = self.lang.clone();
+        let status = self.tr_text("代码语言已更新");
+        let guard = self.selection_guard();
+        pick_code_language(&self.window, &lang, &current, &guard, move |language| {
+            this.send_command(&state, "setCodeBlockLanguage", &language);
+            this.set_status(&status);
+        });
+    }
+
     /// 输入对话框(单行,确认回调拿到去掉首尾空白的文本);取消或关闭不做任何事。
     fn prompt_text_input(
         self: &Rc<Self>,
@@ -2720,7 +2867,8 @@ impl AppWindow {
         on_confirm: impl Fn(String) + 'static,
     ) {
         let lang = self.lang.clone();
-        crate::ui::dialogs::prompt_text(&self.window, Prompt::new(title, initial, &lang), on_confirm);
+        let guard = self.selection_guard();
+        crate::ui::dialogs::prompt_text(&self.window, Prompt::new(title, initial, &lang), &guard, on_confirm);
     }
 
     /// 重命名后同步已打开标签:路径、磁盘基线、标题、恢复快照 path 字段。
@@ -3364,8 +3512,11 @@ impl AppWindow {
             "resetZoom" => self.set_active_tab_zoom(100),
             // 打开文件夹:复用专用 action 的文件夹对话框。
             "openFolder" => self.run_open_folder_dialog(),
-            // 插入超链接:弹地址输入框,确认后内核 setLink。
-            "insertLink" => self.show_insert_link_dialog(),
+            // 超链接、脚注、表格尺寸、代码语言、标题、公式编号:先在对话框里拿到参数再发给内核。
+            "insertLink" => self.prompt_link(None),
+            "editLink" => self.prompt_link(self.command_state().and_then(|context| context.link_href().map(str::to_string))),
+            "insertFootnote" => self.prompt_insert_footnote(),
+            "insertTable" => self.prompt_table_size(),
             // 段落专注模式 / 打字机模式:开关状态由宿主记住,翻转发给内核。
             "toggleEditorFocusMode" => {
                 let next = !self.focus_mode.get();
@@ -3383,8 +3534,11 @@ impl AppWindow {
             "toggleFocusMode" => self.toggle_minimal_mode(),
             "restoreClosedTab" => self.reopen_closed_tab(),
             "showThemeSettings" => self.show_style_settings_dialog(),
-            // 声明代码语言:弹语言选择对话框(对齐桌面 declareCodeBlockLanguage)。
-            "declareCodeLanguage" => self.show_code_language_dialog(),
+            "declareCodeLanguage" => self.prompt_code_language(),
+            "editTableCaption" => self.prompt_caption("setTableCaption", self.tr_text("编辑表格标题")),
+            "editImageCaption" => self.prompt_caption("setImageCaption", self.tr_text("编辑图片标题")),
+            "setMathNumber" => self.prompt_math_number(),
+            "resetFootnoteLabel" => self.prompt_reset_footnote_label(),
             // 本地图片:文件对话框选择后拷入文档目录 assets 并插入相对引用。
             "insertImage" => self.insert_local_image(),
             "changeImage" => self.insert_local_image(),
@@ -3395,7 +3549,7 @@ impl AppWindow {
             "rotateImage" => self.send_command_to_active("rotateImageClockwise"),
             "undo" | "redo" | "toggleBold" | "toggleItalic" | "toggleUnderline" | "toggleStrike"
             | "toggleHighlight" | "toggleBlockquote" | "promoteHeading" | "demoteHeading"
-            | "selectAll" | "exitCode" | "insertTable" | "insertHorizontalRule"
+            | "selectAll" | "exitCode" | "insertHorizontalRule"
             | "insertLineBefore" | "insertLineAfter" | "clearFormat" | "setParagraph" => {
                 self.send_command_to_active(id)
             }
@@ -3406,7 +3560,7 @@ impl AppWindow {
             "pastePlainText" => self.exec_editing_command("paste-plain-text"),
             // 插入类命令内核自带无参实现:透传。
             "toggleCodeBlock" | "insertMathInline" | "insertMathBlock" | "insertMermaid"
-            | "insertFootnote" | "showFrontMatter" | "rerenderAllMermaid" | "formatPainter"
+            | "showFrontMatter" | "rerenderAllMermaid" | "formatPainter"
             | "formatCodeBlock" | "duplicateParagraph" | "deleteParagraph" => {
                 self.send_command_to_active(id)
             }
