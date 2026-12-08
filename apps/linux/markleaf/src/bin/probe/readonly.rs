@@ -18,8 +18,8 @@ use markleaf::editor::webview::build_context;
 use markleaf::ui::window::AppWindow;
 
 use super::widgets::{
-    click_file_chooser_response, find_active_editor, find_editor, js, read_clipboard, select, select_without_focus, step, wait_file_chooser_closed,
-    with_file_chooser,
+    click_file_chooser_response, find_active_editor, find_editor, js, open_message_dialog, read_clipboard, select, select_without_focus, step,
+    wait_file_chooser_closed, with_file_chooser,
 };
 use super::{Scratch, Session};
 
@@ -68,8 +68,7 @@ fn set_writable(path: &Path, writable: bool) {
 
 /// 触发一条菜单命令(与汉堡菜单同一条路)。
 fn activate(window: &AppWindow, command: &str) {
-    let action = window.gtk_window().lookup_action("command").expect("窗口没有 command 动作");
-    action.activate(Some(&command.to_variant()));
+    super::widgets::activate_command(window, command);
 }
 
 /// 活动标签的编辑器;场景里会开新标签,每次都按当时的活动标签找。
@@ -112,11 +111,7 @@ fn wait_state(
 
 /// 活动标签的标题。
 fn tab_title(context: &Context) -> String {
-    super::widgets::find_of_type(context.window.gtk_window(), adw::TabView::static_type())
-        .and_then(|widget| widget.downcast::<adw::TabView>().ok())
-        .and_then(|view| view.selected_page())
-        .map(|page| page.title().to_string())
-        .unwrap_or_default()
+    super::widgets::tab_title(&context.window)
 }
 
 fn editable(state: &serde_json::Value) -> bool {
@@ -134,59 +129,19 @@ fn choose_file(session: &Rc<Session>, dialog: &gtk::FileChooserDialog, file: &Pa
     });
 }
 
-/// 等标题为 `heading` 的 `adw::MessageDialog` 弹出(每 150ms 看一次,最多 `attempts` 次),
-/// 把对话框交出去。宿主的「保存 / 不保存 / 取消」与只读确认用的是这种对话框。
-///
-/// libadwaita 把 MessageDialog 作为独立的顶层呈现:它不在主窗口的控件树里,
-/// 要从 GTK 的顶层列表里找(与文件选择框同一个找法)。
+/// 等标题为 `heading` 的 MessageDialog 弹出,把对话框交出去。
 fn with_message_dialog(
     session: &Rc<Session>,
     heading: &'static str,
     attempts: u32,
     next: impl FnOnce(&Rc<Session>, adw::MessageDialog) + 'static,
 ) {
-    if attempts == 0 {
-        session.fail(format!("对话框「{heading}」没有弹出({})", describe_message_dialogs()));
-        return;
-    }
-    step(session, 150, move |session| match open_message_dialog(heading) {
-        Some(dialog) => next(session, dialog),
-        None => with_message_dialog(session, heading, attempts - 1, next),
-    });
-}
-
-/// 此刻开着的、标题为 `heading` 的 MessageDialog。
-fn open_message_dialog(heading: &str) -> Option<adw::MessageDialog> {
-    gtk::Window::list_toplevels().into_iter().find_map(|widget| {
-        widget
-            .downcast::<adw::MessageDialog>()
-            .ok()
-            .filter(|dialog| dialog.is_mapped() && dialog.heading().as_deref() == Some(heading))
-    })
-}
-
-/// 开着的 MessageDialog 们(断言失败时一并报出,分清「没弹出」和「标题不一样」)。
-fn describe_message_dialogs() -> String {
-    let headings: Vec<String> = gtk::Window::list_toplevels()
-        .into_iter()
-        .filter_map(|widget| widget.downcast::<adw::MessageDialog>().ok())
-        .filter(|dialog| dialog.is_mapped())
-        .map(|dialog| format!("{:?}", dialog.heading()))
-        .collect();
-    if headings.is_empty() {
-        "没有开着的 MessageDialog".to_string()
-    } else {
-        format!("开着的:{headings:?}")
-    }
+    super::widgets::with_message_dialog(session, heading, String::new, attempts, next);
 }
 
 /// 点对话框上文字为 `label` 的按钮;没有这个按钮即场景失败。
 fn press(session: &Rc<Session>, dialog: &adw::MessageDialog, label: &str) {
-    let Some(button) = super::widgets::find_button(dialog.upcast_ref::<gtk::Widget>(), label) else {
-        session.fail(format!("对话框里没有「{label}」按钮"));
-        return;
-    };
-    button.emit_clicked();
+    super::widgets::press_dialog_button(session, dialog, label);
 }
 
 pub fn run(session: &Rc<Session>) {
@@ -321,7 +276,7 @@ fn dirty_toggle(session: &Rc<Session>, context: Rc<Context>) {
 /// 等「是否保存…」对话框关掉再继续(回应之后窗口的销毁要晚一点)。
 fn wait_dialog_closed(session: &Rc<Session>, context: Rc<Context>, attempts: u32, next: impl FnOnce(&Rc<Session>, Rc<Context>) + 'static) {
     if attempts == 0 {
-        session.fail(format!("对话框没有在限定时间内关闭({})", describe_message_dialogs()));
+        session.fail(format!("对话框没有在限定时间内关闭;开着的:{:?}", super::widgets::message_dialog_headings()));
         return;
     }
     step(session, 150, move |session| {
@@ -438,18 +393,8 @@ fn save_locked_as(session: &Rc<Session>, context: Rc<Context>) {
     });
 }
 
-/// 等状态栏出现 `status` 开头的文字(每 150ms 看一次),再继续。
-/// 「已保存」后面跟着的是完整路径,只比开头。
+/// 等状态栏出现「已保存…」(后面跟着的是完整路径,只比开头),再继续。
 fn wait_status(session: &Rc<Session>, context: Rc<Context>, attempts: u32, next: impl FnOnce(&Rc<Session>, Rc<Context>) + 'static) {
-    if attempts == 0 {
-        session.fail(format!("状态栏没有出现「已保存…」,现在是 {:?}", context.window.status_text()));
-        return;
-    }
-    step(session, 150, move |session| {
-        if context.window.status_text().starts_with("已保存") {
-            next(session, context);
-        } else {
-            wait_status(session, context, attempts - 1, next);
-        }
-    });
+    let after = context.clone();
+    super::widgets::wait_status(session, context.window.clone(), "已保存", attempts, move |session| next(session, after));
 }

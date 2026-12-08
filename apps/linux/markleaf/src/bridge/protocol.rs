@@ -321,14 +321,30 @@ impl HostEnvelope {
         }
     }
 
-    pub fn mark_saved(document_id: &str, revision: i64) -> Self {
+    /// 告诉内核「这些内容已经保存了」。载荷必须带上保存时的 markdown:内核靠它
+    /// 记下基线、再拿当前内容与之比较来报脏——载荷里没有 markdown,内核什么都不做,
+    /// 基线就一直停在载入时的内容上(与 macOS、Windows 的发送形状一致)。
+    pub fn mark_saved(document_id: &str, revision: i64, markdown: &str) -> Self {
         Self {
             protocol_version: PROTOCOL_VERSION,
             message_type: HostMessageType::MarkSaved,
             document_id: document_id.to_string(),
             revision,
             request_id: None,
-            payload: None,
+            payload: Some(serde_json::json!({ "markdown": markdown })),
+        }
+    }
+
+    /// 告诉内核文档类型变了(另存为改了扩展名:载荷 `{ "documentType": "markdown" | "plainText" }`,
+    /// 与两端发送的形状一致)。
+    pub fn set_document_type(document_id: &str, payload: serde_json::Value) -> Self {
+        Self {
+            protocol_version: PROTOCOL_VERSION,
+            message_type: HostMessageType::SetDocumentType,
+            document_id: document_id.to_string(),
+            revision: 0,
+            request_id: None,
+            payload: Some(payload),
         }
     }
 

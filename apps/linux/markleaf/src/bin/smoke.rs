@@ -170,12 +170,12 @@ fn main() {
                 println!("[smoke] 快照含插入文本,落盘保存");
                 // 编码决策:保持原编码(M2 冒烟用 UTF-8)→ 原子写 → markSaved。
                 let save_path = std::env::temp_dir().join(format!("markleaf-smoke-save-{}.md", std::process::id()));
-                let bytes = markleaf::documents::encoding::encode(&markdown, encoding_rs::UTF_8, false);
+                let bytes = markleaf::documents::encoding::encode(&markdown, encoding_rs::UTF_8, false, false);
                 std::fs::write(&save_path, &bytes).expect("落盘");
                 let round = std::fs::read_to_string(&save_path).expect("回读");
                 assert_eq!(round, markdown, "落盘往返一致");
                 println!("[smoke] 已保存 {}", save_path.display());
-                webview.post_to_editor(&HostMessage::mark_saved(DOCUMENT_ID, message.revision));
+                webview.post_to_editor(&HostMessage::mark_saved(DOCUMENT_ID, message.revision, &markdown));
                 // 收尾像素采样(无 GPU 环境降级告警;为 M4 长图导出保留该路径)。
                 *stage.borrow_mut() = "snapshot".to_string();
                 let main_loop = main_loop.clone();

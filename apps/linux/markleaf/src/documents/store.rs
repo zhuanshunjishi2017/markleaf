@@ -77,8 +77,20 @@ pub fn write_document(path: &Path, bytes: &[u8], expected: &DocumentSnapshot) ->
         }
         Err(err) => return Err(WriteError::Io(err)),
     }
+    replace_file(path, bytes)
+}
 
-    // temp + rename 原子替换(同目录保证同文件系统)。
+/// 「另存为」的落点:不比对基线,直接原子写。
+///
+/// 冲突检测只针对写回文档自己的路径(`write_document`)。另存为到别的路径时,那个文件
+/// 与本文档读入时的快照无关——它已存在的话,要不要替换是保存对话框问过了的(与 Windows 一致,
+/// 见 conflict::save_target)。
+pub fn write_document_as(path: &Path, bytes: &[u8]) -> Result<(), WriteError> {
+    replace_file(path, bytes)
+}
+
+/// temp + rename 原子替换(同目录保证同文件系统)。
+fn replace_file(path: &Path, bytes: &[u8]) -> Result<(), WriteError> {
     let temp_path = path.with_extension("markleaf-tmp");
     fs::write(&temp_path, bytes).map_err(WriteError::Io)?;
     fs::rename(&temp_path, path).map_err(|err| {

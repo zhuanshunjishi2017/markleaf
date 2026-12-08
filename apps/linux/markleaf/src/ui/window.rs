@@ -19,11 +19,13 @@ use crate::bridge::clipboard::{
 use crate::bridge::messages::{EditorMessage, EditorMessageType, HostMessage};
 use crate::bridge::read_only::{is_blocked, needs_confirmation, state_after_save_as, ReadOnlyState, Toggle};
 use crate::bridge::session_state::EditorSessionState;
+use crate::documents::conflict::{disk_matches, document_type_for, external_change, ConflictChoice, ExternalChange};
+use crate::documents::store::write_document_as;
 use crate::data::recovery::{discard_recovery, save_recovery, RecoveryEntry};
 use crate::data::settings::AppSettings;
 use crate::data::settings::StatusBarCommandDisplayMode;
-use crate::documents::controller::EncodingDecision;
-use crate::documents::encoding::{apply_newline, detect_newline, detect, encode};
+use crate::documents::controller::{EncodingDecision, ENCODING_CHOICES};
+use crate::documents::encoding::{apply_newline, detect, detect_newline};
 use crate::documents::drop::{classify, pasted_images};
 use crate::documents::store::{read_document, write_document, DocumentSnapshot, WriteError};
 use crate::editor::webview::{DownloadError, DownloadLimits, EditorWebView, WebContext};
@@ -198,6 +200,22 @@ pub struct WindowSnapshot {
     pub active_tab: usize,
 }
 
+/// 打开的文档被外部改动时,宿主与用户打交道的那一步。同一个标签同一时间只做一件事:
+/// 问外部修改的对话框、保存冲突的对话框、按用户的意思重读磁盘,三者不叠加。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ExternalChangeUi {
+    /// 没有在处理什么。
+    Idle,
+    /// 「文件已在外部修改」正开着,等用户选。
+    Asking,
+    /// 上面那个框被保存冲突的对话框取代了(用户看到提示后直接按了保存)。
+    Superseded,
+    /// 用户选了重新加载,正在读盘。读完、更新基线之前不再问。
+    Reloading,
+    /// 保存冲突的对话框正开着。
+    SaveConflict,
+}
+
 /// 每标签的文档状态(标签关闭即释放;WebView 常驻由 TabView 托管)。
 struct TabState {
     page: adw::TabPage,
@@ -222,8 +240,17 @@ struct TabState {
     /// 右键菜单的结构、菜单项的启用态、各编辑命令的前提条件都从这里读。
     command_state: RefCell<crate::bridge::command_state::CommandState>,
     close_after_save: std::cell::Cell<bool>,
+    /// 文件的外部变化问到哪一步了(见 ExternalChangeUi)。
+    external_change_ui: std::cell::Cell<ExternalChangeUi>,
+    /// 正开着的「文件已在外部修改」对话框:保存撞上外部修改时由冲突对话框取代它。
+    external_change_dialog: RefCell<Option<adw::MessageDialog>>,
+    /// 已经在状态栏说过的「文件已被外部删除」:同一条不重复说。
+    noted_external_change: std::cell::Cell<Option<crate::documents::conflict::ExternalChange>>,
     /// 「只读模式」遇上有未保存的修改、用户选了保存:保存成功后转只读。
     read_only_after_save: std::cell::Cell<bool>,
+    /// 接下来这次载入完成要报的状态(重新加载、切换编码):载入完成的回报是异步的,
+    /// 不留话给它,这里设的状态栏会被那句「已加载」盖掉。None 表示照常报「已加载」。
+    status_after_load: std::cell::RefCell<Option<String>>,
 }
 
 struct TabDocument {
@@ -244,6 +271,11 @@ struct TabDocument {
     /// 只读模式:载入文档的那一刻随 readOnly 下发给内核;权限只读的文档是锁定的
     /// (见 bridge::read_only)。
     read_only: crate::bridge::read_only::ReadOnlyState,
+    /// 另存为选好了落点、内容还没写出去:写盘时不比对基线(conflict::save_target)。
+    saving_as: bool,
+    /// 「转换并保存为此编码」进行中:内容写不进新编码时退回这个编码;None 表示没有在转换。
+    /// 「转换并保存为此编码」之前的编码;写不进去时退回它。
+    encoding_before_conversion: Option<EncodingDecision>,
 }
 
 impl Default for TabDocument {
@@ -251,10 +283,7 @@ impl Default for TabDocument {
         Self {
             path: None,
             disk: DocumentSnapshot::default(),
-            encoding: EncodingDecision {
-                encoding: encoding_rs::UTF_8,
-                bom: false,
-            },
+            encoding: EncodingDecision::utf8(),
             newline: crate::documents::encoding::NewLinePolicy::Lf,
             document_id: String::new(),
             document_type: "markdown".into(),
@@ -263,6 +292,8 @@ impl Default for TabDocument {
             recovered_markdown: None,
             untitled_sequence: None,
             read_only: Default::default(),
+            saving_as: false,
+            encoding_before_conversion: None,
         }
     }
 }
@@ -320,6 +351,10 @@ pub struct AppWindow {
     watcher: RefCell<Option<crate::workspace::watcher::WorkspaceWatcher>>,
     /// 监视器回调(notify 线程)置位,主循环 500ms 轮询消费——Rc 非 Send 的桥接。
     needs_rescan: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// 打开的文档所在目录的监视器(标签增删或文档改路径时重建)。
+    document_watcher: RefCell<Option<crate::documents::watch::DocumentWatcher>>,
+    /// 文档目录有动静(notify 线程)置位,同一个 500ms 轮询消费。
+    documents_changed: std::sync::Arc<std::sync::atomic::AtomicBool>,
     find_bar: gtk::SearchBar,
     find_entry: gtk::SearchEntry,
     /// 查找栏的「当前 / 总数」(内核 findResult 报来;没有结果时为空)。
@@ -703,6 +738,8 @@ impl AppWindow {
             workspace_root,
             watcher: RefCell::new(None),
             needs_rescan: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            document_watcher: RefCell::new(None),
+            documents_changed: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             find_bar: find_search_bar.clone(),
             find_entry: find_entry.clone(),
             find_count,
@@ -805,6 +842,12 @@ impl AppWindow {
         this.guard_main_menu(menu_button);
         this.apply_shortcuts(app);
         this.follow_dark_mode();
+        // 文档目录的动静每 500ms 看一次。它自成一条:工作区的那个轮询只在打开了工作区时才有。
+        let poller = this.clone();
+        glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
+            poller.poll_external_changes();
+            glib::ControlFlow::Continue
+        });
         this
     }
 
@@ -1118,6 +1161,8 @@ impl AppWindow {
             recovered_markdown: recovered_markdown.clone(),
             untitled_sequence,
             read_only,
+            saving_as: false,
+            encoding_before_conversion: None,
         };
         let tab_name = self.tab_display_name(&document);
         page.set_title(tab_name.as_str());
@@ -1139,7 +1184,11 @@ impl AppWindow {
             last_editor_status: RefCell::new(None),
             command_state: RefCell::new(crate::bridge::command_state::CommandState::default()),
             close_after_save: std::cell::Cell::new(false),
+            external_change_ui: std::cell::Cell::new(ExternalChangeUi::Idle),
+            external_change_dialog: RefCell::new(None),
+            noted_external_change: std::cell::Cell::new(None),
             read_only_after_save: std::cell::Cell::new(false),
+            status_after_load: std::cell::RefCell::new(None),
         });
         self.tab_states.borrow_mut().push(state.clone());
         log::debug!("[create_tab] document_id={document_id} path={path:?} title={tab_name}");
@@ -1167,6 +1216,7 @@ impl AppWindow {
         }
         self.update_tab_title(&state);
         self.sync_image_root(&state);
+        self.refresh_document_watcher();
         self.refresh_status_bar_content(&state);
         // 打开文档时在工作区树中定位选中(对齐 macOS revealWorkspacePath)。
         let path_for_reveal = state.document.borrow().path.clone();
@@ -1355,9 +1405,11 @@ impl AppWindow {
                 let document_id = message.document_id.clone();
                 if document_id == state.document.borrow().document_id {
                     state.startup_cover.set_visible(false);
+                    // 重新加载、切换编码这类载入有自己的话要说:由发起载入的地方留在这里。
                     // 打开标签时状态栏已经报过路径(「已打开 %@」);载入完成只报一声,
                     // 与 macOS 的 statusText = "已加载" 一致。
-                    self.set_status(&self.tr_text("已加载"));
+                    let status = state.status_after_load.borrow_mut().take().unwrap_or_else(|| self.tr_text("已加载"));
+                    self.set_status(&status);
                 }
             }
             EditorMessageType::DirtyChanged => {
@@ -1580,7 +1632,7 @@ impl AppWindow {
         }
         let document = state.document.borrow();
         let document_id = document.document_id.clone();
-        let encoding = document.encoding.clone();
+        let encoding = document.encoding;
         let newline = document.newline.clone();
         let path = document.path.clone();
         let disk_snapshot = document.disk.clone();
@@ -1617,37 +1669,52 @@ impl AppWindow {
         }
         // 保存会话:按原编码与换行回写。
         let normalized = apply_newline(&markdown, newline);
-        let bytes = encode(&normalized, encoding.encoding, encoding.bom);
+        let bytes = encoding.encode(&normalized);
+        // 另存为到别的路径:不比对基线(要不要替换是保存对话框问过了的)。
+        // 标志进来就取走,无论这次成败都不留给下一次保存。
+        let saving_as = state.document.borrow_mut().saving_as;
+        state.document.borrow_mut().saving_as = false;
+        // 这次保存请求到此为止,无论成不成。
+        state.document.borrow_mut().pending_save = false;
+        // 「转换并保存为此编码」:当前内容里有目标编码写不进去的字符就不写——写进去的话
+        // 那些字符会被换成数字字符引用,文件里多出原文没有的东西。编码退回原来的。
+        let converting = state.document.borrow_mut().encoding_before_conversion.take();
+        if let Some(previous) = converting.filter(|_| !encoding.can_encode_losslessly(&markdown)) {
+            let name = encoding.display_name();
+            // 编码退回原来的(连同 BOM 等标记)。文档原来干不干净还那样:这里的 dirty 从没动过
+            // (对齐 macOS:转换失败不改 isDirty)。
+            state.document.borrow_mut().encoding = previous;
+            self.set_status(&self.tr_fmt("当前内容无法无损转换为 %@。", &[&name]));
+            self.refresh_status_bar_content(state);
+            self.after_save_attempt(state, false);
+            return;
+        }
         let save_target = path.clone();
         let result = match &save_target {
+            Some(path) if saving_as => write_document_as(path, &bytes).map(|_| path.clone()),
             Some(path) => write_document(path, &bytes, &disk_snapshot).map(|_| path.clone()),
             None => Err(WriteError::Io(std::io::Error::other(crate::l10n::t("无目标路径")))),
         };
-        state.document.borrow_mut().pending_save = false;
         let saved = result.is_ok();
         match result {
-            Ok(path) => {
-                // 更新磁盘基线,回 markSaved,清恢复快照。
-                if let Ok(fresh) = read_document(&path) {
-                    state.document.borrow_mut().disk = fresh;
-                }
-                state.document.borrow_mut().dirty = false;
-                state
-                    .webview
-                    .post_to_editor(&HostMessage::mark_saved(&document_id, message.revision));
-                let (_config, state_dir) = crate::app::storage_dirs();
-                discard_recovery(&state_dir.join("recovery"), &document_id);
-                self.set_status(&self.tr_fmt("已保存 %@", &[&path.display()]));
-                self.update_tab_title(state);
+            Ok(path) => self.finish_save(state, &path, &document_id, message.revision, &markdown),
+            // 磁盘上的文件被别的程序改过:交给用户选(取消 / 重新加载 / 另存为 / 覆盖)。
+            // 当前内容就在手里的 bytes 里,覆盖与另存为都用它。
+            Err(WriteError::Conflict) if save_target.is_some() => {
+                self.present_save_conflict(state, document_id.clone(), message.revision, save_target.expect("有目标路径"), bytes, markdown.clone());
+                return;
             }
-            // 冲突时的「重新加载 / 另存为 / 覆盖」在 M1.6 接入;先如实说明原因。
-            Err(WriteError::Conflict) => {
-                self.set_status(&self.tr_text("文件已在外部修改"));
-            }
+            Err(WriteError::Conflict) => self.set_status(&self.tr_text("文件已在外部修改")),
             Err(WriteError::Io(err)) => {
                 self.set_status(&self.tr_fmt("保存失败：%@", &[&err]));
             }
         }
+        self.after_save_attempt(state, saved);
+    }
+
+    /// 一次保存尝试(成功、失败或用户取消)之后的收尾:「保存并关闭」与「保存后转只读」
+    /// 只在真的写出去之后才继续。
+    fn after_save_attempt(self: &Rc<Self>, state: &Rc<TabState>, saved: bool) {
         if state.close_after_save.replace(false) {
             state.webview.widget().set_sensitive(true);
             if saved {
@@ -1659,6 +1726,306 @@ impl AppWindow {
             self.apply_read_only(state, true);
         }
     }
+
+    /// 写盘成功后的收尾:磁盘基线、markSaved、文档类型、清恢复快照、状态栏、标题。
+    fn finish_save(self: &Rc<Self>, state: &Rc<TabState>, path: &Path, document_id: &str, revision: i64, saved: &str) {
+        // 更新磁盘基线,回 markSaved,清恢复快照。
+        if let Ok(fresh) = read_document(path) {
+            state.document.borrow_mut().disk = fresh;
+        }
+        state.document.borrow_mut().dirty = false;
+        state
+            .webview
+            .post_to_editor(&HostMessage::mark_saved(document_id, revision, saved));
+        // 另存为改了扩展名(如 .md → .txt):文档类型跟着变,告诉内核(对齐两端的
+        // setDocumentType)。类型没变就不发——内核收到同样的类型什么都不做,但没必要走一趟。
+        let next_type = document_type_for(path);
+        let type_changed = {
+            let mut document = state.document.borrow_mut();
+            let changed = document.document_type != next_type;
+            document.document_type = next_type.to_string();
+            changed
+        };
+        if type_changed {
+            let payload = serde_json::json!({ "documentType": next_type });
+            state.webview.post_to_editor(&HostMessage::set_document_type(document_id, payload));
+        }
+        let (_config, state_dir) = crate::app::storage_dirs();
+        discard_recovery(&state_dir.join("recovery"), document_id);
+        self.set_status(&self.tr_fmt("已保存 %@", &[&path.display()]));
+        self.update_tab_title(state);
+    }
+
+    /// 保存被外部修改挡下:问用户怎么处理(对齐 Windows 的冲突对话框,「比较」除外)。
+    /// `bytes` 是这次要写的内容,已经按原编码与换行编好。
+    fn present_save_conflict(
+        self: &Rc<Self>,
+        state: &Rc<TabState>,
+        document_id: String,
+        revision: i64,
+        path: PathBuf,
+        bytes: Vec<u8>,
+        markdown: String,
+    ) {
+        // 「文件已在外部修改」正开着(用户看到提示后直接按了保存):这一个取代它——
+        // 用户此刻要的是保存,冲突对话框的选项正是为此准备的。
+        if state.external_change_ui.get() == ExternalChangeUi::Asking {
+            state.external_change_ui.set(ExternalChangeUi::Superseded);
+            if let Some(open) = state.external_change_dialog.borrow_mut().take() {
+                open.close();
+            }
+        }
+        state.external_change_ui.set(ExternalChangeUi::SaveConflict);
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
+        let dialog = adw::MessageDialog::builder()
+            .heading(self.tr_text("检测到外部修改"))
+            .body(self.tr_fmt("磁盘上的“%@”已被其他程序修改。MarkLeaf 不会静默覆盖该版本。\n\n请选择如何处理当前编辑内容：", &[&name]))
+            .transient_for(&self.window)
+            .modal(true)
+            .build();
+        dialog.add_response("cancel", &self.tr_text("取消"));
+        dialog.add_response("reload", &self.tr_text("重新加载"));
+        dialog.add_response("save-as", &self.tr_text("另存为…"));
+        dialog.add_response("overwrite", &self.tr_text("强制覆盖"));
+        dialog.set_response_appearance("overwrite", adw::ResponseAppearance::Destructive);
+        dialog.set_close_response("cancel");
+        let this = self.clone();
+        let state_for_dialog = state.clone();
+        dialog.connect_response(None, move |dialog, response| {
+            dialog.close();
+            if state_for_dialog.external_change_ui.get() == ExternalChangeUi::SaveConflict {
+                state_for_dialog.external_change_ui.set(ExternalChangeUi::Idle);
+            }
+            // 对话框开着的时候标签可能已经关了:那就什么都不做。
+            if !this.tab_is_open(&state_for_dialog) {
+                return;
+            }
+            match ConflictChoice::from_response(response) {
+                ConflictChoice::Cancel => {
+                    this.set_status(&this.tr_text("已取消保存，外部版本未被覆盖"));
+                    this.after_save_attempt(&state_for_dialog, false);
+                }
+                ConflictChoice::Reload => this.reload_after_conflict(&state_for_dialog),
+                ConflictChoice::SaveAs => this.save_bytes_as(&state_for_dialog, document_id.clone(), revision, bytes.clone(), markdown.clone()),
+                ConflictChoice::Overwrite => match write_document_as(&path, &bytes) {
+                    Ok(()) => {
+                        this.finish_save(&state_for_dialog, &path, &document_id, revision, &markdown);
+                        this.after_save_attempt(&state_for_dialog, true);
+                    }
+                    Err(err) => {
+                        this.set_status(&this.tr_fmt("保存失败：%@", &[&err.to_string()]));
+                        this.after_save_attempt(&state_for_dialog, false);
+                    }
+                },
+            }
+        });
+        dialog.present();
+    }
+
+    /// 文档目录有动静之后:逐个有路径的标签,看磁盘上的文件相对基线变了没有,再按
+    /// macOS 的 TabExternalChangePolicy 行事(conflict::external_change)。
+    ///
+    /// 基线是上次读入或保存后记下的磁盘内容(`document.disk`)。自己保存时基线同步更新,
+    /// 所以自己的写盘(包括保存后 inotify 报出的那串事件)比对面上一致,什么都不发生。
+    fn check_external_changes(self: &Rc<Self>) {
+        let states: Vec<Rc<TabState>> = self.tab_states.borrow().clone();
+        for state in states {
+            // 这个标签正有对话框在等用户回答,或者正在重读磁盘:别再叠一个。
+            if state.external_change_ui.get() != ExternalChangeUi::Idle {
+                continue;
+            }
+            let (path, baseline) = {
+                let document = state.document.borrow();
+                match document.path.clone() {
+                    Some(path) => (path, document.disk.clone()),
+                    None => continue,
+                }
+            };
+            // 基线还没建立(文档刚另存为到新路径、还没写出去)时无从比较:等写完再说。
+            if baseline.path.as_os_str().is_empty() {
+                continue;
+            }
+            let dirty = state.document.borrow().dirty;
+            let disk = read_document(&path);
+            // 读不出来(被删了)也算变了。
+            let change = external_change(dirty, disk.is_ok(), !disk_matches(&baseline, &disk));
+            match change {
+                ExternalChange::Ignore => state.noted_external_change.set(None),
+                ExternalChange::KeepPending | ExternalChange::ShowMissing => self.note_external_change(&state, change),
+                ExternalChange::Reload | ExternalChange::PresentConflict => self.present_external_change(&state, path),
+            }
+        }
+    }
+
+    /// 文件被删了:内容不动,只在状态栏说一声。同目录里别的文件一动都会引来一次检查,
+    /// 所以同一句话说一次就记下;文件回来之后(下一次检查判为无关)才清掉。
+    fn note_external_change(self: &Rc<Self>, state: &Rc<TabState>, change: ExternalChange) {
+        if state.noted_external_change.replace(Some(change)) == Some(change) {
+            return;
+        }
+        self.tell_if_active(state, &self.external_change_notice(change));
+    }
+
+    /// 「文件已被外部删除」在状态栏上的说法(有没有未保存的修改,说法不同)。
+    fn external_change_notice(&self, change: ExternalChange) -> String {
+        match change {
+            ExternalChange::KeepPending => self.tr_text("文件已被外部删除，当前内容未保存"),
+            _ => self.tr_text("文件已被外部删除"),
+        }
+    }
+
+    /// 状态栏是整个窗口共用的:只有说的正是当前标签时才写,免得张冠李戴。
+    fn tell_if_active(self: &Rc<Self>, state: &Rc<TabState>, text: &str) {
+        if self.tab_is_active(state) {
+            self.set_status(text);
+        }
+    }
+
+    fn tab_is_active(self: &Rc<Self>, state: &Rc<TabState>) -> bool {
+        self.tabs.borrow().selected_page().as_ref() == Some(&state.page)
+    }
+
+    /// 「文件已在外部修改」:别的程序改了正在打开的文件。重新加载 / 忽略。
+    /// 文档干净时也问,不悄悄换掉用户正在看的内容(与 macOS 一致)。
+    fn present_external_change(self: &Rc<Self>, state: &Rc<TabState>, path: PathBuf) {
+        state.external_change_ui.set(ExternalChangeUi::Asking);
+        let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        let dirty = state.document.borrow().dirty;
+        let body = if dirty {
+            self.tr_fmt("%@ 已被其他程序修改。重新加载将丢失当前未保存的更改。", &[&name])
+        } else {
+            self.tr_fmt("%@ 已被其他程序修改，是否重新加载？", &[&name])
+        };
+        let dialog = adw::MessageDialog::builder()
+            .heading(self.tr_text("文件已在外部修改"))
+            .body(body)
+            .transient_for(&self.window)
+            .modal(true)
+            .build();
+        dialog.add_response("reload", &self.tr_text("重新加载"));
+        dialog.add_response("ignore", &self.tr_text("忽略"));
+        dialog.set_close_response("ignore");
+        *state.external_change_dialog.borrow_mut() = Some(dialog.clone());
+        let this = self.clone();
+        let state_for_dialog = state.clone();
+        dialog.connect_response(None, move |dialog, response| {
+            dialog.close();
+            // 这个框已经不算数了(被保存冲突的对话框取代):什么都不做,「忽略」也不算——
+            // 冲突对话框自己会处理。
+            if state_for_dialog.external_change_ui.get() != ExternalChangeUi::Asking {
+                return;
+            }
+            state_for_dialog.external_change_ui.set(ExternalChangeUi::Idle);
+            // 对话框开着的时候标签可能已经关了:那就什么都不做。
+            if !this.tab_is_open(&state_for_dialog) {
+                return;
+            }
+            if response == "reload" {
+                this.reload_after_conflict(&state_for_dialog);
+            } else {
+                // 忽略:把磁盘上现在这一份当作基线,之后不再为同一个变化追问。
+                let path = state_for_dialog.document.borrow().path.clone();
+                if let Some(path) = path {
+                    if let Ok(current) = read_document(&path) {
+                        state_for_dialog.document.borrow_mut().disk = current;
+                    }
+                }
+            }
+        });
+        dialog.present();
+    }
+
+    /// 冲突时选了「重新加载」,或外部修改之后选了「重新加载」:丢掉当前内容,把磁盘上
+    /// 现在的这一份载入编辑器。
+    fn reload_after_conflict(self: &Rc<Self>, state: &Rc<TabState>) {
+        let path = state.document.borrow().path.clone();
+        let Some(path) = path else { return };
+        // 读盘是异步的:读完、更新基线之前,别再为同一个变化问一次。
+        state.external_change_ui.set(ExternalChangeUi::Reloading);
+        let this = self.clone();
+        let state = state.clone();
+        glib::spawn_future_local(async move {
+            let path_for_task = path.clone();
+            let snapshot = gio::spawn_blocking(move || read_document(&path_for_task)).await;
+            let Ok(Ok(snapshot)) = snapshot else {
+                state.external_change_ui.set(ExternalChangeUi::Idle);
+                this.set_status(&this.tr_text("外部文件读取失败"));
+                this.after_save_attempt(&state, false);
+                return;
+            };
+            // 磁盘上这一份可能是别的程序按另一种编码存的(比如另存成了 GBK):按它实际
+            // 的编码读,不沿用文档原来的。
+            let encoding = EncodingDecision::from_detection(&detect(&snapshot.bytes));
+            let markdown = encoding.encoding.decode(&snapshot.bytes).0.into_owned();
+            {
+                let mut document = state.document.borrow_mut();
+                document.encoding = encoding;
+                document.disk = snapshot;
+                document.dirty = false;
+                document.pending_save = false;
+            }
+            // 基线已经更新:之后的检查拿新基线比,自己的这次载入不会再引出追问。
+            state.external_change_ui.set(ExternalChangeUi::Idle);
+            state.noted_external_change.set(None);
+            this.refresh_status_bar_content(&state);
+            this.update_tab_title(&state);
+            let document_id = state.document.borrow().document_id.clone();
+            let payload = serde_json::json!({
+                "markdown": markdown,
+                "documentType": state.document.borrow().document_type,
+                "readOnly": state.document.borrow().read_only.read_only,
+                "initialDirty": false,
+                "scrollTop": 0,
+                "restoreViewState": true,
+            });
+            // 这句要等载入完成的回报到了再说,否则会被「已加载」盖掉。
+            *state.status_after_load.borrow_mut() = Some(this.tr_text("已重新加载外部更改"));
+            state.webview.post_to_editor(&HostMessage::load_document(&document_id, payload));
+        });
+    }
+
+    /// 用现成的内容另存为:不再向内核要快照(冲突时的「另存为」,内容就在手里)。
+    fn save_bytes_as(self: &Rc<Self>, state: &Rc<TabState>, document_id: String, revision: i64, bytes: Vec<u8>, markdown: String) {
+        let dialog = gtk::FileDialog::new();
+        let initial_name = self.tr_text(if state.document.borrow().document_type == "plainText" {
+            "未命名.txt"
+        } else {
+            "未命名.md"
+        });
+        dialog.set_initial_name(Some(&initial_name));
+        let this = self.clone();
+        let state = state.clone();
+        dialog.save(Some(&self.window), None::<&gio::Cancellable>, move |result| {
+            let Some(path) = result.ok().and_then(|file| file.path()) else {
+                this.after_save_attempt(&state, false);
+                return;
+            };
+            {
+                let mut document = state.document.borrow_mut();
+                document.path = Some(path.clone());
+                document.disk = DocumentSnapshot::default();
+            }
+            this.refresh_read_only_after_move(&state);
+            this.sync_image_root(&state);
+            this.refresh_document_watcher();
+            match write_document_as(&path, &bytes) {
+                Ok(()) => {
+                    this.finish_save(&state, &path, &document_id, revision, &markdown);
+                    this.after_save_attempt(&state, true);
+                }
+                Err(err) => {
+                    this.set_status(&this.tr_fmt("保存失败：%@", &[&err.to_string()]));
+                    this.after_save_attempt(&state, false);
+                }
+            }
+        });
+    }
+
+    /// 标签还开着。
+    fn tab_is_open(&self, state: &Rc<TabState>) -> bool {
+        self.tab_states.borrow().iter().any(|tab| Rc::ptr_eq(tab, state))
+    }
+
 
     fn save_tab(self: &Rc<Self>, state: &Rc<TabState>) {
         let needs_path = state.document.borrow().path.is_none();
@@ -1696,9 +2063,11 @@ impl AppWindow {
                 let mut document = state.document.borrow_mut();
                 document.path = Some(path);
                 document.disk = DocumentSnapshot::default();
+                document.saving_as = true;
             }
             this.refresh_read_only_after_move(&state);
             this.sync_image_root(&state);
+            this.refresh_document_watcher();
             this.save_tab(&state);
         });
     }
@@ -1953,6 +2322,29 @@ impl AppWindow {
         }
     }
 
+    /// 给每个打开的、有路径的文档所在的目录建监视。标签增删、文档另存为或被移动之后调用。
+    /// 监视器整体重建(inotify watch 不能增量挂在同一个 Watcher 之外改),文档不多,代价可以忽略。
+    fn refresh_document_watcher(self: &Rc<Self>) {
+        let paths: Vec<PathBuf> = self
+            .tab_states
+            .borrow()
+            .iter()
+            .filter_map(|state| state.document.borrow().path.clone())
+            .collect();
+        // 还没打开任何文档:不建监视(工作区轮询与它无关)。
+        *self.document_watcher.borrow_mut() =
+            Some(crate::documents::watch::DocumentWatcher::new(&paths, self.documents_changed.clone()));
+    }
+
+    /// 500ms 轮询:文档目录有动静时,逐个标签看磁盘上的文件相对基线变没变
+    /// (判断与动作见 check_external_changes)。
+    fn poll_external_changes(self: &Rc<Self>) {
+        if !self.documents_changed.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
+        self.check_external_changes();
+    }
+
     /// 分配下一个未命名序号并推进窗口计数(对齐 macOS nextUntitledSequence)。
     fn alloc_untitled_sequence(&self) -> u32 {
         let open_max = self
@@ -2077,6 +2469,7 @@ impl AppWindow {
                     this.tab_states
                         .borrow_mut()
                         .retain(|candidate| !Rc::ptr_eq(candidate, &state));
+                    this.refresh_document_watcher();
                 }
             });
         }
@@ -2103,13 +2496,14 @@ impl AppWindow {
         let window = Rc::downgrade(self);
         install_status_choice_menu(
             &self.encoding_button.borrow(),
-            &["UTF-8", "UTF-16LE", "GB18030", "GBK", "GB2312", "Big5", "Shift_JIS", "US-ASCII"],
+            ENCODING_CHOICES,
             None,
             true,
             move |value| {
-                if let Some(window) = window.upgrade() {
-                    window.reload_active_tab_with_encoding(value.to_string());
-                }
+                let Some(window) = window.upgrade() else { return };
+                // 菜单选项是 `'static` 的字面量:找回它本身,文档要留着这个名字。
+                let Some(choice) = ENCODING_CHOICES.iter().find(|choice| **choice == value) else { return };
+                window.reload_active_tab_with_encoding(choice);
             },
         );
         let window = Rc::downgrade(self);
@@ -2212,98 +2606,150 @@ impl AppWindow {
         self.zoom_button.borrow().set_visible(has_document && bar.zoom_visible);
     }
 
-    /// 按指定编码重读当前标签文档并重载(loadDocument 原地刷新)。
-    /// 脏文档先确认:切换编码以磁盘内容为基准,未保存修改将被丢弃。
-    fn reload_active_tab_with_encoding(self: &Rc<Self>, label: String) {
+    /// 状态栏的编码菜单选了一项(对齐 macOS 的三选一)。
+    /// 未保存的文档没有磁盘内容可读,只能转换;有文件的问用户:
+    /// 「按此编码重新打开」(丢掉当前内容,从磁盘重读)、「转换并保存为此编码」(把当前内容
+    /// 按新编码写盘)、「取消」。
+    fn reload_active_tab_with_encoding(self: &Rc<Self>, label: &'static str) {
         let Some(state) = self.active_tab() else { return };
-        if encoding_rs::Encoding::for_label(label.as_bytes())
-            == Some(state.document.borrow().encoding.encoding)
-        {
+        // US-ASCII、GB2312 认的是菜单上的名字,不是解析出来的编码对象。
+        let Some(target) = EncodingDecision::from_menu_choice(label) else { return };
+        // 只读文档只许看,不许换编码(对齐 macOS 的 rejectReadOnly)。
+        if state.document.borrow().read_only.read_only {
             return;
         }
-        let Some(_path) = state.document.borrow().path.clone() else {
-            self.set_status(&self.tr_text("未命名文档无法切换编码"));
+        let (current, path) = {
+            let document = state.document.borrow();
+            (document.encoding, document.path.clone())
+        };
+        // 按界面上的名字比:探测成 windows-1252 的文档改选 US-ASCII 是一次真实的切换,
+        // 只比编码对象会把它当成「没变化」。
+        if target.display_name() == current.display_name() {
+            return;
+        }
+        let Some(path) = path else {
+            // 没有文件就没有「重新打开」可言:直接换,第一次保存时按它写。
+            // 这是文档的一处改动,置脏(对齐 macOS 的 updateUnsavedDocumentEncoding)。
+            state.document.borrow_mut().encoding = target;
+            state.document.borrow_mut().dirty = true;
+            self.update_tab_title(&state);
+            self.refresh_status_bar_content(&state);
+            self.set_status(&self.tr_text("已修改"));
             return;
         };
-        if state.document.borrow().dirty {
+        self.present_encoding_change(&state, path, target);
+    }
+
+    /// 「更改文档编码」对话框。有未保存的修改时正文多一句警示:直接读取会丢掉它们。
+    fn present_encoding_change(self: &Rc<Self>, state: &Rc<TabState>, path: PathBuf, target: EncodingDecision) {
+        let dirty = state.document.borrow().dirty;
+        let name = target.display_name();
+        let body = if dirty {
+            self.tr_fmt("请选择直接使用 %@ 重新读取磁盘文件，或将当前编辑内容转换并保存为该编码。直接读取会丢弃当前未保存的修改。", &[&name])
+        } else {
+            self.tr_fmt("请选择直接使用 %@ 重新读取磁盘文件，或将当前编辑内容转换并保存为该编码。", &[&name])
+        };
+        let dialog = adw::MessageDialog::builder()
+            .heading(self.tr_text("更改文档编码"))
+            .body(body)
+            .transient_for(&self.window)
+            .modal(true)
+            .build();
+        dialog.add_response("cancel", &self.tr_text("取消"));
+        dialog.add_response("reopen", &self.tr_text("按此编码重新打开"));
+        dialog.add_response("convert", &self.tr_text("转换并保存为此编码"));
+        dialog.set_close_response("cancel");
+        let this = self.clone();
+        let state_for_dialog = state.clone();
+        dialog.connect_response(None, move |dialog, response| {
+            dialog.close();
+            // 对话框开着的时候标签可能已经关了:那就什么都不做。
+            if !this.tab_is_open(&state_for_dialog) {
+                return;
+            }
+            match response {
+                "reopen" => this.reopen_with_encoding(&state_for_dialog, path.clone(), target, false),
+                "convert" => this.convert_encoding(&state_for_dialog, target),
+                _ => {}
+            }
+        });
+        dialog.present();
+    }
+
+    /// 「按此编码重新打开」:丢掉当前内容,从磁盘按目标编码重读。
+    /// 可能乱码时(解码出替换字符、或按这个编码写回去与原字节对不上)先再问一次。
+    fn reopen_with_encoding(self: &Rc<Self>, state: &Rc<TabState>, path: PathBuf, target: EncodingDecision, allowing_risk: bool) {
+        let Some(snapshot) = read_document(&path).ok() else {
+            self.set_status(&self.tr_text("无法使用此编码读取文件。"));
+            return;
+        };
+        let (decoded, _, _) = target.encoding.decode(&snapshot.bytes);
+        // 乱码风险按磁盘上的原字节判,不看解出来的文字。
+        let garbles = target.reload_would_risk_garbling(&snapshot.bytes);
+        if garbles && !allowing_risk {
+            let name = target.display_name();
             let dialog = adw::MessageDialog::builder()
-                .heading(self.tr_text("切换编码"))
-                .body(self.tr_text("切换编码将重新加载文件，当前未保存的修改可能丢失。"))
+                .heading(self.tr_text("编码可能导致乱码"))
+                .body(self.tr_fmt("使用 %@ 重新加载当前文件可能导致乱码。", &[&name]))
                 .transient_for(&self.window)
                 .modal(true)
                 .build();
             dialog.add_response("cancel", &self.tr_text("取消"));
-            dialog.add_response("discard", &self.tr_text("放弃修改并切换"));
-            dialog.set_response_appearance("discard", adw::ResponseAppearance::Destructive);
+            dialog.add_response("continue", &self.tr_text("继续重新加载"));
+            dialog.set_response_appearance("continue", adw::ResponseAppearance::Destructive);
+            dialog.set_close_response("cancel");
             let this = self.clone();
             let state = state.clone();
-            let label = label.clone();
             dialog.connect_response(None, move |dialog, response| {
                 dialog.close();
-                if response == "discard" {
-                    let state = state.clone();
-                    let label = label.clone();
-                    this.reload_active_tab_with_encoding_now(state, label);
+                if response == "continue" && this.tab_is_open(&state) {
+                    this.reopen_with_encoding(&state, path.clone(), target, true);
                 }
             });
             dialog.present();
             return;
         }
-        self.reload_active_tab_with_encoding_now(state, label);
+        let markdown = decoded.into_owned();
+        {
+            let mut document = state.document.borrow_mut();
+            document.disk = snapshot;
+            document.encoding = target;
+            // 读出来的是磁盘上的内容:文档是干净的。
+            document.dirty = false;
+            document.pending_save = false;
+        }
+        self.update_tab_title(state);
+        let document_id = state.document.borrow().document_id.clone();
+        let payload = serde_json::json!({
+            "markdown": markdown,
+            "documentType": state.document.borrow().document_type,
+            "readOnly": state.document.borrow().read_only.read_only,
+            "initialDirty": false,
+            "scrollTop": 0,
+            "restoreViewState": true,
+        });
+        // 载入完成之后再说,否则会被那句「已加载」盖掉。
+        *state.status_after_load.borrow_mut() = Some(self.tr_text("已重新加载"));
+        state.webview.post_to_editor(&HostMessage::load_document(&document_id, payload));
+        self.refresh_status_bar_content(state);
     }
 
-    fn reload_active_tab_with_encoding_now(
-        self: &Rc<Self>,
-        state: Rc<TabState>,
-        label: String,
-    ) {
-        let Some(path) = state.document.borrow().path.clone() else {
-            return;
-        };
-        let this = self.clone();
-        glib::spawn_future_local(async move {
-            let path_for_task = path.clone();
-            let snapshot = gio::spawn_blocking(move || {
-                crate::documents::store::read_document(&path_for_task)
-            })
-            .await;
-            let Ok(Ok(snapshot)) = snapshot else {
-                this.set_status(&this.tr_text("无法使用此编码读取文件。"));
+    /// 「转换并保存为此编码」:把当前内容按目标编码写回文件。
+    /// 走的是普通的保存闭环:把文档的编码换成目标编码,再保存。写盘之前(`handle_snapshot`)
+    /// 会先看当前内容能不能无损写进去——写不进去的话那些字符会被换成数字字符引用,
+    /// 那时不写,说明原因。
+    fn convert_encoding(self: &Rc<Self>, state: &Rc<TabState>, target: EncodingDecision) {
+        {
+            let mut document = state.document.borrow_mut();
+            if document.encoding == target {
                 return;
-            };
-            let encoding = encoding_rs::Encoding::for_label(label.as_bytes());
-            let Some(encoding) = encoding else {
-                this.set_status(&this.tr_text("未知错误"));
-                return;
-            };
-            let (decoded, _, had_errors) = encoding.decode(&snapshot.bytes);
-            if had_errors {
-                this.set_status(&this.tr_text("编码可能导致乱码"));
             }
-            let decoded = decoded.into_owned();
-            {
-                let mut document = state.document.borrow_mut();
-                document.disk = snapshot;
-                document.encoding = crate::documents::controller::EncodingDecision {
-                    encoding,
-                    bom: false,
-                };
-                document.dirty = true;
-            }
-            this.update_tab_title(&state);
-            let markdown = decoded;
-            let document_id = state.document.borrow().document_id.clone();
-            let payload = serde_json::json!({
-                "markdown": markdown,
-                "documentType": state.document.borrow().document_type,
-                "readOnly": state.document.borrow().read_only.read_only,
-                "initialDirty": true,
-                "scrollTop": 0,
-                "restoreViewState": true,
-            });
-            state.webview.post_to_editor(&HostMessage::load_document(&document_id, payload));
-            this.refresh_status_bar_content(&state);
-        });
+            // 文档原来带 BOM 的话,换编码之后照样带。
+            document.encoding_before_conversion = Some(document.encoding);
+            document.encoding = EncodingDecision { bom: document.encoding.bom, ..target };
+        }
+        self.refresh_status_bar_content(state);
+        self.save_tab(state);
     }
 
     /// 换行符切换:写回 TabDocument(保存时经 apply_newline 生效)并置脏。
@@ -2380,6 +2826,11 @@ impl AppWindow {
         self.refresh_status_bar_visibility();
         if let Some(state) = self.active_tab() {
             self.refresh_status_bar_content(&state);
+            // 状态栏是整个窗口共用的:这个标签的文件已被外部删除的话,切过来时把那句话
+            // 放回状态栏(它是这个标签一直存在的状态,macOS 那边是每个标签自己的状态栏)。
+            if let Some(change) = state.noted_external_change.get() {
+                self.set_status(&self.external_change_notice(change));
+            }
         } else {
             self.character_count_button.borrow().set_label("");
             self.block_type_label.borrow().set_text("");
@@ -2397,8 +2848,7 @@ impl AppWindow {
             return;
         }
         let document = state.document.borrow();
-        let encoding_name = document.encoding.encoding.name();
-        self.encoding_button.borrow().set_label(encoding_name);
+        self.encoding_button.borrow().set_label(&document.encoding.display_name());
         self.encoding_button.borrow().set_sensitive(true);
         self.newline_button
             .borrow()
@@ -3162,6 +3612,7 @@ impl AppWindow {
             self.refresh_read_only_after_move(state);
             self.update_tab_title(state);
             self.sync_image_root(state);
+            self.refresh_document_watcher();
             // 恢复快照(若存在)同步 path 与显示名,避免还原时打开旧路径。
             let document_id = state.document.borrow().document_id.clone();
             let (_config, state_dir) = crate::app::storage_dirs();

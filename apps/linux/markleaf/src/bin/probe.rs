@@ -115,6 +115,12 @@ mod x11;
 mod drop;
 #[path = "probe/readonly.rs"]
 mod readonly;
+#[path = "probe/save_conflict.rs"]
+mod save_conflict;
+#[path = "probe/encoding.rs"]
+mod encoding;
+#[path = "probe/external_change.rs"]
+mod external_change;
 
 const DEADLINE_SECONDS: u64 = 120;
 
@@ -137,6 +143,9 @@ fn main() {
         ("clipboard", clipboard::run),
         ("drop", drop::run),
         ("readonly", readonly::run),
+        ("save_conflict", save_conflict::run),
+        ("encoding", encoding::run),
+        ("external_change", external_change::run),
         ("lifecycle", menu_lifecycle::run),
         ("menu", menu::run),
         ("state", state::run),

@@ -41,7 +41,6 @@ pub const ENTRIES: &[(&str, &str, &str, &str)] = &[
     ("打印失败：%@", "列印失敗：%@", "Printing failed: %@", "印刷に失敗しました：%@"),
     ("按名称升序", "依名稱遞增", "Sort by Name (Ascending)", "名前の昇順"),
     ("按名称降序", "依名稱遞減", "Sort by Name (Descending)", "名前の降順"),
-    ("放弃修改并切换", "放棄修改並切換", "Discard Changes and Switch", "変更を破棄して切り替え"),
     ("文件夹将连同内容一起删除。", "資料夾將連同內容一起刪除。", "The folder and all its contents will be deleted.", "フォルダとその中身はすべて削除されます。"),
     ("新建 Markdown 文档", "新增 Markdown 文件", "New Markdown Document", "Markdown ドキュメントを新規作成"),
     ("新建文件夹…", "新增資料夾…", "New Folder…", "新規フォルダ…"),
@@ -55,7 +54,6 @@ pub const ENTRIES: &[(&str, &str, &str, &str)] = &[
     ("无法读取 %@", "無法讀取 %@", "Could not read %@", "%@ を読み込めません"),
     ("无法读取 %@：%@", "無法讀取 %@：%@", "Could not read %@: %@", "%@ を読み込めません：%@"),
     ("无目标路径", "沒有目標路徑", "No target path", "保存先のパスがありません"),
-    ("未命名文档无法切换编码", "未命名文件無法切換編碼", "The encoding of an untitled document cannot be changed", "無題のドキュメントのエンコーディングは変更できません"),
     ("未命名文档无法在工作区定位", "未命名文件無法在工作區定位", "The untitled document cannot be located in the workspace", "無題のドキュメントはワークスペースで見つけられません"),
     ("未命名文档没有路径", "未命名文件沒有路徑", "The untitled document has no path", "無題のドキュメントにパスがありません"),
     ("未命名文档请使用「另存为」", "未命名文件請使用「另存新檔」", "Use “Save As” for an untitled document", "無題のドキュメントには「別名で保存」を使ってください"),
@@ -75,6 +73,16 @@ pub const ENTRIES: &[(&str, &str, &str, &str)] = &[
     ("部分快捷键未被应用：%@", "部分快速鍵未套用：%@", "Some shortcuts were not applied: %@", "一部のショートカットは適用されませんでした：%@"),
     ("错误：%@", "錯誤：%@", "Error: %@", "エラー：%@"),
     ("预览失败（仍可导出）", "預覽失敗（仍可匯出）", "Preview unavailable. You can still export.", "プレビューを表示できません（書き出しは可能です）"),
+    // 保存冲突(照 Windows 的措辞)。「比较」是 Windows 专属的对话框,Linux 不做。
+    ("检测到外部修改", "偵測到外部修改", "External Change Detected", "外部変更を検出"),
+    ("强制覆盖", "強制覆蓋", "Force Overwrite", "強制上書き"),
+    (
+        "磁盘上的“%@”已被其他程序修改。MarkLeaf 不会静默覆盖该版本。\n\n请选择如何处理当前编辑内容：",
+        "磁碟上的「%@」已被其他程式修改。MarkLeaf 不會靜默覆蓋該版本。\n\n請選擇如何處理目前編輯內容：",
+        "“%@” on disk has been modified by another program. MarkLeaf will not silently overwrite that version.\n\nChoose how to handle your current edits:",
+        "ディスク上の「%@」が他のプログラムによって変更されました。MarkLeaf はそのバージョンを黙って上書きしません。\n\n現在の編集内容をどのように処理しますか？",
+    ),
+    ("已取消保存，外部版本未被覆盖", "已取消儲存，外部版本未被覆蓋", "Save cancelled — external version was not overwritten", "保存をキャンセル — 外部バージョンは上書きされませんでした"),
 ];
 
 /// 有意盖掉桌面表译文的键。

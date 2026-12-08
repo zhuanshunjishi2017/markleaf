@@ -82,12 +82,12 @@ jobs:
       # 拖放(合成指针事件把文件从另一个窗口拖到编辑器上);
       # 只读模式(菜单切换、未保存修改的处置、以只读方式打开、文件系统只读的锁定)。
       # state 场景只打印不断言,是取内核载荷的诊断,不在这里跑。
-      - name: Headless probe (document images; context menu lifecycle and loop; command dialogs; image commands; code, footnotes, find; clipboard; drag and drop; read-only mode)
+      - name: Headless probe (document images; context menu lifecycle and loop; command dialogs; image commands; code, footnotes, find; clipboard; drag and drop; read-only mode; save conflicts; encoding changes; external changes)
         working-directory: apps/linux
         env:
           WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: '1'
           GDK_BACKEND: x11
         run: |
-          for scenario in images lifecycle menu dialogs insert_image objects clipboard drop readonly; do
+          for scenario in images lifecycle menu dialogs insert_image objects clipboard drop readonly save_conflict encoding external_change; do
             xvfb-run -a -s "-screen 0 1024x768x24" cargo run --bin probe -- "$scenario"
           done

@@ -62,6 +62,28 @@ pub fn find_button(root: &impl IsA<gtk::Widget>, label: &str) -> Option<gtk::But
         .and_then(|widget| widget.downcast::<gtk::Button>().ok())
 }
 
+/// 点状态栏弹出菜单(编码/换行)里文字为 `item` 的条目。
+/// 条目是无边框按钮,文字在它的子标签上。菜单按钮当前正好显示这个值时产品不回调,
+/// 这里也不点,返回 false;找不到条目同样返回 false。
+pub fn pick_status_choice(button: &gtk::MenuButton, item: &str) -> bool {
+    if button.label().as_deref() == Some(item) {
+        return false;
+    }
+    // 弹出菜单的子控件在安装时就挂好了,不必等它映射出来。
+    let popover = find_widget(button.upcast_ref::<gtk::Widget>(), &|widget| widget.type_() == gtk::Popover::static_type());
+    let hit = popover.and_then(|popover| {
+        find_widget(&popover, &|candidate| {
+            candidate.type_() == gtk::Button::static_type() && find_label(candidate, item).is_some()
+        })
+    });
+    let Some(hit) = hit.and_then(|widget| widget.downcast::<gtk::Button>().ok()) else {
+        return false;
+    };
+    button.popup();
+    hit.emit_clicked();
+    true
+}
+
 /// 按 label 找带弹出菜单的按钮。
 pub fn find_menu_button(root: &impl IsA<gtk::Widget>, label: &str) -> Option<gtk::MenuButton> {
     find_widget(root.upcast_ref::<gtk::Widget>(), &|widget| menu_button_labeled(widget, label))
@@ -218,7 +240,17 @@ fn retry_or_finish(session: Rc<Session>, attempts: u32, next: impl FnOnce(&Rc<Se
 /// 内核有焦点时才会跟随页面里的选区变化。焦点回到 WebView 之后,WebKitGTK 在页面层面处理
 /// 「获得焦点」要晚上几百毫秒,还会把失焦时记下的选区写回来:先等页面拿到焦点、编辑器拿到焦点,
 /// 再留一小段让它写完,之后摆的选区才不会被盖掉。
+///
+/// 顶层窗口不是活动窗口时先把它重新呈现一次。探针跑的 Xvfb 上没有窗口管理器:独立的顶层
+/// 对话框(MessageDialog、文件选择框)关掉之后,激活不会自己回到主窗口,而页面只有活动窗口
+/// 才拿得到焦点。真桌面上这件事归窗口管理器管。
 pub fn focus_editor(session: &Rc<Session>, webview: Rc<webkit::WebView>, next: impl FnOnce(&Rc<Session>) + 'static) {
+    if let Some(window) = webview.root().and_then(|root| root.downcast::<gtk::Window>().ok()) {
+        // 先让出焦点再拿回来:对已经是活动窗口的情况没有影响。
+        if !window.is_active() {
+            window.present();
+        }
+    }
     webview.grab_focus();
     wait_page_focus(session, webview, 12, next);
 }
@@ -406,16 +438,18 @@ fn describe_file_chooser() -> String {
     }
 }
 
-/// 点文件选择框上响应为 `wanted` 的按钮(「打开」「保存」是 Accept,「取消」是 Cancel)。
-/// 按响应 id 找,不按文字找:按钮上的字跟着界面语言变。
+/// 点对话框上响应为 `wanted` 的按钮(「打开」「保存」「替换」是 Accept,「取消」是 Cancel)。
+/// 按响应 id 找,不按文字找:按钮上的字跟着界面语言变,还带着助记符(「替换(_R)」)。
 ///
 /// 要点按钮,不能只发 `response` 信号:`GtkDialog::response` 只通知「有人回应了」,窗口还开着;
-/// 真正关掉它的是按钮自己的处理流程。
-pub fn click_file_chooser_response(
+/// 真正关掉它的是按钮自己的处理流程。找不到可用的按钮即场景失败,`describe` 报出当时的状态。
+pub fn click_dialog_response(
     session: &Rc<Session>,
-    dialog: &gtk::FileChooserDialog,
+    dialog: &impl IsA<gtk::Dialog>,
     wanted: gtk::ResponseType,
+    describe: impl Fn() -> String,
 ) {
+    let dialog = dialog.as_ref();
     let button = find_widget(dialog.upcast_ref::<gtk::Widget>(), &|widget| {
         widget
             .downcast_ref::<gtk::Button>()
@@ -423,11 +457,39 @@ pub fn click_file_chooser_response(
     });
     match button.and_then(|widget| widget.downcast::<gtk::Button>().ok()) {
         Some(button) => button.emit_clicked(),
-        None => session.fail(format!(
-            "文件选择框里没有响应为 {wanted:?} 的可用按钮({})",
-            describe_file_chooser()
-        )),
+        None => session.fail(format!("对话框里没有响应为 {wanted:?} 的可用按钮({})", describe())),
     }
+}
+
+/// 点文件选择框上响应为 `wanted` 的按钮(「打开」「保存」是 Accept,「取消」是 Cancel)。
+pub fn click_file_chooser_response(
+    session: &Rc<Session>,
+    dialog: &gtk::FileChooserDialog,
+    wanted: gtk::ResponseType,
+) {
+    click_dialog_response(session, dialog, wanted, describe_file_chooser);
+}
+
+/// 此刻开着的「是否替换」确认:保存框在落点已存在时弹的 `GtkMessageDialog`(独立顶层)。
+pub fn open_replace_confirmation() -> Option<gtk::MessageDialog> {
+    gtk::Window::list_toplevels().into_iter().find_map(|widget| {
+        widget
+            .downcast::<gtk::MessageDialog>()
+            .ok()
+            .filter(|dialog| dialog.is_mapped())
+    })
+}
+
+/// 等「是否替换」确认弹出(每 150ms 看一次,最多 `attempts` 次),把它交出去。
+pub fn with_replace_confirmation(session: &Rc<Session>, attempts: u32, next: impl FnOnce(&Rc<Session>, gtk::MessageDialog) + 'static) {
+    if attempts == 0 {
+        session.fail("另存为到已存在的文件时,没有弹出「是否替换」的确认");
+        return;
+    }
+    step(session, 150, move |session| match open_replace_confirmation() {
+        Some(dialog) => next(session, dialog),
+        None => with_replace_confirmation(session, attempts - 1, next),
+    });
 }
 
 /// 等文件选择框开起来(每 150ms 看一次,最多 `attempts` 次)再继续。
@@ -556,4 +618,116 @@ pub fn find_active_editor(root: &adw::ApplicationWindow) -> Option<webkit::WebVi
     let child = page.child();
     find_widget(&child, &|widget| widget.type_() == webkit::WebView::static_type())
         .and_then(|widget| widget.downcast::<webkit::WebView>().ok())
+}
+
+// ---- MessageDialog(文件已在外部修改、检测到外部修改、更改文档编码……)----
+// libadwaita 把 MessageDialog 作为独立顶层呈现,不在主窗口的控件树里,从 GTK 的顶层列表里找。
+
+/// 此刻开着的、标题为 `heading` 的 MessageDialog。只认已经映射出来的。
+pub fn open_message_dialog(heading: &str) -> Option<adw::MessageDialog> {
+    gtk::Window::list_toplevels().into_iter().find_map(|widget| {
+        widget
+            .downcast::<adw::MessageDialog>()
+            .ok()
+            .filter(|dialog| dialog.is_mapped() && dialog.heading().as_deref() == Some(heading))
+    })
+}
+
+/// 此刻开着的全部 MessageDialog 的标题(断言失败时一并报出)。
+pub fn message_dialog_headings() -> Vec<String> {
+    gtk::Window::list_toplevels()
+        .into_iter()
+        .filter_map(|widget| widget.downcast::<adw::MessageDialog>().ok())
+        .filter(|dialog| dialog.is_mapped())
+        .map(|dialog| dialog.heading().map(|heading| heading.to_string()).unwrap_or_default())
+        .collect()
+}
+
+/// 此刻没有任何 MessageDialog 开着。
+pub fn no_message_dialog_open() -> bool {
+    message_dialog_headings().is_empty()
+}
+
+/// 等标题为 `heading` 的 MessageDialog 弹出,把对话框交出去。`status` 报出此刻的状态栏,
+/// 失败时好分清「没走到弹框那一步」和「框没弹出来」。
+pub fn with_message_dialog(
+    session: &Rc<Session>,
+    heading: &'static str,
+    status: impl Fn() -> String + 'static,
+    attempts: u32,
+    next: impl FnOnce(&Rc<Session>, adw::MessageDialog) + 'static,
+) {
+    if attempts == 0 {
+        session.fail(format!("对话框「{heading}」没有弹出;开着的:{:?};状态栏:{}", message_dialog_headings(), status()));
+        return;
+    }
+    step(session, 150, move |session| match open_message_dialog(heading) {
+        Some(dialog) => next(session, dialog),
+        None => with_message_dialog(session, heading, status, attempts - 1, next),
+    });
+}
+
+/// 点 MessageDialog 上文字为 `label` 的按钮;没有这个按钮即场景失败。
+pub fn press_dialog_button(session: &Rc<Session>, dialog: &adw::MessageDialog, label: &str) {
+    let Some(button) = find_button(dialog.upcast_ref::<gtk::Widget>(), label) else {
+        session.fail(format!("对话框里没有「{label}」按钮"));
+        return;
+    };
+    button.emit_clicked();
+}
+
+/// 等所有 MessageDialog 都关掉再继续。
+pub fn wait_message_dialogs_closed(session: &Rc<Session>, attempts: u32, next: impl FnOnce(&Rc<Session>) + 'static) {
+    if attempts == 0 {
+        session.fail(format!("对话框没有在限定时间内关闭;开着的:{:?}", message_dialog_headings()));
+        return;
+    }
+    step(session, 150, move |session| {
+        if no_message_dialog_open() {
+            next(session);
+        } else {
+            wait_message_dialogs_closed(session, attempts - 1, next);
+        }
+    });
+}
+
+/// 报活动标签状态栏的闭包。
+pub fn status_of(window: Rc<AppWindow>) -> impl Fn() -> String + 'static {
+    move || window.status_text()
+}
+
+/// 活动标签的标题。
+pub fn tab_title(window: &AppWindow) -> String {
+    find_of_type(window.gtk_window(), adw::TabView::static_type())
+        .and_then(|widget| widget.downcast::<adw::TabView>().ok())
+        .and_then(|view| view.selected_page())
+        .map(|page| page.title().to_string())
+        .unwrap_or_default()
+}
+
+/// 触发一条菜单命令(与汉堡菜单同一条路)。
+pub fn activate_command(window: &AppWindow, command: &str) {
+    let action = window.gtk_window().lookup_action("command").expect("窗口没有 command 动作");
+    action.activate(Some(&command.to_variant()));
+}
+
+/// 等状态栏以 `status` 开头(每 150ms 看一次)再继续。「已保存」后面跟着完整路径,只比开头。
+pub fn wait_status(
+    session: &Rc<Session>,
+    window: Rc<AppWindow>,
+    status: &'static str,
+    attempts: u32,
+    next: impl FnOnce(&Rc<Session>) + 'static,
+) {
+    if attempts == 0 {
+        session.fail(format!("状态栏没有出现「{status}…」,现在是 {:?}", window.status_text()));
+        return;
+    }
+    step(session, 150, move |session| {
+        if window.status_text().starts_with(status) {
+            next(session);
+        } else {
+            wait_status(session, window, status, attempts - 1, next);
+        }
+    });
 }

@@ -355,6 +355,10 @@ fn drag(
 ) {
     let pointer = pointer.clone();
     *source.files.borrow_mut() = paths.to_vec();
+    // 来源窗口要在最前:合成的按下落在它的标签上。让编辑器拿焦点会把主窗口提上来
+    // (见 widgets::focus_editor),所以每次拖动之前都重新呈现一次来源窗口。
+    // Xvfb 上没有窗口管理器,谁在上面全看呈现的先后。
+    source._window.present();
     let (from_x, from_y) = root_center(&pointer, source.label.upcast_ref()).expect("来源标签的屏幕坐标");
     let (to_x, to_y) = root_center(&pointer, target).expect("落点的屏幕坐标");
     println!("[probe] 拖动:从 {from_x},{from_y} 到 {to_x},{to_y}");
