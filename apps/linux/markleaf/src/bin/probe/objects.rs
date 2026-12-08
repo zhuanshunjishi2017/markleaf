@@ -15,7 +15,7 @@ use markleaf::data::settings::AppSettings;
 use markleaf::editor::webview::build_context;
 use markleaf::ui::window::AppWindow;
 
-use super::widgets::{find_all_of_type, find_button, find_of_type, js, select, step, wait_alert, wait_closed, with_dialog};
+use super::widgets::{find_all_of_type, find_button, find_of_type, js, read_clipboard, select, set_clipboard_text, step, wait_alert, wait_closed, with_dialog};
 use super::Session;
 
 const MARKDOWN: &str = "第一段正文。\n\n```js\nconsole.log(1);\n```\n\n脚注在这里[^a]。\n\n[^a]: 脚注的正文。\n\n[^b]: 没有引用的脚注。\n\n末段正文。\n";
@@ -116,36 +116,6 @@ fn click_page_button(
             step(session, 400, next);
         },
     );
-}
-
-/// 这个环境的剪贴板能不能读回文字:能就把内容交给 `check`,不能就什么都不做。
-/// 读取是异步的,写入也要经主循环才对读取方可见,所以试几次(每次 150ms)。
-fn read_clipboard_if_available(
-    session: &Rc<Session>,
-    window: Rc<AppWindow>,
-    check: impl FnOnce(&Rc<Session>, String) + Clone + 'static,
-) {
-    const ATTEMPTS: u32 = 8;
-    fn try_read(
-        session: &Rc<Session>,
-        window: Rc<AppWindow>,
-        attempts: u32,
-        check: impl FnOnce(&Rc<Session>, String) + Clone + 'static,
-    ) {
-        if attempts == 0 {
-            println!("[probe] 剪贴板读不回文字(Xvfb 下没有剪贴板管理器):跳过剪贴板内容比对");
-            return;
-        }
-        step(session, 150, move |session| {
-            let session_inner = session.clone();
-            let check_next = check.clone();
-            window.gtk_window().clipboard().read_text_async(None::<&gio::Cancellable>, move |result| match result {
-                Ok(Some(text)) => check(&session_inner, text.to_string()),
-                Ok(None) | Err(_) => try_read(&session_inner, window, attempts - 1, check_next),
-            });
-        });
-    }
-    try_read(session, window, ATTEMPTS, check);
 }
 
 pub fn run(session: &Rc<Session>) {
@@ -272,22 +242,20 @@ fn wait_state(
     });
 }
 
-/// 4. 复制整段代码(右键菜单的命令):光标在代码块里时,内核报来的文本写进剪贴板。
-///
-/// 剪贴板里最终是什么,这个环境验证不了:Xvfb 下没有剪贴板管理器,写进去的内容读不回来
-/// (探针自己写、自己读也一样)。所以这里断言的是宿主这一侧能观察到的部分——命令确实
-/// 走到了写剪贴板那一步(状态栏报「已复制」);探针启动时先自检一次,读得回来才再比对内容。
+/// 4. 复制整段代码(右键菜单的命令):光标在代码块里时,内核报来的文本原样写进剪贴板
+///    (不带结尾换行;两端同样原样写入),状态栏报「已复制」。
 fn copy_code_command(session: &Rc<Session>, window: Rc<AppWindow>, webview: Rc<webkit::WebView>) {
     println!("[probe] 对象场景:复制整段代码");
+    // 先放一个哨兵:复制之后读到的新内容才确实是这次命令写的。
+    set_clipboard_text("stale-sentinel");
     // 把光标放进代码块。
     select(session, webview.clone(), "console.log(1);", 4, 4, move |session| {
         activate(&window, "copyCodeBlock");
         wait_status(session, window.clone(), "已复制", 20, move |session| {
-            // 内容读不回来时不断言(环境限制,见上);读得回来就比对。
-            read_clipboard_if_available(session, window.clone(), |session, text| {
-                expect!(session, text == "console.log(1);\n", "剪贴板里应是代码块的全部文本:{text:?}");
+            read_clipboard(session, 10, |session, text| {
+                expect!(session, text == "console.log(1);", "剪贴板里应是代码块的全部文本:{text:?}");
+                step(session, 500, move |session| language_button(session, window, webview));
             });
-            step(session, 2000, move |session| language_button(session, window, webview));
         });
     });
 }
@@ -329,9 +297,15 @@ fn language_button(session: &Rc<Session>, window: Rc<AppWindow>, webview: Rc<web
 /// 6. 代码块的复制按钮(页面上的按钮):内核把代码报给宿主,宿主写进剪贴板并报「已复制」。
 fn copy_button(session: &Rc<Session>, window: Rc<AppWindow>, webview: Rc<webkit::WebView>) {
     println!("[probe] 对象场景:代码块的复制按钮");
+    set_clipboard_text("stale-sentinel");
     click_page_button(session, webview.clone(), ".markleaf-code-block-copy", 0, move |session| {
         // 内核发出 copyCodeBlockRequested,宿主写剪贴板后报状态栏。
-        wait_status(session, window.clone(), "已复制", 20, move |session| find_count(session, window, webview));
+        wait_status(session, window.clone(), "已复制", 20, move |session| {
+            read_clipboard(session, 10, move |session, text| {
+                expect!(session, text == "console.log(1);", "复制按钮应把代码块的全部文本写进剪贴板:{text:?}");
+                find_count(session, window, webview);
+            });
+        });
     });
 }
 

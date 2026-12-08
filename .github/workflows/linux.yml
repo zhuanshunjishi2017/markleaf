@@ -69,6 +69,8 @@ jobs:
         env:
           # CI runner 的 WebKit 沙箱(bubblewrap)在受限环境可能不可用;冒烟豁免。
           WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: '1'
+          # 只跑 Xvfb 的 X11:GTK 默认先试 Wayland,runner 上若有桌面会话就不会落到 X11。
+          GDK_BACKEND: x11
         run: xvfb-run -a -s "-screen 0 1024x768x24" cargo run --bin smoke
 
       # 探针按场景断言宿主自己的行为:文档图片经 markleaf-asset:// 真实加载;右键菜单的
@@ -80,6 +82,7 @@ jobs:
         working-directory: apps/linux
         env:
           WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: '1'
+          GDK_BACKEND: x11
         run: |
           for scenario in images lifecycle menu dialogs insert_image objects; do
             xvfb-run -a -s "-screen 0 1024x768x24" cargo run --bin probe -- "$scenario"

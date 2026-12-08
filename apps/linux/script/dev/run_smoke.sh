@@ -13,6 +13,10 @@ xvfb_pid=$!
 
 sleep 1
 export DISPLAY="$DISPLAY_ID"
+# 只用 X11 后端:GTK 默认先试 Wayland,宿主机上有桌面会话时(SSH 会话带着 XDG_RUNTIME_DIR,
+# 合成器套接字是默认名 wayland-0)即使设了 DISPLAY 也会连到真实桌面——窗口弹到用户的屏幕上,
+# 剪贴板写的也是用户桌面的那一份。
+export GDK_BACKEND=x11
 # 沙箱豁免:容器无 user namespace;合成模式关闭:xvfb 无 GPU,加速合成出空帧。
 export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
 export WEBKIT_DISABLE_COMPOSITING_MODE=1

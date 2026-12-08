@@ -132,6 +132,39 @@ pub fn js(
     })
 }
 
+fn system_clipboard() -> Option<gtk::gdk::Clipboard> {
+    gtk::gdk::Display::default().map(|display| display.clipboard())
+}
+
+/// 把文字写进系统剪贴板。
+pub fn set_clipboard_text(text: &str) {
+    if let Some(clipboard) = system_clipboard() {
+        clipboard.set_text(text);
+    }
+}
+
+/// 读系统剪贴板里的文字交给 `next`。写入要经主循环才对读取方可见,所以每 150ms 试一次;
+/// 试完还读不到就判场景失败:探针只跑 Xvfb 的 X11 后端,那里本进程写的剪贴板读得回来
+/// (无焦点的 Wayland 客户端写的内容会被合成器丢掉,所以无头运行必须指定 X11 后端)。
+pub fn read_clipboard(session: &Rc<Session>, attempts: u32, next: impl FnOnce(&Rc<Session>, String) + Clone + 'static) {
+    let Some(clipboard) = system_clipboard() else {
+        session.fail("这个显示上没有系统剪贴板");
+        return;
+    };
+    if attempts == 0 {
+        session.fail(format!("剪贴板里读不到文字(它声明的格式:{:?})", clipboard.formats().mime_types()));
+        return;
+    }
+    step(session, 150, move |session| {
+        let session = session.clone();
+        let retry_with = next.clone();
+        clipboard.read_text_async(None::<&gtk::gio::Cancellable>, move |result| match result {
+            Ok(Some(text)) => next(&session, text.to_string()),
+            Ok(None) | Err(_) => read_clipboard(&session, attempts - 1, retry_with),
+        });
+    });
+}
+
 /// 让编辑器拿着键盘焦点,等页面安定下来再继续。
 /// 内核有焦点时才会跟随页面里的选区变化。焦点回到 WebView 之后,WebKitGTK 在页面层面处理
 /// 「获得焦点」要晚上几百毫秒,还会把失焦时记下的选区写回来:先等页面拿到焦点、编辑器拿到焦点,

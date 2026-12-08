@@ -36,7 +36,7 @@ apps/linux/script/dev/container.sh smoke
 apps/linux/script/dev/container.sh probe <场景名>    # 按场景断言宿主行为:`probe list` 列出全部
 # 3) 运行(容器内 xvfb;真机直接 cargo run)
 apps/linux/script/dev/container.sh run bash -c \
-  'Xvfb :97 -screen 0 1024x768x24 & sleep 1; DISPLAY=:97 cargo run --bin markleaf'
+  'Xvfb :97 -screen 0 1024x768x24 & sleep 1; DISPLAY=:97 GDK_BACKEND=x11 cargo run --bin markleaf'
 ```
 
 Linux 真机(Ubuntu 24.04+/Fedora 40+):
@@ -51,6 +51,7 @@ cd apps/linux && cargo run --release --bin markleaf
 ## 环境变量(容器/无头调试用,真机无需)
 
 - `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1`:容器无 user namespace 时 WebKit 沙箱豁免
+- `GDK_BACKEND=x11`:无头运行(指定 Xvfb 的 `DISPLAY`)时必须设置。GTK 默认先试 Wayland:同一用户有桌面会话时(SSH 登录带着 `XDG_RUNTIME_DIR`),不设它就会连到真实桌面的合成器,窗口弹到桌面上、剪贴板写的也是桌面那一份,而不是 Xvfb
 - `WEBKIT_DISABLE_COMPOSITING_MODE=1` / `WEBKIT_DISABLE_DMABUF_RENDERER=1` / `GSK_RENDERER=cairo`:无 GPU 显示环境
 - `MARKLEAF_SMOKE_STRICT_PIXEL=1`:冒烟强制像素断言(默认无 GPU 环境降级告警)
 - `MARKLEAF_EDITOR_ROOT`:编辑器资源目录(smoke 用)
