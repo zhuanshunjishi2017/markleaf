@@ -137,6 +137,30 @@ pub fn focused_name(window: &adw::ApplicationWindow) -> String {
     focused(window).map_or_else(|| "无".to_string(), |widget| widget.type_().to_string())
 }
 
+/// 等键盘焦点回到 `widget` 上再继续(每 100ms 看一次),到头来不在它上面即场景失败。
+///
+/// 不在收起/点击的那一瞬间断言:菜单收起后把焦点交还给父控件,是 GTK 在主循环的下一轮
+/// 做的——GTK 4.14 上量过,焦点在 100ms 之内回到 WebView,那一刻还停在菜单的按钮上;
+/// 4.22 上则是当场就回来。要保证的是「焦点会回去」,不是「哪一帧回去」。
+pub fn wait_focus_on(
+    session: &Rc<Session>,
+    window: Rc<AppWindow>,
+    widget: Rc<webkit::WebView>,
+    why: &'static str,
+    attempts: u32,
+    next: impl FnOnce(&Rc<Session>) + 'static,
+) {
+    if focus_is(window.gtk_window(), widget.as_ref()) {
+        next(session);
+        return;
+    }
+    if attempts == 0 {
+        session.fail(format!("{why}:键盘焦点应回到 WebView,实际在 {}", focused_name(window.gtk_window())));
+        return;
+    }
+    step(session, 100, move |session| wait_focus_on(session, window, widget, why, attempts - 1, next));
+}
+
 /// 求值一段 JS,把结果(必须是 JSON 值)交给 `done`;求值失败即场景失败。
 pub fn js(
     session: &Rc<Session>,

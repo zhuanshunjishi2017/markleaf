@@ -18,8 +18,8 @@ use markleaf::editor::webview::build_context;
 use markleaf::ui::window::AppWindow;
 
 use super::widgets::{
-    click_menu_item, find_all_of_type, find_button, find_editor, find_menu_button, find_menu_item, focus_is, focused_name, js,
-    popovers_under, select, step, wait_closed, with_dialog,
+    click_menu_item, find_all_of_type, find_button, find_editor, find_menu_button, find_menu_item, focused_name, js,
+    popovers_under, select, step, wait_closed, wait_focus_on, with_dialog,
 };
 use super::Session;
 
@@ -98,33 +98,34 @@ fn pick_nested_item(session: &Rc<Session>, window: Rc<AppWindow>, webview: Rc<we
                             expect!(session, item.as_ref().is_some_and(|button| button.is_sensitive()), "「重复该段」不该是灰的");
                             item.expect("上面已断言").emit_clicked();
 
-                            // 点的瞬间:整个菜单(连子菜单)已隐藏,键盘焦点已经回到编辑器。
+                            // 点的瞬间:整个菜单(连子菜单)已隐藏。
                             expect!(
                                 session,
                                 popovers_under(webview.as_ref()).iter().all(|popover| !popover.is_visible()),
                                 "点了子菜单条目后整个菜单应收起"
                             );
-                            expect!(session, focus_is(window.gtk_window(), webview.as_ref()), "菜单收起后键盘焦点应回到 WebView,实际在 {}", focused_name(window.gtk_window()));
-                            step(
-                                session,
-                                300,
-                                move |session| {
-                                    expect!(session, popovers_under(webview.as_ref()).is_empty(), "关闭通知到达时菜单应已从 WebView 下摘掉");
-                                    js(
-                                        session,
-                                        webview.clone(),
-                                        STATE,
-                                        move |session, state| {
-                                            let copies = state["paragraphs"].as_array().map(|paragraphs| {
-                                                paragraphs.iter().filter(|paragraph| paragraph.as_str() == Some("第一段正文。")).count()
-                                            }).unwrap_or(0);
-                                            expect!(session, copies == 2, "点「重复该段」后第一段应出现两次,实际 {copies} 次:{state}");
-                                            expect!(session, state["session"] == false, "菜单关闭后窗口应发 endContextMenu 结束右键会话:{state}");
-                                            dismiss_from_outside(session, window, webview);
-                                        },
-                                    );
-                                },
-                            );
+                            wait_focus_on(session, window.clone(), webview.clone(), "点了菜单条目之后", 20, move |session| {
+                                step(
+                                    session,
+                                    300,
+                                    move |session| {
+                                        expect!(session, popovers_under(webview.as_ref()).is_empty(), "关闭通知到达时菜单应已从 WebView 下摘掉");
+                                        js(
+                                            session,
+                                            webview.clone(),
+                                            STATE,
+                                            move |session, state| {
+                                                let copies = state["paragraphs"].as_array().map(|paragraphs| {
+                                                    paragraphs.iter().filter(|paragraph| paragraph.as_str() == Some("第一段正文。")).count()
+                                                }).unwrap_or(0);
+                                                expect!(session, copies == 2, "点「重复该段」后第一段应出现两次,实际 {copies} 次:{state}");
+                                                expect!(session, state["session"] == false, "菜单关闭后窗口应发 endContextMenu 结束右键会话:{state}");
+                                                dismiss_from_outside(session, window, webview);
+                                            },
+                                        );
+                                    },
+                                );
+                            });
                         },
                     );
                 },
@@ -143,23 +144,24 @@ fn dismiss_from_outside(session: &Rc<Session>, window: Rc<AppWindow>, webview: R
             expect!(session, popovers.len() == 1 && popovers[0].is_mapped(), "再右键一次应有 1 个菜单,实际 {} 个", popovers.len());
             popovers[0].popdown();
             expect!(session, !popovers[0].is_visible(), "popdown 应立刻隐藏菜单");
-            expect!(session, focus_is(window.gtk_window(), webview.as_ref()), "菜单收起后键盘焦点应回到 WebView,实际在 {}", focused_name(window.gtk_window()));
-            step(
-                session,
-                300,
-                move |session| {
-                    expect!(session, popovers_under(webview.as_ref()).is_empty(), "收起的菜单应从 WebView 下摘掉");
-                    js(
-                        session,
-                        webview.clone(),
-                        STATE,
-                        move |session, state| {
-                            expect!(session, state["session"] == false, "菜单关闭后右键会话应结束:{state}");
-                            replace_with_new_menu(session, window, webview);
-                        },
-                    );
-                },
-            );
+            wait_focus_on(session, window.clone(), webview.clone(), "菜单收起后", 20, move |session| {
+                step(
+                    session,
+                    300,
+                    move |session| {
+                        expect!(session, popovers_under(webview.as_ref()).is_empty(), "收起的菜单应从 WebView 下摘掉");
+                        js(
+                            session,
+                            webview.clone(),
+                            STATE,
+                            move |session, state| {
+                                expect!(session, state["session"] == false, "菜单关闭后右键会话应结束:{state}");
+                                replace_with_new_menu(session, window, webview);
+                            },
+                        );
+                    },
+                );
+            });
         },
     );
 }
@@ -185,17 +187,18 @@ fn replace_with_new_menu(session: &Rc<Session>, window: Rc<AppWindow>, webview: 
                         300,
                         move |session| {
                             expect!(session, popovers_under(webview.as_ref()).is_empty(), "最后一个菜单关闭后 WebView 下不应留浮层");
-                            expect!(session, focus_is(window.gtk_window(), webview.as_ref()), "菜单收起后键盘焦点应回到 WebView,实际在 {}", focused_name(window.gtk_window()));
-                            js(
-                                session,
-                                webview.clone(),
-                                STATE,
-                                move |session, state| {
-                                    expect!(session, state["session"] == false, "最后一个菜单关闭后右键会话应结束:{state}");
-                                    println!("[probe] 右键菜单闭环通过:子菜单条目生效,三次关闭都结束了内核的右键会话,焦点都回到了编辑器");
-                                    main_menu_command_uses_selection(session, window, webview);
-                                },
-                            );
+                            wait_focus_on(session, window.clone(), webview.clone(), "最后一个菜单关闭后", 20, move |session| {
+                                js(
+                                    session,
+                                    webview.clone(),
+                                    STATE,
+                                    move |session, state| {
+                                        expect!(session, state["session"] == false, "最后一个菜单关闭后右键会话应结束:{state}");
+                                        println!("[probe] 右键菜单闭环通过:子菜单条目生效,三次关闭都结束了内核的右键会话,焦点都回到了编辑器");
+                                        main_menu_command_uses_selection(session, window, webview);
+                                    },
+                                );
+                            });
                         },
                     );
                 },
@@ -237,9 +240,10 @@ fn main_menu_command_uses_selection(session: &Rc<Session>, window: Rc<AppWindow>
                         js(session, webview.clone(), STATE, move |session, state| {
                             expect!(session, state["strong"] == serde_json::json!(["第二段正文"]), "主菜单的「加粗」没有落在刚才的选区上:{state}");
                             // 菜单收起后键盘焦点回到编辑器:用户接着打字才有着落。
-                            expect!(session, focus_is(window.gtk_window(), webview.as_ref()), "主菜单收起后键盘焦点应回到编辑器,实际在 {}", focused_name(window.gtk_window()));
-                            println!("[probe] 主菜单开着时键盘焦点在:{focus_while_open};菜单里的「加粗」落在刚才的选区上,收起后焦点回到编辑器");
-                            dialog_from_main_menu(session, window, webview);
+                            wait_focus_on(session, window.clone(), webview.clone(), "主菜单收起后", 20, move |session| {
+                                println!("[probe] 主菜单开着时键盘焦点在:{focus_while_open};菜单里的「加粗」落在刚才的选区上,收起后焦点回到编辑器");
+                                dialog_from_main_menu(session, window, webview);
+                            });
                         });
                     });
                 });
