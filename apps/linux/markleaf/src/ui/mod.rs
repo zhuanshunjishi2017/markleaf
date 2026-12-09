@@ -2,6 +2,8 @@
 pub mod context_menu;
 pub mod dialogs;
 pub mod export_dialog;
+pub mod menu_model;
+pub mod menu_policy;
 pub mod menus;
 pub mod recovery_dialog;
 pub mod sidebar;

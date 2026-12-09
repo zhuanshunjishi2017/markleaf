@@ -1,0 +1,398 @@
+// 菜单命令的可用性规则:哪些命令在没有打开文档时仍可用、标签命令的前提、
+// 保存与重命名的条件、文档是否在工作区里。对齐 macOS 的
+// MenuCommandAvailabilityPolicy / SaveMenuPolicy / DocumentRenamePolicy
+// 与 MenuRouter.validateMenuItem 里那几条宿主命令的判断。
+// 只做决定,不碰文件系统与 GTK;接线在 ui::menus(建模型)与 ui::window(采集状态)。
+use std::path::{Component, Path, PathBuf};
+
+/// 判定菜单命令时窗口的现状。由宿主在每次重建菜单模型前采集。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MenuState {
+    /// 有活动标签(打开了文档,包括未命名的新文档)。
+    pub has_document: bool,
+    /// 窗口里打开的标签总数。
+    pub tab_count: usize,
+    /// 关闭过的标签里还有可重新打开的(「重新打开关闭的标签」的前提)。
+    pub has_closed_tabs: bool,
+    /// 打开了工作区文件夹。
+    pub has_workspace: bool,
+    /// 活动标签的文件路径(未命名文档没有)。
+    pub active_path: Option<PathBuf>,
+    /// 活动标签有未保存的修改。
+    pub is_dirty: bool,
+    /// 活动标签是只读的(用户要求的,或文件系统权限)。
+    pub is_read_only: bool,
+    /// 活动标签有内容(空文档没有可复制的东西)。
+    pub has_content: bool,
+    /// 窗口里有需要保存的标签(「保存全部」的前提)。
+    pub has_savable_target: bool,
+    /// 工作区根。
+    pub workspace_root: Option<PathBuf>,
+}
+
+/// 空窗口(关闭了全部标签)时仍可用、与文档无关的应用级命令。
+const EMPTY_WINDOW_APP_COMMANDS: &[&str] = &[
+    "recoverUnsavedFiles",
+    "showPreferences",
+    "showAbout",
+    "openWelcome",
+    "openChangelog",
+    "showShortcuts",
+    "installOptionalFonts",
+    "codeFormatterManager",
+    "checkForUpdates",
+    "openHelp",
+    "learnMarkdown",
+    "openSampleAlert",
+    "openSampleYamlBasic",
+    "openSampleYamlAdvanced",
+    "openSampleMarkdownBasics",
+    "openSampleListsAndTasks",
+    "openSampleTables",
+    "openSampleCodeBlocks",
+    "openSampleMathFormulas",
+    "openSampleMermaidDiagrams",
+    "openSampleFootnotesAndLinks",
+    "openSampleImages",
+    "openSampleTypography",
+    "toggleFollowSystemTheme",
+    "toggleCodeHighlight",
+    "showThemeSettings",
+];
+
+/// 空窗口时仍可用、需要有一个窗口的命令。
+const EMPTY_WINDOW_WINDOW_COMMANDS: &[&str] = &[
+    "new",
+    "newPlainText",
+    "newWindow",
+    "open",
+    "openReadOnly",
+    "openInNewWindow",
+    "openFolder",
+    "toggleFocusMode",
+    "toggleFullScreen",
+    "toggleSidebar",
+    "toggleStatusBar",
+    "workspaceTab",
+    "outlineTab",
+    "treeView",
+    "listView",
+    "toggleDetachedOutline",
+];
+
+/// 空窗口里某个命令是否仍可用。不在两张表里、也没有专门分支的命令一律不可用
+/// (保存、导出、编辑、插入、格式……都需要文档)。
+///
+/// 蓝本的 `tabManagementParent`(「文档标签」子菜单的父项)是「有标签或有关闭记录时可用」;
+/// 空窗口下没有标签,所以只看关闭记录。
+pub fn is_empty_window_command_enabled(command: &str, has_workspace: bool, has_closed_tabs: bool) -> bool {
+    match command {
+        "closeFolder" => has_workspace,
+        "restoreClosedTab" | "tabManagementParent" => has_closed_tabs,
+        _ => EMPTY_WINDOW_APP_COMMANDS.contains(&command) || EMPTY_WINDOW_WINDOW_COMMANDS.contains(&command),
+    }
+}
+
+/// 标签命令:前提只看标签数与路径,与文档内容无关。
+pub const TAB_COMMANDS: &[&str] = &[
+    "tabNext",
+    "tabPrevious",
+    "closeOtherTabs",
+    "closeCurrentTab",
+    "copyActiveTabPath",
+    "revealActiveTabInFinder",
+    "shareActiveTab",
+    "copyActiveFileContents",
+    "revealActiveTabInWorkspace",
+];
+
+/// 标签命令的前提(与文档内容无关,只看标签数与路径)。不在 [`TAB_COMMANDS`] 里的命令恒可用。
+pub fn is_tab_command_enabled(command: &str, state: &MenuState) -> bool {
+    match command {
+        "tabNext" | "tabPrevious" | "closeOtherTabs" => state.tab_count > 1,
+        "closeCurrentTab" => state.tab_count > 0,
+        "copyActiveTabPath" | "revealActiveTabInFinder" | "shareActiveTab" => state.active_path.is_some(),
+        // 复制的是编辑器当前内容(含未保存的修改):有活动标签且文档非空即可用。
+        "copyActiveFileContents" => state.has_document && state.has_content,
+        "revealActiveTabInWorkspace" => match (&state.active_path, &state.workspace_root) {
+            (Some(path), Some(root)) => is_path_inside(path, root),
+            _ => false,
+        },
+        _ => true,
+    }
+}
+
+/// 「保存」:有文档、可编辑,且(有修改或还没有文件)。未命名的新文档即使不脏
+/// (刚建的空文档)也该能存,所以条件是「脏 或 没有文件」。
+pub fn is_save_enabled(state: &MenuState) -> bool {
+    state.has_document && !state.is_read_only && (state.is_dirty || state.active_path.is_none())
+}
+
+/// 「另存为」:有文档即可(只读文档也靠它才有出路,所以不看只读)。
+pub fn is_save_as_enabled(state: &MenuState) -> bool {
+    state.has_document
+}
+
+/// 「保存全部」:窗口里有需要保存的标签。
+pub fn is_save_all_enabled(state: &MenuState) -> bool {
+    state.has_savable_target
+}
+
+/// 「重命名」:有文件的、可编辑的文档。
+pub fn can_rename_active_document(state: &MenuState) -> bool {
+    state.active_path.is_some() && !state.is_read_only
+}
+
+/// 某个标签算不算「保存全部」的目标:有未保存的修改,且不是只读的。
+/// 「保存全部」的菜单项是否可点看窗口里有没有这样的标签;真正保存时也按它挑。
+pub fn tab_is_savable(is_dirty: bool, is_read_only: bool) -> bool {
+    is_dirty && !is_read_only
+}
+
+/// 路径是否在文件夹里。两侧先做词法规整(去掉 `.`、消解 `..`、合并重复的分隔符),
+/// 不解析符号链接——文档路径与工作区根都是用户给的路径,符号链接的两半应该按原样比较。
+///
+/// 文件夹本身不算「在里面」:比较的是规整后的文件夹路径后面接一个分隔符,
+/// 所以 `/a/bc` 不会因为 `/a/b` 是它的前缀而被算进 `/a/b`。
+pub fn is_path_inside(path: &Path, root: &Path) -> bool {
+    let path = lexical_components(path);
+    let root = lexical_components(root);
+    // 文档必须比文件夹多出分量(文件夹本身不算在里面),且前面那几段逐项相同。
+    path.len() > root.len() && path[..root.len()] == root[..]
+}
+
+/// 路径的分量序列,`.` 已去掉、`..` 已消解。绝对路径里 `..` 走到根之上就被吞掉
+/// (与 `standardizedFileURL` 一致:根的上一层还是根);相对路径开头的 `..` 留着。
+fn lexical_components(path: &Path) -> Vec<Component<'_>> {
+    let mut out: Vec<Component<'_>> = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => match out.last() {
+                Some(Component::Normal(_)) => {
+                    out.pop();
+                }
+                // 相对路径里还没有分量:`..` 留着。栈顶是根目录:吞掉。
+                Some(Component::RootDir) => {}
+                _ => out.push(component),
+            },
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn document() -> MenuState {
+        MenuState {
+            has_document: true,
+            tab_count: 1,
+            active_path: Some(PathBuf::from("/docs/a.md")),
+            ..MenuState::default()
+        }
+    }
+
+    #[test]
+    fn an_empty_window_keeps_only_the_whitelisted_commands() {
+        // 没有文档时:文件菜单里只有新建、打开、恢复这几样还能用。
+        for command in ["new", "newPlainText", "newWindow", "open", "openReadOnly", "openInNewWindow", "openFolder", "recoverUnsavedFiles", "showPreferences", "showAbout", "toggleSidebar", "toggleStatusBar"] {
+            assert!(is_empty_window_command_enabled(command, false, false), "{command} 在空窗口里应可用");
+        }
+        // 需要文档的命令全部置灰。
+        for command in ["save", "saveAs", "saveAll", "print", "export", "closeCurrentTab", "undo", "toggleBold", "insertTable", "zoomIn", "toggleReadOnlyMode", "renameActiveTab", "copyActiveTabPath", "find", "showWelcome"] {
+            assert!(!is_empty_window_command_enabled(command, false, false), "{command} 在空窗口里应置灰");
+        }
+    }
+
+    #[test]
+    fn closing_the_folder_and_restoring_a_tab_need_something_to_act_on() {
+        assert!(!is_empty_window_command_enabled("closeFolder", false, false));
+        assert!(is_empty_window_command_enabled("closeFolder", true, false));
+        assert!(!is_empty_window_command_enabled("restoreClosedTab", false, false));
+        assert!(is_empty_window_command_enabled("restoreClosedTab", false, true));
+        assert!(is_empty_window_command_enabled("tabManagementParent", false, true));
+        assert!(!is_empty_window_command_enabled("tabManagementParent", true, false));
+    }
+
+    #[test]
+    fn tab_commands_follow_the_tab_count_and_the_active_path() {
+        let mut state = MenuState::default();
+        // 没有标签:没有可关闭、可切换的。
+        assert!(!is_tab_command_enabled("closeCurrentTab", &state));
+        assert!(!is_tab_command_enabled("tabNext", &state));
+        state.tab_count = 1;
+        state.has_document = true;
+        assert!(is_tab_command_enabled("closeCurrentTab", &state));
+        // 只有一个标签时,「下一个」「上一个」「关闭其他」都没有意义。
+        assert!(!is_tab_command_enabled("tabNext", &state));
+        assert!(!is_tab_command_enabled("tabPrevious", &state));
+        assert!(!is_tab_command_enabled("closeOtherTabs", &state));
+        state.tab_count = 2;
+        assert!(is_tab_command_enabled("tabNext", &state));
+        assert!(is_tab_command_enabled("closeOtherTabs", &state));
+        // 路径类命令要有文件:未命名文档不行。
+        state = document();
+        state.active_path = None;
+        state.has_content = true;
+        assert!(!is_tab_command_enabled("copyActiveTabPath", &state));
+        assert!(!is_tab_command_enabled("shareActiveTab", &state));
+        assert!(!is_tab_command_enabled("revealActiveTabInFinder", &state));
+        // 复制文件内容:未命名文档也可以,只要有内容。
+        assert!(is_tab_command_enabled("copyActiveFileContents", &state));
+        state.has_content = false;
+        assert!(!is_tab_command_enabled("copyActiveFileContents", &state));
+        // 表里没有的命令恒可用。
+        assert!(is_tab_command_enabled("anythingElse", &state));
+    }
+
+    #[test]
+    fn reveal_in_workspace_needs_the_document_inside_the_root() {
+        let mut state = document();
+        // 没有工作区:置灰。
+        assert!(!is_tab_command_enabled("revealActiveTabInWorkspace", &state));
+        state.workspace_root = Some(PathBuf::from("/docs"));
+        assert!(is_tab_command_enabled("revealActiveTabInWorkspace", &state));
+        // 文档在别的文件夹里。
+        state.active_path = Some(PathBuf::from("/other/a.md"));
+        assert!(!is_tab_command_enabled("revealActiveTabInWorkspace", &state));
+        // 前缀相同但不是同一个文件夹:/docs-extra 不是 /docs 的下级。
+        state.active_path = Some(PathBuf::from("/docs-extra/a.md"));
+        assert!(!is_tab_command_enabled("revealActiveTabInWorkspace", &state));
+        // 规整之后在里面:`.` 与 `..` 不影响判断。
+        state.active_path = Some(PathBuf::from("/docs/notes/../a.md"));
+        assert!(is_tab_command_enabled("revealActiveTabInWorkspace", &state));
+        state.active_path = Some(PathBuf::from("/docs/./notes/./b.md"));
+        assert!(is_tab_command_enabled("revealActiveTabInWorkspace", &state));
+        // `..` 走出了文件夹:不算在里面。
+        state.active_path = Some(PathBuf::from("/docs/notes/../../a.md"));
+        assert!(!is_tab_command_enabled("revealActiveTabInWorkspace", &state));
+        // 文档本身用 `..` 写,但规整后还在文件夹里。
+        state.active_path = Some(PathBuf::from("/docs/notes/../a.md"));
+        assert!(is_tab_command_enabled("revealActiveTabInWorkspace", &state));
+    }
+
+    #[test]
+    fn save_needs_an_editable_document_with_something_to_save() {
+        let mut state = MenuState::default();
+        // 没有文档。
+        assert!(!is_save_enabled(&state));
+        state.has_document = true;
+        state.active_path = Some(PathBuf::from("/docs/a.md"));
+        // 有文件、没修改:不用保存。
+        assert!(!is_save_enabled(&state));
+        state.is_dirty = true;
+        assert!(is_save_enabled(&state));
+        // 只读文档不能保存。
+        state.is_read_only = true;
+        assert!(!is_save_enabled(&state));
+        // 未命名的新文档即使不脏也能保存(要选落点)。
+        state.is_read_only = false;
+        state.is_dirty = false;
+        state.active_path = None;
+        assert!(is_save_enabled(&state));
+    }
+
+    #[test]
+    fn save_as_and_save_all_have_their_own_conditions() {
+        let mut state = MenuState::default();
+        assert!(!is_save_as_enabled(&state));
+        assert!(!is_save_all_enabled(&state));
+        state.has_document = true;
+        // 只读文档也能「另存为」。
+        state.is_read_only = true;
+        assert!(is_save_as_enabled(&state));
+        state.has_savable_target = true;
+        assert!(is_save_all_enabled(&state));
+        for (dirty, read_only, expected) in [(true, false, true), (true, true, false), (false, false, false), (false, true, false)] {
+            assert_eq!(tab_is_savable(dirty, read_only), expected, "dirty={dirty} read_only={read_only}");
+        }
+    }
+
+    #[test]
+    fn renaming_needs_a_writable_file() {
+        let mut state = MenuState::default();
+        assert!(!can_rename_active_document(&state));
+        state.has_document = true;
+        // 未命名文档没有文件可改名。
+        assert!(!can_rename_active_document(&state));
+        state.active_path = Some(PathBuf::from("/docs/a.md"));
+        assert!(can_rename_active_document(&state));
+        state.is_read_only = true;
+        assert!(!can_rename_active_document(&state));
+    }
+
+    #[test]
+    fn path_containment_normalises_both_sides() {
+        let inside = [
+            ("/docs/a.md", "/docs"),
+            ("/docs/notes/a.md", "/docs"),
+            ("/docs/notes/../a.md", "/docs"),
+            ("/docs/./a.md", "/docs"),
+            ("/docs//notes/a.md", "/docs"),
+            // 根两侧的写法不同也没关系。
+            ("/docs/notes/a.md", "/docs/notes"),
+            ("/docs/notes/a.md", "/docs/./notes"),
+            // 根里的 `..` 与 `.` 消解之后仍是同一个文件夹。
+            ("/docs/x/y/a.md", "/docs/x/y/../y"),
+            ("/docs/x/y/a.md", "/docs/./x/./y"),
+            // 根之上多余的 `..` 被吞掉。
+            ("/docs/a.md", "/../docs"),
+            // 相对路径同样按词法比较。
+            ("docs/notes/a.md", "docs"),
+            ("../docs/a.md", "../docs"),
+        ];
+        for (path, root) in inside {
+            assert!(is_path_inside(Path::new(path), Path::new(root)), "{path} 应在 {root} 里");
+        }
+        let outside = [
+            ("/docs-extra/a.md", "/docs"),
+            ("/docs", "/docs"),
+            ("/a.md", "/docs"),
+            ("/docs/../other/a.md", "/docs"),
+            ("/docs/notes/../../a.md", "/docs"),
+            // 相对与绝对不是同一个位置。
+            ("docs/a.md", "/docs"),
+            // 上到文件夹之上再下到同名的另一个文件夹:规整后不在里面。
+            ("/docs/notes/../../docs-other/a.md", "/docs"),
+        ];
+        for (path, root) in outside {
+            assert!(!is_path_inside(Path::new(path), Path::new(root)), "{path} 不应在 {root} 里");
+        }
+    }
+
+    #[test]
+    fn lexical_components_drop_dots_and_resolve_parent_dirs() {
+        let names = |path: &str| lexical_components(Path::new(path)).iter().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>();
+        assert_eq!(names("/a/./b"), vec!["/", "a", "b"]);
+        assert_eq!(names("/a/../b"), vec!["/", "b"]);
+        // 绝对路径的 `..` 不会走出根。
+        assert_eq!(names("/../a"), vec!["/", "a"]);
+        // 相对路径开头的 `..` 留着。
+        assert_eq!(names("../a"), vec!["..", "a"]);
+        assert_eq!(names("a/../../b"), vec!["..", "b"]);
+        assert_eq!(names("./a"), vec!["a"]);
+        assert_eq!(names("a//b"), vec!["a", "b"]);
+    }
+
+    #[test]
+    fn the_whitelists_name_real_commands() {
+        // 两张表里不能有重复……
+        for table in [EMPTY_WINDOW_APP_COMMANDS, EMPTY_WINDOW_WINDOW_COMMANDS] {
+            for (index, command) in table.iter().enumerate() {
+                assert!(!table[..index].contains(command), "{command} 在表里出现两次");
+            }
+        }
+        for command in EMPTY_WINDOW_WINDOW_COMMANDS {
+            assert!(!EMPTY_WINDOW_APP_COMMANDS.contains(command), "{command} 两张表里都有");
+        }
+        // ……也不能有哪一端都不认识的命令 id(拼错的 id 会让菜单项永远点不动)。
+        // 样例文档与帮助类命令是 macOS 的 id,Linux 的帮助菜单在 M4 按同一套 id 接上;
+        // 这里只钉住现在已经在宿主路由表里的那些。
+        for command in ["recoverUnsavedFiles", "showPreferences", "showAbout", "new", "newPlainText", "open", "openReadOnly", "openInNewWindow", "openFolder", "toggleSidebar", "toggleStatusBar"] {
+            assert_eq!(crate::bridge::command_router::route(command), crate::bridge::command_router::CommandRoute::Host(command), "{command} 应是宿主命令");
+        }
+    }
+}

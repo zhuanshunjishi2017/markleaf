@@ -124,6 +124,9 @@ mod external_change;
 // 「将图表另存为图片」:格式框、保存框与内核出图的闭环。
 #[path = "probe/mermaid_save.rs"]
 mod mermaid_save;
+// 主菜单的置灰与勾选:随选区、剪贴板、有没有文档变化(菜单每次弹出按现状重建)。
+#[path = "probe/menu_state.rs"]
+mod menu_state;
 
 const DEADLINE_SECONDS: u64 = 120;
 
@@ -152,6 +155,7 @@ fn main() {
         ("mermaid_save", mermaid_save::run),
         ("lifecycle", menu_lifecycle::run),
         ("menu", menu::run),
+        ("menu_state", menu_state::run),
         ("state", state::run),
     ];
     let args: Vec<String> = std::env::args().skip(1).collect();

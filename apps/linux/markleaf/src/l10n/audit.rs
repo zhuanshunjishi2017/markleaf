@@ -234,12 +234,12 @@ fn path_or_ident(chars: &[char], at: usize) -> (String, usize) {
 
 /// 翻译助手:路径的最后一段是这些名字时,它的字符串实参就是翻译键。
 /// 除了 l10n 模块的取词函数,还包括几个在内部取译文的薄包装(ui/menus.rs 的
-/// command_item、ui/sidebar.rs 的 add_item、ui/window.rs 的 make_check、
+/// command_item / dedicated_item、ui/sidebar.rs 的 add_item、ui/window.rs 的 make_check、
 /// ui/context_menu.rs 的 tr_item/tr_submenu):它们把标签原样传下去,在函数体里经助手翻译。
 /// 包装的名字要一看就是在取译文,免得同名的无关调用被误放行。
-const HELPERS: [&str; 14] = [
+const HELPERS: [&str; 15] = [
     "tr", "trf", "t", "tf", "tr_text", "tr_fmt", "label", "format_tr", "heading_label",
-    "command_item", "add_item", "make_check", "tr_item", "tr_submenu",
+    "command_item", "dedicated_item", "add_item", "make_check", "tr_item", "tr_submenu",
 ];
 
 /// 一个含 CJK 的字符串字面量在源码里的角色。
@@ -697,16 +697,18 @@ mod tests {
 
     #[test]
     fn thin_wrappers_that_translate_inside_count_as_helpers() {
-        // menus.rs 的 command_item、sidebar.rs 的 add_item、window.rs 的 make_check
-        // 在函数体里经助手取译文:它们的标签实参就是键。
+        // menus.rs 的 command_item / dedicated_item、sidebar.rs 的 add_item、window.rs 的
+        // make_check 在函数体里经助手取译文:它们的标签实参就是键。
         let src = r#"
             command_item(&edit, lang, "撤销", "undo");
+            dedicated_item(&file, lang, "保存", "save", "save");
             add_item(&list, "新建文件夹", "newFolder", relative);
             let check = make_check("显示字符数", current.word_count_visible);
             let _ = check;
         "#;
         assert_eq!(roles(src), vec![
             ("撤销".into(), Role::Key),
+            ("保存".into(), Role::Key),
             ("新建文件夹".into(), Role::Key),
             ("显示字符数".into(), Role::Key),
         ]);

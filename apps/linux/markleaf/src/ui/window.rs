@@ -43,6 +43,8 @@ use crate::ui::dialogs::{alert, guard_popover, pick_code_language, prompt_footno
 use crate::workspace::mutation::NewFileKind;
 use crate::ui::export_dialog;
 use webkit::prelude::WebViewExt;
+use crate::ui::menu_model;
+use crate::ui::menu_policy;
 use crate::ui::menus;
 
 fn install_tab_bar_actions(tab_bar: &adw::TabBar, view: &adw::TabView, lang: &str) {
@@ -382,6 +384,9 @@ pub struct AppWindow {
     mermaid_export_seq: std::cell::Cell<u64>,
     /// 等待内核 commandResult 回包的粘贴命令:requestId → 发命令时的状态。
     paste_requests: RefCell<std::collections::HashMap<String, PastePending>>,
+    /// 主菜单每个命令各自的动作(`win.menu-<id>`),按命令 id 索引。菜单项的可点与勾选
+    /// 都落在动作上:重建菜单模型时统一刷新它们的 enabled 与状态(见 refresh_menu_actions)。
+    menu_actions: RefCell<std::collections::HashMap<String, gio::SimpleAction>>,
 }
 
 /// 「图片另存为」读原始数据的失败:本地读取的,或网络下载的。
@@ -690,26 +695,8 @@ impl AppWindow {
         let menu_button = gtk::MenuButton::new();
         menu_button.set_icon_name("open-menu-symbolic");
         let workspace_root: Rc<RefCell<Option<PathBuf>>> = Rc::new(RefCell::new(None));
-        let workspace_root_for_menu = workspace_root.clone();
-        let recent_files_for_menu: Vec<(String, String)> = settings
-            .borrow()
-            .recent_files
-            .iter()
-            .map(|entry| (entry.name.clone(), entry.path.clone()))
-            .collect();
-        let recent_folders_for_menu: Vec<(String, String)> = settings
-            .borrow()
-            .recent_folders
-            .iter()
-            .map(|entry| (entry.name.clone(), entry.path.clone()))
-            .collect();
-        let has_workspace_for_menu = workspace_root_for_menu.borrow().is_some();
-        menu_button.set_menu_model(Some(&menus::main_menu_model(
-            &lang,
-            &recent_files_for_menu,
-            &recent_folders_for_menu,
-            has_workspace_for_menu,
-        )));
+        // 主菜单的模型不在这里建:那时窗口还没装配好,取不到现状。每次弹出时重建,
+        // 见 guard_main_menu。
         let tr_open = tr_text(&lang, "打开");
         let tr_save = tr_text(&lang, "保存");
         let tr_source = tr_text(&lang, "源码模式");
@@ -799,6 +786,7 @@ impl AppWindow {
             selection_export_seq: std::cell::Cell::new(0),
             mermaid_export_requests: RefCell::new(std::collections::HashMap::new()),
             mermaid_export_seq: std::cell::Cell::new(0),
+            menu_actions: RefCell::new(std::collections::HashMap::new()),
             paste_requests: RefCell::new(std::collections::HashMap::new()),
         });
 
@@ -2634,6 +2622,138 @@ impl AppWindow {
         }
     }
 
+    /// 此刻窗口与活动标签的现状,重建主菜单时判定每个命令可不可点、勾不勾选的依据
+    /// (见 ui::menu_model)。返回自有数据:调用方先接住它,再借给 MenuContext。
+    fn collect_menu_snapshot(self: &Rc<Self>) -> (menu_policy::MenuState, Option<crate::bridge::command_state::CommandState>, menu_model::HostToggles) {
+        let active = self.active_tab();
+        let tab_count = self.tabs.borrow().n_pages() as usize;
+        // 窗口里有需要保存的标签(「保存全部」的前提):有未保存的修改,且不是只读的。
+        let has_savable_target = self.tab_states.borrow().iter().any(|state| {
+            let document = state.document.borrow();
+            menu_policy::tab_is_savable(document.dirty, document.read_only.read_only)
+        });
+        let (document, kernel) = match &active {
+            Some(state) => {
+                let document = state.document.borrow();
+                // 文档有没有内容:内核报的字数(含未保存的修改)。状态还没到时按「有」处理,
+                // 宁可让「复制文件内容」可点,也不要在刚打开时置灰。
+                let has_content = state
+                    .last_editor_status
+                    .borrow()
+                    .as_ref()
+                    .and_then(|status| status.get("characterCount"))
+                    .and_then(serde_json::Value::as_i64)
+                    .is_none_or(|count| count > 0);
+                let snapshot = menu_policy::MenuState {
+                    has_document: true,
+                    tab_count,
+                    has_closed_tabs: !self.closed_tabs.borrow().is_empty(),
+                    has_workspace: self.workspace_root.borrow().is_some(),
+                    active_path: document.path.clone(),
+                    is_dirty: document.dirty,
+                    is_read_only: document.read_only.read_only,
+                    has_content,
+                    has_savable_target,
+                    workspace_root: self.workspace_root.borrow().clone(),
+                };
+                drop(document);
+                (snapshot, Some(state.command_state.borrow().clone()))
+            }
+            None => (
+                menu_policy::MenuState {
+                    has_document: false,
+                    tab_count,
+                    has_closed_tabs: !self.closed_tabs.borrow().is_empty(),
+                    has_workspace: self.workspace_root.borrow().is_some(),
+                    has_savable_target,
+                    ..menu_policy::MenuState::default()
+                },
+                None,
+            ),
+        };
+        let host = menu_model::HostToggles {
+            sidebar_visible: self.paned.position() > 0,
+            status_bar_visible: self.status_bar.is_visible(),
+            minimal_mode: self.minimal_mode.get(),
+            editor_focus_mode: self.focus_mode.get(),
+            typewriter_mode: self.typewriter_mode.get(),
+            clipboard_has_content: clipboard_kinds(&self.window.clipboard()).has_content(),
+        };
+        (document, kernel, host)
+    }
+
+    /// 主菜单里某个命令的动作(`win.menu-<id>`),没有就建一个。菜单项都指向这里,
+    /// 而不是共用的 `win.command::<id>`:可点与否只能落在动作的 enabled 上,每个菜单
+    /// 条目要有自己的动作才能各自置灰。按下之后与快捷键走同一个入口(dispatch_command)。
+    ///
+    /// 开关型命令(menu_model::TOGGLE_COMMANDS)建布尔有状态的动作,菜单项写成
+    /// `win.menu-<id>(true)`:动作状态为 true 时打勾。按下时内核(或宿主开关)自己翻转,
+    /// 新的状态随 commandStateChanged 回来,再由 refresh_menu_actions 写进动作。
+    fn menu_action(self: &Rc<Self>, command: &str) -> gio::SimpleAction {
+        if let Some(action) = self.menu_actions.borrow().get(command) {
+            return action.clone();
+        }
+        let name = format!("menu-{command}");
+        let action = if menu_model::is_toggle(command) {
+            gio::SimpleAction::new_stateful(&name, Some(&bool::static_variant_type()), &false.to_variant())
+        } else {
+            gio::SimpleAction::new(&name, None)
+        };
+        let owned = command.to_string();
+        // 普通动作发 activate;有状态的动作发 change_state(参数是菜单项的 target)。
+        // 两者的处理一样:执行命令,状态由命令执行后的结果决定。
+        let this = self.clone();
+        let for_activate = owned.clone();
+        action.connect_activate(move |_, _| this.dispatch_command(&for_activate));
+        let this = self.clone();
+        action.connect_change_state(move |_, _| this.dispatch_command(&owned));
+        self.window.add_action(&action);
+        self.menu_actions.borrow_mut().insert(command.to_string(), action.clone());
+        action
+    }
+
+    /// 专用动作(window.rs install_actions 里注册的那些)对应的菜单命令。
+    /// 菜单上有它们的条目,可点与否同样要按规则刷新。
+    const DEDICATED_MENU_ACTIONS: &[(&str, &str)] = &[
+        ("newMarkdown", "new"),
+        ("newPlainText", "newPlainText"),
+        ("open", "open"),
+        ("openFolder", "openFolder"),
+        ("save", "save"),
+        ("saveAs", "saveAs"),
+        ("export", "export"),
+        ("print", "print"),
+        ("share", "shareActiveTab"),
+        ("find", "find"),
+        ("showPreferences", "showPreferences"),
+        ("showAbout", "showAbout"),
+    ];
+
+    /// 按此刻的现状刷新主菜单每个动作的可点与勾选(菜单模型重建之前调用)。
+    /// 开关型的勾选:有状态动作的状态写到 true 时,模型里 `win.menu-<id>(true)` 的条目才打勾。
+    fn refresh_menu_actions(self: &Rc<Self>) {
+        let (state, kernel, host) = self.collect_menu_snapshot();
+        let context = menu_model::MenuContext { state: &state, kernel: kernel.as_ref(), host };
+        let actions: Vec<(String, gio::SimpleAction)> = self
+            .menu_actions
+            .borrow()
+            .iter()
+            .map(|(command, action)| (command.clone(), action.clone()))
+            .collect();
+        for (command, action) in actions {
+            action.set_enabled(menu_model::availability(&command, &context));
+            if menu_model::is_toggle(&command) {
+                // set_state 只改状态,不发 change_state 信号——发信号会触发命令本身。
+                action.set_state(&menu_model::checked(&command, &context).to_variant());
+            }
+        }
+        for (name, command) in Self::DEDICATED_MENU_ACTIONS {
+            if let Some(action) = self.window.lookup_action(name).and_then(|action| action.downcast::<gio::SimpleAction>().ok()) {
+                action.set_enabled(menu_model::availability(command, &context));
+            }
+        }
+    }
+
     /// 注册纯内核命令的统一入口(win.command::<id>):command_router 按桌面
     /// 路由表分派,Passthrough 直达内核,Host 走 dispatch_host_command。
     fn install_command_action(self: &Rc<Self>) {
@@ -3402,17 +3522,50 @@ impl AppWindow {
         )
     }
 
-    /// 给主菜单的浮层挂上选区看护:菜单浮层同样会抢编辑器的键盘焦点,不布防的话
-    /// 「选中文字 › 格式 › 加粗」落不到选区上。布防/收防每次都发给当时的活动标签。
-    /// 菜单模型以后重建时要重新调用:模型一换,浮层也会换一个新的。
+    /// 主菜单每次弹出前做的事:按此刻的现状重建模型、刷新每个动作的可点与勾选,
+    /// 再给新浮层挂上选区看护。
+    ///
+    /// 模型要重建是因为最近项目、标签数、有没有修改这些现状一直在变;GTK 把条目的可点与
+    /// 勾选都落在动作上,所以重建之后要逐个刷新动作(refresh_menu_actions)。
+    ///
+    /// 菜单浮层同样会抢编辑器的键盘焦点,不布防的话「选中文字 › 格式 › 加粗」落不到选区上。
+    /// 布防/收防每次都发给当时的活动标签;浮层是每次弹出新建的,看护也每次重新挂。
     fn guard_main_menu(self: &Rc<Self>, menu_button: gtk::MenuButton) {
-        let Some(popover) = menu_button.popover() else {
-            return;
+        let this = self.clone();
+        menu_button.set_create_popup_func(move |button| {
+            this.rebuild_main_menu(button);
+        });
+    }
+
+    /// 弹出前的那次重建:见 [`guard_main_menu`](Self::guard_main_menu)。
+    fn rebuild_main_menu(self: &Rc<Self>, menu_button: &gtk::MenuButton) {
+        // 模型里用到的每个命令都要先有动作:条目指向的动作不存在时,GTK 不显示该条目。
+        let (recent_files, recent_folders, workspace_open) = {
+            let settings = self.settings.borrow();
+            let pair = |entries: &[crate::data::settings::RecentEntry]| {
+                entries.iter().map(|entry| (entry.name.clone(), entry.path.clone())).collect::<Vec<_>>()
+            };
+            (pair(&settings.recent_files), pair(&settings.recent_folders), self.workspace_root.borrow().is_some())
         };
+        // 条目旁的快捷键提示取自此刻的快捷键表(默认表经用户自定义覆盖之后的):菜单每次弹出
+        // 都重建,改过快捷键之后再开菜单,提示就是新的。
+        let shortcuts = crate::app::shortcuts(&self.settings.borrow());
+        let model = menus::main_menu_model(&self.lang, &recent_files, &recent_folders, workspace_open, &|command| {
+            shortcuts.accel_for(command)
+        });
+        for command in menus::model_commands(model.upcast_ref::<gio::MenuModel>()) {
+            self.menu_action(&command);
+        }
+        self.refresh_menu_actions();
+        // 弹出层用 PopoverMenu(它是 gtk::Popover,能挂 show/closed 的看护);
+        // 条目仍然是 GtkModelButton。PopoverMenuBar 是菜单栏形态的独立控件,不挂在按钮上。
+        let popover = gtk::PopoverMenu::from_model(Some(&model));
+        menu_button.set_popover(Some(&popover));
+
         let this = self.clone();
         let script_to = this.clone();
         guard_popover(
-            &popover,
+            popover.upcast_ref::<gtk::Popover>(),
             &SelectionGuard::new(
                 move |script| {
                     if let Some(state) = script_to.active_tab() {

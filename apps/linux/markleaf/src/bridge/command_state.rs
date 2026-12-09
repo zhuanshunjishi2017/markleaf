@@ -135,6 +135,12 @@ impl CommandState {
         self.action(command).enabled
     }
 
+    /// 内核的 `actions` 表里有没有这个菜单命令(按别名查)。表里有条目的命令,能不能点
+    /// 由内核的状态决定——不管它最终由内核执行还是由宿主配合完成(拷贝、插入表格)。
+    pub fn has_action(&self, command: &str) -> bool {
+        self.actions.contains_key(action_name(command))
+    }
+
     /// 菜单命令当前是否可点。粘贴的启用态取决于系统剪贴板有没有内容(宿主提供),
     /// 而不是文档状态;其余看 [`action`](Self::action)。
     pub fn command_enabled(&self, command: &str, clipboard_has_content: bool) -> bool {
