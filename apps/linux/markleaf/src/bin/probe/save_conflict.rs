@@ -19,7 +19,7 @@ use markleaf::ui::window::AppWindow;
 
 use super::widgets::{
     click_dialog_response, click_file_chooser_response, find_active_editor, find_editor, js, open_message_dialog, select, status_of, step,
-    wait_file_chooser_closed, wait_message_dialogs_closed, with_file_chooser, with_message_dialog, with_replace_confirmation,
+    wait_file_chooser_closed, with_file_chooser, with_message_dialog, with_replace_confirmation,
 };
 use super::{Scratch, Session};
 
@@ -30,11 +30,16 @@ const EXTERNAL: &str = "别的程序改过的内容。\n";
 const STATE: &str = r#"(() => {
   const editor = document.querySelector('.ProseMirror');
   if (!editor) return { loaded: false };
+  const selection = window.getSelection();
   return {
     loaded: true,
     text: editor.textContent,
     bold: [...editor.querySelectorAll('strong, b')].map((node) => node.textContent),
     italic: [...editor.querySelectorAll('em, i')].map((node) => node.textContent),
+    // 此刻的选区与编辑器状态(失败时好分清「选区没落上」和「命令没生效」)。
+    selected: selection ? selection.toString() : '',
+    editable: editor.isContentEditable,
+    focused: document.activeElement === editor,
   };
 })()"#;
 
@@ -197,7 +202,13 @@ fn conflict_cancel(session: &Rc<Session>, context: Rc<Context>) {
     println!("[probe] 保存冲突场景:取消");
     make_conflict(session, context.clone(), move |session, dialog| {
         press(session, &dialog, "取消");
-        wait_message_dialogs_closed(session, 20, move |session| {
+        // 等冲突对话框自己关掉。不能等「没有任何对话框」:「文件已在外部修改」弹不弹,
+        // 取决于那次外部写入的文件系统事件什么时候到——
+        //   早到:保存之前就弹了,被冲突对话框取代,取消之后没有新框;
+        //   晚到:冲突对话框开着的时候到达,那一次检查被跳过,取消之后的下一次轮询才弹。
+        // 两种时序都是正常行为。弹出来的那个框不在这里回答:下一步的保存会取代它
+        //(「提示正开着时用户按了保存」那条路),基线保持不变,后面的步骤才有冲突可测。
+        wait_conflict_dialog_closed(session, 20, move |session| {
             step(session, 400, move |session| {
                 expect!(session, context.window.status_text() == "已取消保存，外部版本未被覆盖", "状态栏应说明保存已取消:{}", context.window.status_text());
                 expect!(session, std::fs::read_to_string(&context.document).ok().as_deref() == Some(EXTERNAL), "取消之后磁盘上应还是外部版本");
@@ -211,10 +222,26 @@ fn conflict_cancel(session: &Rc<Session>, context: Rc<Context>) {
     });
 }
 
+/// 等「检测到外部修改」的对话框关掉(别的对话框开不开不管)。
+fn wait_conflict_dialog_closed(session: &Rc<Session>, attempts: u32, next: impl FnOnce(&Rc<Session>) + 'static) {
+    if attempts == 0 {
+        session.fail("冲突对话框没有在限定时间内关闭");
+        return;
+    }
+    step(session, 150, move |session| {
+        if open_message_dialog("检测到外部修改").is_none() {
+            next(session);
+        } else {
+            wait_conflict_dialog_closed(session, attempts - 1, next);
+        }
+    });
+}
+
 /// 2. 重新加载:编辑器换成磁盘上的版本,文档干净。
 fn conflict_reload(session: &Rc<Session>, context: Rc<Context>) {
     println!("[probe] 保存冲突场景:重新加载");
     // 上一轮取消之后磁盘已是外部版本、编辑器里是自己的内容:直接保存就会再冲突。
+    // 如果「文件已在外部修改」此刻正开着(事件晚到,见上一步),保存会取代它。
     activate(&context.window, "save");
     with_message_dialog(session, "检测到外部修改", status_of(context.window.clone()), 40, move |session, dialog| {
         press(session, &dialog, "重新加载");
