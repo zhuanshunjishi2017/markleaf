@@ -99,6 +99,15 @@ pub const TAB_COMMANDS: &[&str] = &[
     "tabPrevious",
     "closeOtherTabs",
     "closeCurrentTab",
+    "switchToTab1",
+    "switchToTab2",
+    "switchToTab3",
+    "switchToTab4",
+    "switchToTab5",
+    "switchToTab6",
+    "switchToTab7",
+    "switchToTab8",
+    "switchToTab9",
     "copyActiveTabPath",
     "revealActiveTabInFinder",
     "shareActiveTab",
@@ -106,11 +115,27 @@ pub const TAB_COMMANDS: &[&str] = &[
     "revealActiveTabInWorkspace",
 ];
 
+/// 「切换到标签页 N」此刻可不可用:与真正切换时的判断([`tab_at_position`])是同一条,
+/// 菜单上可点就一定切得过去。
+fn numbered_tab_enabled(position: usize, state: &MenuState) -> bool {
+    tab_at_position(position, state.tab_count).is_some()
+}
+
 /// 标签命令的前提(与文档内容无关,只看标签数与路径)。不在 [`TAB_COMMANDS`] 里的命令恒可用。
 pub fn is_tab_command_enabled(command: &str, state: &MenuState) -> bool {
     match command {
         "tabNext" | "tabPrevious" | "closeOtherTabs" => state.tab_count > 1,
         "closeCurrentTab" => state.tab_count > 0,
+        // 切换到标签页 N:第 N 个标签存在才可用(取自 Windows)。
+        "switchToTab1" => numbered_tab_enabled(1, state),
+        "switchToTab2" => numbered_tab_enabled(2, state),
+        "switchToTab3" => numbered_tab_enabled(3, state),
+        "switchToTab4" => numbered_tab_enabled(4, state),
+        "switchToTab5" => numbered_tab_enabled(5, state),
+        "switchToTab6" => numbered_tab_enabled(6, state),
+        "switchToTab7" => numbered_tab_enabled(7, state),
+        "switchToTab8" => numbered_tab_enabled(8, state),
+        "switchToTab9" => numbered_tab_enabled(9, state),
         "copyActiveTabPath" | "revealActiveTabInFinder" | "shareActiveTab" => state.active_path.is_some(),
         // 复制的是编辑器当前内容(含未保存的修改):有活动标签且文档非空即可用。
         "copyActiveFileContents" => state.has_document && state.has_content,
@@ -120,6 +145,36 @@ pub fn is_tab_command_enabled(command: &str, state: &MenuState) -> bool {
         },
         _ => true,
     }
+}
+
+/// 「下一个 / 上一个标签」的目标序号:到头绕回另一头(与 Windows 的 SwitchToNext /
+/// SwitchToPreviousDocumentTab 同一个算式)。只有一个标签或没有标签时无处可去,返回 None
+/// (菜单上这两个命令本来就要两个以上标签才可点,这里只是兜底)。
+pub fn neighbor_tab(current: usize, tab_count: usize, backwards: bool) -> Option<usize> {
+    if tab_count < 2 || current >= tab_count {
+        return None;
+    }
+    if backwards {
+        // 0 的上一个绕到最后一个:usize 不能减到负数,先加一个 tab_count。
+        Some((current + tab_count - 1) % tab_count)
+    } else {
+        Some((current + 1) % tab_count)
+    }
+}
+
+/// 「切换到标签页 N」(Alt+N,取自 Windows)的目标序号。N 从 1 起;超出标签数时不动,
+/// 返回 None——与 Windows 的 Alt+N 只在标签存在时切换一致。
+pub fn tab_at_position(position: usize, tab_count: usize) -> Option<usize> {
+    if position == 0 || position > tab_count {
+        return None;
+    }
+    Some(position - 1)
+}
+
+/// 「视图 › 标签页管理」的父项:有标签,或者关掉的标签里还有可重新打开的(空窗口里
+/// 还能从这里「重新打开关闭的标签」)。与 macOS validateMenuItem 的 tabManagementParent 相同。
+pub fn is_tab_management_enabled(state: &MenuState) -> bool {
+    state.tab_count > 0 || state.has_closed_tabs
 }
 
 /// 「保存」:有文档、可编辑,且(有修改或还没有文件)。未命名的新文档即使不脏
@@ -193,6 +248,71 @@ mod tests {
             active_path: Some(PathBuf::from("/docs/a.md")),
             ..MenuState::default()
         }
+    }
+
+    #[test]
+    fn next_and_previous_tab_wrap_around() {
+        // 三个标签:下一个从最后一个绕回第一个,上一个从第一个绕到最后一个。
+        let count = 3;
+        assert_eq!(neighbor_tab(0, count, false), Some(1));
+        assert_eq!(neighbor_tab(1, count, false), Some(2));
+        assert_eq!(neighbor_tab(2, count, false), Some(0));
+        assert_eq!(neighbor_tab(0, count, true), Some(2));
+        assert_eq!(neighbor_tab(1, count, true), Some(0));
+        assert_eq!(neighbor_tab(2, count, true), Some(1));
+    }
+
+    #[test]
+    fn next_and_previous_tab_do_nothing_without_somewhere_to_go() {
+        // 没有标签、只有一个标签,或者当前序号已经越界(标签刚被关掉):不动。
+        assert_eq!(neighbor_tab(0, 0, false), None);
+        assert_eq!(neighbor_tab(0, 1, false), None);
+        assert_eq!(neighbor_tab(0, 1, true), None);
+        assert_eq!(neighbor_tab(5, 3, false), None);
+        assert_eq!(neighbor_tab(5, 3, true), None);
+    }
+
+    #[test]
+    fn a_numbered_tab_shortcut_only_reaches_existing_tabs() {
+        // Alt+1 是第一个标签;超出标签数的序号不动(与 Windows 一致)。
+        assert_eq!(tab_at_position(1, 3), Some(0));
+        assert_eq!(tab_at_position(3, 3), Some(2));
+        assert_eq!(tab_at_position(4, 3), None);
+        assert_eq!(tab_at_position(1, 0), None);
+        // 没有第 0 个标签。
+        assert_eq!(tab_at_position(0, 3), None);
+    }
+
+    #[test]
+    fn numbered_tab_commands_follow_the_tab_count() {
+        // 三个标签:Alt+1 到 Alt+3 可用,Alt+4 起置灰;与切换时的判断是同一条。
+        let mut state = document();
+        state.tab_count = 3;
+        for position in 1..=3 {
+            assert!(is_tab_command_enabled(&format!("switchToTab{position}"), &state));
+        }
+        for position in 4..=9 {
+            assert!(!is_tab_command_enabled(&format!("switchToTab{position}"), &state), "只有 3 个标签时 Alt+{position} 应置灰");
+        }
+        // 空窗口:全部置灰(标签命令不看有没有文档,只看标签数)。
+        state.tab_count = 0;
+        for position in 1..=9 {
+            assert!(!is_tab_command_enabled(&format!("switchToTab{position}"), &state));
+        }
+    }
+
+    #[test]
+    fn tab_management_opens_with_tabs_or_with_closed_tabs_to_reopen() {
+        let mut state = MenuState::default();
+        // 空窗口、没关过标签:置灰。
+        assert!(!is_tab_management_enabled(&state));
+        // 关过标签:可点(从这里重新打开)。
+        state.has_closed_tabs = true;
+        assert!(is_tab_management_enabled(&state));
+        // 有标签:可点,不管有没有关闭记录。
+        state.has_closed_tabs = false;
+        state.tab_count = 2;
+        assert!(is_tab_management_enabled(&state));
     }
 
     #[test]

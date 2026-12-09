@@ -102,6 +102,21 @@ pub fn default_table() -> ShortcutTable {
         ("toggleOrderedList", "<Control><Shift>bracketleft"),
         ("toggleTaskList", "<Control><Alt>t"),
         ("restoreClosedTab", "<Control><Shift>T"),
+        // 标签页:macOS 的 tabPrevious / tabNext 与 closeCurrentTab;Ctrl+W、Ctrl+Shift+Tab 与下面的
+        // Alt+1–9 取自 Windows(两端取并集)。「关闭其他标签」在 Windows 是 Ctrl+Shift+W,这个键
+        // 现在给了「关闭窗口」(见 ui::window::install_actions),归属待定,先不绑。
+        ("tabPrevious", "<Control><Shift>Tab"),
+        ("tabNext", "<Control>Tab"),
+        ("closeCurrentTab", "<Control>w"),
+        ("switchToTab1", "<Alt>1"),
+        ("switchToTab2", "<Alt>2"),
+        ("switchToTab3", "<Alt>3"),
+        ("switchToTab4", "<Alt>4"),
+        ("switchToTab5", "<Alt>5"),
+        ("switchToTab6", "<Alt>6"),
+        ("switchToTab7", "<Alt>7"),
+        ("switchToTab8", "<Alt>8"),
+        ("switchToTab9", "<Alt>9"),
         ("indentListItem", "<Control>bracketright"),
         ("outdentListItem", "<Control>bracketleft"),
         ("openFolder", "<Control><Shift>o"),
@@ -189,5 +204,74 @@ impl ShortcutTable {
     pub fn clear_accel(&mut self, command: &str) {
         self.bindings.retain(|(id, _)| id != command);
         self.custom.remove(command);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_default_table_has_no_internal_conflict() {
+        // default_table() 里每条绑定都 expect 不冲突;这里把整张表再过一遍,冲突时报出是谁和谁。
+        let table = default_table();
+        let bindings: Vec<(&str, &str)> = table.bindings().collect();
+        for (index, (command, accel)) in bindings.iter().enumerate() {
+            for (other, other_accel) in &bindings[..index] {
+                assert_ne!(accel, other_accel, "{command} 与 {other} 用了同一个键位 {accel}");
+            }
+        }
+    }
+
+    #[test]
+    fn tab_shortcuts_match_the_desktop_union() {
+        // macOS:上一个 / 下一个标签(Ctrl+Tab,代替 Cmd+Tab)与重新打开关闭的标签。
+        // Windows 多出来的:关闭当前标签、切换到标签页 1–9。两端取并集。
+        let table = default_table();
+        for (command, accel) in [
+            ("tabPrevious", "<Control><Shift>Tab"),
+            ("tabNext", "<Control>Tab"),
+            ("closeCurrentTab", "<Control>w"),
+            ("restoreClosedTab", "<Control><Shift>T"),
+            ("switchToTab1", "<Alt>1"),
+            ("switchToTab5", "<Alt>5"),
+            ("switchToTab9", "<Alt>9"),
+        ] {
+            assert_eq!(table.accel_for(command).as_deref(), Some(accel), "{command} 的键位应是 {accel}");
+        }
+    }
+
+    #[test]
+    fn close_other_tabs_has_no_default_shortcut_yet() {
+        // Windows 给它的是 Ctrl+Shift+W,那个键现在归「关闭窗口」;归属定下来之前不绑。
+        // 定下来之后改这条测试和 default_table()。
+        assert_eq!(default_table().accel_for("closeOtherTabs"), None);
+    }
+
+    #[test]
+    fn a_taken_accel_is_reported_as_a_conflict() {
+        let mut table = default_table();
+        // Ctrl+W 已经给了「关闭当前标签」:再绑给别人报冲突,原来的绑定不动。
+        let conflict = table.bind("toggleBold", "<Control>w").expect_err("Ctrl+W 已被占用");
+        assert_eq!(conflict.command, "closeCurrentTab");
+        assert_eq!(conflict.accel, "<Control>w");
+        assert_eq!(table.accel_for("toggleBold").as_deref(), Some("<Control>b"));
+        // 同一个命令重绑自己原来的键不算冲突。
+        assert!(table.bind("toggleBold", "<Control>b").is_ok());
+    }
+
+    #[test]
+    fn accels_are_normalized_before_they_are_compared() {
+        // 修饰键的顺序与大小写不固定,比较前先规范化:Control → Shift → Alt。
+        assert_eq!(resolve_accel("<Shift><Control>s"), Some(("<Control><Shift>s".to_string(), "s".to_string())));
+        assert_eq!(resolve_accel("<Alt><Control>1"), Some(("<Control><Alt>1".to_string(), "1".to_string())));
+        // 未知或重复的修饰键不接受。
+        assert_eq!(resolve_accel("<Super>s"), None);
+        assert_eq!(resolve_accel("<Control><Control>s"), None);
+        assert_eq!(resolve_accel("<Control>"), None);
+        // 规范化之后相同的两个键会冲突。
+        let mut table = ShortcutTable::default();
+        assert!(table.bind("a", "<Shift><Control>s").is_ok());
+        assert_eq!(table.bind("b", "<Control><Shift>s").unwrap_err().command, "a");
     }
 }

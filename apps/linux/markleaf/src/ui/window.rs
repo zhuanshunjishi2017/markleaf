@@ -2519,6 +2519,15 @@ impl AppWindow {
                     if let Some(source) = state.recovery_source.borrow_mut().take() {
                         source.remove();
                     }
+                    // 真的关掉了才记路径,供「重新打开关闭的标签」(最多留 20 个)。记在这里而不是
+                    // 发起关闭的地方:关闭被取消的标签不会走到这一步,不会留下打不开的记录。
+                    if let Some(path) = state.document.borrow().path.clone() {
+                        let mut closed = this.closed_tabs.borrow_mut();
+                        closed.push(path);
+                        if closed.len() > 20 {
+                            closed.remove(0);
+                        }
+                    }
                     this.tab_states
                         .borrow_mut()
                         .retain(|candidate| !Rc::ptr_eq(candidate, &state));
@@ -2703,7 +2712,7 @@ impl AppWindow {
         } else {
             gio::SimpleAction::new(&name, None)
         };
-        if menu_model::submenu_parent(command).is_none() {
+        if !menu_model::is_submenu_parent(command) {
             // 点条目激活动作:普通动作与有状态的动作都发 activate(接了处理函数,GIO 就不会
             // 自作主张去翻转状态)。处理一样——执行命令,状态由命令执行后的结果决定。
             let owned = command.to_string();
@@ -5000,15 +5009,36 @@ impl AppWindow {
     /// 关闭当前标签页:走 close_page 信号(脏文档触发确认链)。
     fn close_current_tab(self: &Rc<Self>) {
         let Some(state) = self.active_tab() else { return };
-        // 记下路径,供「重新打开关闭的标签」。
-        if let Some(path) = state.document.borrow().path.clone() {
-            let mut closed = self.closed_tabs.borrow_mut();
-            closed.push(path);
-            if closed.len() > 20 {
-                closed.remove(0);
-            }
-        }
         self.tabs.borrow().close_page(&state.page);
+    }
+
+    /// 关闭其他标签页(对齐 macOS closeOtherActiveTabs):活动标签留着,其余的各自走
+    /// close_page——有未保存修改的会逐个问「保存 / 不保存 / 取消」,取消的那一个就留着。
+    fn close_other_tabs(self: &Rc<Self>) {
+        let Some(active) = self.active_tab() else { return };
+        // 先把要关的页面收集出来:close_page 会触发 close-page 回调,回调里还要读
+        // tab_states,不能在借着的遍历里关。
+        let others: Vec<adw::TabPage> =
+            self.tab_states.borrow().iter().filter(|state| state.page != active.page).map(|state| state.page.clone()).collect();
+        for page in others {
+            self.tabs.borrow().close_page(&page);
+        }
+    }
+
+    /// 「下一个 / 上一个标签」(Ctrl+Tab / Ctrl+Shift+Tab):到头绕回另一头。
+    /// 只有一个标签时不动。按了之后焦点交给新的活动标签的编辑器。
+    fn select_neighbor_tab(self: &Rc<Self>, backwards: bool) {
+        let count = self.tabs.borrow().n_pages() as usize;
+        let current = self.active_tab_index();
+        let Some(next) = menu_policy::neighbor_tab(current, count, backwards) else { return };
+        self.select_tab(next);
+    }
+
+    /// 「切换到标签页 N」(Alt+1–9,取自 Windows):第 N 个标签存在才切过去。
+    fn select_tab_at_position(self: &Rc<Self>, position: usize) {
+        let count = self.tabs.borrow().n_pages() as usize;
+        let Some(index) = menu_policy::tab_at_position(position, count) else { return };
+        self.select_tab(index);
     }
 
     /// 重新打开最近关闭的标签:按记录的路径在新标签里打开。
@@ -5116,6 +5146,9 @@ impl AppWindow {
             "copyActiveFileContents" => self.copy_active_file_contents(),
             "renameActiveTab" => self.prompt_rename_active_tab(),
             "closeCurrentTab" => self.close_current_tab(),
+            "closeOtherTabs" => self.close_other_tabs(),
+            "tabNext" => self.select_neighbor_tab(false),
+            "tabPrevious" => self.select_neighbor_tab(true),
             "closeFolder" => self.close_workspace(),
             "save" => self.save_active_tab(),
             "saveAll" => self.save_all_tabs(),
@@ -5172,6 +5205,16 @@ impl AppWindow {
             "toggleStatusBar" => self.toggle_status_bar(),
             "toggleFocusMode" => self.toggle_minimal_mode(),
             "restoreClosedTab" => self.reopen_closed_tab(),
+            // 切换到标签页 N(Alt+N,取自 Windows):序号从 1 起,第 N 个标签存在才切过去。
+            "switchToTab1" => self.select_tab_at_position(1),
+            "switchToTab2" => self.select_tab_at_position(2),
+            "switchToTab3" => self.select_tab_at_position(3),
+            "switchToTab4" => self.select_tab_at_position(4),
+            "switchToTab5" => self.select_tab_at_position(5),
+            "switchToTab6" => self.select_tab_at_position(6),
+            "switchToTab7" => self.select_tab_at_position(7),
+            "switchToTab8" => self.select_tab_at_position(8),
+            "switchToTab9" => self.select_tab_at_position(9),
             "showThemeSettings" => self.show_style_settings_dialog(),
             "declareCodeLanguage" => self.prompt_code_language(),
             "editTableCaption" => self.prompt_caption("setTableCaption", self.tr_text("编辑表格标题")),

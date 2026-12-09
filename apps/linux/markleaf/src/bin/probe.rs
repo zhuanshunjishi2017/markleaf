@@ -127,6 +127,9 @@ mod mermaid_save;
 // 主菜单的置灰与勾选:随选区、剪贴板、有没有文档变化(菜单每次弹出按现状重建)。
 #[path = "probe/menu_state.rs"]
 mod menu_state;
+// 标签页命令:切换、关闭其他、重新打开(视图 › 标签页管理)。
+#[path = "probe/tabs.rs"]
+mod tabs;
 
 const DEADLINE_SECONDS: u64 = 120;
 
@@ -156,6 +159,7 @@ fn main() {
         ("lifecycle", menu_lifecycle::run),
         ("menu", menu::run),
         ("menu_state", menu_state::run),
+        ("tabs", tabs::run),
         ("state", state::run),
     ];
     let args: Vec<String> = std::env::args().skip(1).collect();

@@ -1,0 +1,288 @@
+// 场景 tabs:标签页命令与它们的效果(对齐 macOS 的「视图 › 标签页管理」与 Windows 的 Alt+N)。
+//   下一个 / 上一个标签到头绕回另一头;只有一个标签时不动;
+//   切换到标签页 N(Alt+N):第 N 个标签存在才切,越界不动;
+//   关闭其他标签:活动标签留着,其余的关掉;
+//   关掉的标签进「已关闭标签」,重新打开能回来;关闭被取消的标签不进记录。
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use adw::prelude::*;
+use gtk::gio;
+
+use markleaf::data::settings::AppSettings;
+use markleaf::editor::webview::build_context;
+use markleaf::ui::window::AppWindow;
+
+use super::widgets::{
+    activate_command, active_tab_index, find_active_editor, focus_editor, js, open_message_dialog, press_dialog_button, select, step, tab_count,
+};
+use super::{Scratch, Session};
+
+/// 活动标签的编辑器(场景里会开、关标签,每次都按当时的活动标签找)。
+fn active_webview(session: &Rc<Session>, window: &AppWindow) -> Option<Rc<webkit::WebView>> {
+    let found = find_active_editor(window.gtk_window()).map(Rc::new);
+    if found.is_none() {
+        session.fail("窗口里找不到活动标签的编辑器");
+    }
+    found
+}
+
+/// 编辑器里的正文(等文档载入用)。
+const TEXT: &str = "document.querySelector('.ProseMirror')?.textContent ?? ''";
+
+/// 等活动标签的编辑器里出现 `needle`(文档载入完成,焦点也能落上去),再继续。
+fn wait_text(session: &Rc<Session>, window: Rc<AppWindow>, needle: &'static str, attempts: u32, next: impl FnOnce(&Rc<Session>, Rc<AppWindow>) + 'static) {
+    if attempts == 0 {
+        session.fail(format!("活动标签里没有在限定时间内出现「{needle}」"));
+        return;
+    }
+    let Some(webview) = active_webview(session, &window) else { return };
+    js(session, webview, TEXT, move |session, value| {
+        if value.as_str().is_some_and(|text| text.contains(needle)) {
+            next(session, window);
+        } else {
+            step(session, 150, move |session| wait_text(session, window, needle, attempts - 1, next));
+        }
+    });
+}
+
+/// 点一条命令,稍等后断言活动标签的序号与标签数。
+fn expect_tabs(
+    session: &Rc<Session>,
+    window: Rc<AppWindow>,
+    what: &'static str,
+    command: &'static str,
+    index: usize,
+    count: usize,
+    next: impl FnOnce(&Rc<Session>, Rc<AppWindow>) + 'static,
+) {
+    activate_command(&window, command);
+    step(session, 400, move |session| {
+        let actual = (active_tab_index(&window), tab_count(&window));
+        if actual == (Some(index), count) {
+            next(session, window);
+        } else {
+            session.fail(format!("{what}:点「{command}」之后应在第 {index} 个标签、共 {count} 个,实际 {actual:?}"));
+        }
+    });
+}
+
+/// 第一步:三个标签,下一个 / 上一个绕回,Alt+N 与越界。
+fn switching(session: &Rc<Session>, window: Rc<AppWindow>) {
+    println!("[probe] 标签页:切换");
+    // 连开三个文档之后活动的是最后一个(第 2 个)。先明确切到第 0 个,后面每一步的断言
+    // 才有已知的起点。
+    expect_tabs(session, window.clone(), "切到第一个", "switchToTab1", 0, 3, |session, window| {
+        expect_tabs(session, window.clone(), "下一个", "tabNext", 1, 3, |session, window| {
+            expect_tabs(session, window.clone(), "再到下一个", "tabNext", 2, 3, |session, window| {
+                // 最后一个的下一个绕回第一个。
+                expect_tabs(session, window.clone(), "绕回", "tabNext", 0, 3, |session, window| {
+                    // 第一个的上一个是最后一个。
+                    expect_tabs(session, window.clone(), "反向绕回", "tabPrevious", 2, 3, |session, window| {
+                        expect_tabs(session, window.clone(), "上一个", "tabPrevious", 1, 3, |session, window| {
+                            // Alt+3:第三个标签;Alt+1:第一个。
+                            expect_tabs(session, window.clone(), "Alt+3", "switchToTab3", 2, 3, |session, window| {
+                                expect_tabs(session, window.clone(), "Alt+1", "switchToTab1", 0, 3, |session, window| {
+                                    // 没有第 9 个标签:不动。
+                                    expect_tabs(session, window, "Alt+9 越界", "switchToTab9", 0, 3, closing_others);
+                                });
+                            });
+                        });
+                    });
+                });
+            });
+        });
+    });
+}
+
+/// 第二步:关闭其他标签,活动的留着,其余的关掉;之后只剩一个标签,切换类的命令不动。
+fn closing_others(session: &Rc<Session>, window: Rc<AppWindow>) {
+    println!("[probe] 标签页:关闭其他");
+    // 先切到第二个标签,让它成为留下来的那个。
+    expect_tabs(session, window.clone(), "切到第二个", "switchToTab2", 1, 3, |session, window| {
+        activate_command(&window, "closeOtherTabs");
+        step(session, 800, move |session| {
+            let paths = window.tab_paths();
+            expect!(session, tab_count(&window) == 1, "关闭其他之后应只剩一个标签,实际 {}:{}", tab_count(&window), paths.join(", "));
+            expect!(session, paths.len() == 1 && paths[0].ends_with("doc2.md"), "留下的应是活动的第二个标签:{paths:?}");
+            println!("[probe] 关闭其他之后只剩活动的标签:{}", paths[0]);
+            // 只有一个标签:下一个 / 上一个不动,关闭其他也不动。
+            expect_tabs(session, window.clone(), "单标签的下一个", "tabNext", 0, 1, |session, window| {
+                expect_tabs(session, window.clone(), "单标签的上一个", "tabPrevious", 0, 1, |session, window| {
+                    expect_tabs(session, window, "单标签的关闭其他", "closeOtherTabs", 0, 1, reopening);
+                });
+            });
+        });
+    });
+}
+
+/// 第三步:重新打开关闭的标签,刚才被关掉的两个能回来(后关的先开)。
+fn reopening(session: &Rc<Session>, window: Rc<AppWindow>) {
+    println!("[probe] 标签页:重新打开关闭的标签");
+    // 关闭其他时两个标签被关:doc1 与 doc3。关掉的顺序是标签的顺序,记录是 doc1、doc3,
+    // 重新打开从最后一条取起。
+    expect_after_reopen(session, window.clone(), "doc3.md", 2, |session, window| {
+        expect_after_reopen(session, window, "doc1.md", 3, cancelled_close);
+    });
+}
+
+/// 重新打开一个标签,断言活动标签的路径以 `file_name` 结尾、标签数是 `count`。
+fn expect_after_reopen(
+    session: &Rc<Session>,
+    window: Rc<AppWindow>,
+    file_name: &'static str,
+    count: usize,
+    next: impl FnOnce(&Rc<Session>, Rc<AppWindow>) + 'static,
+) {
+    activate_command(&window, "restoreClosedTab");
+    step(session, 800, move |session| {
+        let paths = window.tab_paths();
+        let active = active_tab_index(&window).and_then(|index| paths.get(index));
+        if tab_count(&window) == count && active.is_some_and(|path| path.ends_with(file_name)) {
+            println!("[probe] 重新打开了 {file_name},共 {count} 个标签");
+            next(session, window);
+        } else {
+            session.fail(format!("重新打开的应是 {file_name}(共 {count} 个标签),实际 {paths:?}"));
+        }
+    });
+}
+
+/// 第四步:关闭被取消的标签不进「已关闭标签」。
+/// 弄脏一个标签,发起关闭后点取消;再关掉另一个(没改过,不问)。之后重新打开的应是真关掉的那个,
+/// 被取消的那个还开着、不该再开一份。
+fn cancelled_close(session: &Rc<Session>, window: Rc<AppWindow>) {
+    println!("[probe] 标签页:取消关闭的标签不进已关闭记录");
+    // 现在三个标签:doc2(第 0 个)、doc3、doc1。活动的是 doc1。先把 doc3 关掉,腾出干净的场面
+    // (它没改过,直接关)。
+    expect_tabs(session, window.clone(), "切到 doc3", "switchToTab2", 1, 3, |session, window| {
+        activate_command(&window, "closeCurrentTab");
+        step(session, 800, move |session| {
+            let paths = window.tab_paths();
+            expect!(session, paths.len() == 2 && paths.iter().all(|path| !path.ends_with("doc3.md")), "关掉 doc3 之后应剩两个标签:{paths:?}");
+            // 弄脏活动的标签 doc1:选中「第 1 个文档」加粗(选区要先等编辑器拿到焦点,
+            // select 自己会做)。
+            let Some(webview) = active_webview(session, &window) else { return };
+            select(session, webview, "第 1 个文档", 0, 4, move |session| {
+                activate_command(&window, "toggleBold");
+                step(session, 600, move |session| {
+                    // 发起关闭:文档有了未保存的修改,弹确认框。点取消。
+                    activate_command(&window, "closeCurrentTab");
+                    step(session, 500, move |session| {
+                        let Some(dialog) = open_message_dialog("是否保存对“doc1.md”的修改？") else {
+                            session.fail(format!("弄脏的文档关闭时应弹确认框;开着的:{:?}", super::widgets::message_dialog_headings()));
+                            return;
+                        };
+                        press_dialog_button(session, &dialog, "取消");
+                        step(session, 800, move |session| {
+                            let paths = window.tab_paths();
+                            expect!(session, paths.len() == 2, "取消之后两个标签都应还在:{paths:?}");
+                            expect!(session, paths.iter().any(|path| path.ends_with("doc1.md")), "取消的标签应还开着:{paths:?}");
+                            // 关掉另一个没改过的标签 doc2(切过去再关)。
+                            expect_tabs(session, window.clone(), "切到 doc2", "switchToTab1", 0, 2, |session, window| {
+                                activate_command(&window, "closeCurrentTab");
+                                step(session, 800, move |session| {
+                                    // doc2 没改过,直接关掉;只剩被取消的 doc1。
+                                    let paths = window.tab_paths();
+                                    expect!(session, paths.len() == 1 && paths[0].ends_with("doc1.md"), "关掉 doc2 之后应只剩 doc1:{paths:?}");
+                                    // 重新打开:记录里只有 doc2。要是被取消的 doc1 也进了记录,
+                                    // 这里会再开一份 doc1。
+                                    activate_command(&window, "restoreClosedTab");
+                                    step(session, 800, move |session| {
+                                        let paths = window.tab_paths();
+                                        let doc1 = paths.iter().filter(|path| path.ends_with("doc1.md")).count();
+                                        expect!(
+                                            session,
+                                            paths.len() == 2 && paths.iter().any(|path| path.ends_with("doc2.md")) && doc1 == 1,
+                                            "重新打开的应是真关掉的 doc2,被取消的 doc1 不该再开一份:{paths:?}"
+                                        );
+                                        println!("[probe] 取消关闭的标签没有被记成已关闭");
+                                        discard_and_finish(session, window);
+                                    });
+                                });
+                            });
+                        });
+                    });
+                });
+            });
+        });
+    });
+}
+
+/// 收尾:把弄脏的标签按「不保存」关掉,窗口空了就结束(不留下未保存的修改)。
+fn discard_and_finish(session: &Rc<Session>, window: Rc<AppWindow>) {
+    // 重新打开后活动的是 doc2;切回 doc1 再关。
+    expect_tabs(session, window.clone(), "切回 doc1", "switchToTab1", 0, 2, |session, window| {
+        activate_command(&window, "closeCurrentTab");
+        step(session, 500, move |session| {
+            let Some(dialog) = open_message_dialog("是否保存对“doc1.md”的修改？") else {
+                session.fail(format!("收尾时弄脏的文档应弹确认框;开着的:{:?}", super::widgets::message_dialog_headings()));
+                return;
+            };
+            press_dialog_button(session, &dialog, "不保存");
+            step(session, 800, move |session| {
+                expect!(session, tab_count(&window) == 1, "不保存并关闭之后应剩一个标签:{:?}", window.tab_paths());
+                activate_command(&window, "closeCurrentTab");
+                step(session, 800, move |session| {
+                    expect!(session, tab_count(&window) == 0, "最后一个标签也应关掉:{:?}", window.tab_paths());
+                    println!("[probe] 标签页的切换、关闭与重新打开都按标签数行事");
+                    session.finish(Ok(()));
+                });
+            });
+        });
+    });
+}
+
+pub fn run(session: &Rc<Session>) {
+    let _ = adw::init();
+    markleaf::export::styles::init(&[markleaf::app::styles_root()]);
+    // 界面语言定死,对话框标题才有确定的名字。
+    markleaf::l10n::set_language("zh-Hans");
+    let root = markleaf::app::editor_resources_root();
+    if !root.join("index.html").is_file() {
+        session.fail(format!("缺 {}/index.html", root.display()));
+        return;
+    }
+    let scratch = Scratch::new("tabs");
+    let docs: Vec<std::path::PathBuf> = (1..=3)
+        .map(|index| {
+            let path = scratch.path().join(format!("doc{index}.md"));
+            // 每份文档的正文各不相同,等载入时好认。
+            let _ = std::fs::write(&path, format!("第 {index} 个文档,正文只有一个段落。\n\n第二段是凑数的。\n"));
+            path
+        })
+        .collect();
+    if docs.iter().any(|path| !path.is_file()) {
+        session.fail("写测试文档失败");
+        return;
+    }
+    std::mem::forget(scratch);
+
+    let context = build_context(&root);
+    let app = adw::Application::builder()
+        .application_id("com.markleaf.probe.tabs")
+        .flags(gio::ApplicationFlags::NON_UNIQUE)
+        .build();
+    if let Err(error) = app.register(None::<&gio::Cancellable>) {
+        session.fail(format!("应用注册失败:{error}"));
+        return;
+    }
+    let settings = Rc::new(RefCell::new(AppSettings::default()));
+    settings.borrow_mut().display_language = "zh-Hans".to_string();
+    let windows = Rc::new(RefCell::new(Vec::new()));
+    let window = AppWindow::new(&app, &context, settings, windows.clone());
+    for path in &docs {
+        window.open_document_in_tab(path);
+    }
+    window.present();
+    windows.borrow_mut().push(window.clone());
+    std::mem::forget(windows);
+
+    step(session, 1500, move |session| {
+        expect!(session, tab_count(&window) == 3, "应打开三个标签:{:?}", window.tab_paths());
+        wait_text(session, window, "第 3 个文档", 40, |session, window| {
+            // 连开三个标签之后焦点在标签栏上;交给编辑器,后面的选区操作才有着落。
+            let Some(webview) = active_webview(session, &window) else { return };
+            focus_editor(session, webview, move |session| switching(session, window));
+        });
+    });
+}

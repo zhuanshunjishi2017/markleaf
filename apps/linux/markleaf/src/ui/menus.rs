@@ -269,6 +269,15 @@ pub fn main_menu_model(
     command_item(&view, lang, "源码模式", "sourceMode", accel);
     command_item(&view, lang, "显示侧栏", "toggleSidebar", accel);
     command_item(&view, lang, "只读模式", "toggleReadOnlyMode", accel);
+    // 「标签页管理」:对齐 macOS 的同名子菜单。逐标签的列表不在这里——它在标签栏的
+    // 「所有标签」按钮里(与 macOS 的溢出按钮同一个位置),主菜单里再放一份只会变长。
+    let tab_management = gio::Menu::new();
+    command_item(&tab_management, lang, "上一个标签", "tabPrevious", accel);
+    command_item(&tab_management, lang, "下一个标签", "tabNext", accel);
+    command_item(&tab_management, lang, "关闭当前标签页", "closeCurrentTab", accel);
+    command_item(&tab_management, lang, "关闭其他标签", "closeOtherTabs", accel);
+    command_item(&tab_management, lang, "重新打开关闭的标签", "restoreClosedTab", accel);
+    submenu(&view, lang, "标签页管理", "tabManagementParent", &tab_management);
     let view_zoom = section(&view);
     command_item(&view_zoom, lang, "放大", "zoomIn", accel);
     command_item(&view_zoom, lang, "缩小", "zoomOut", accel);
@@ -685,11 +694,33 @@ mod tests {
     }
 
     #[test]
+    fn tab_management_menu_matches_the_desktop_tree() {
+        // 对齐 macOS「视图 › 标签页管理」:上一个 / 下一个标签、关闭当前标签页、关闭其他标签、
+        // 重新打开关闭的标签。逐标签的列表在标签栏的「所有标签」按钮里,不在这里。
+        let found = listed_under("视图 › 标签页管理");
+        let listed: Vec<(&str, &str)> = found.iter().map(|(path, action)| (path.as_str(), action.as_str())).collect();
+        assert_eq!(
+            listed,
+            [
+                ("视图 › 标签页管理 › 上一个标签", "win.menu-tabPrevious"),
+                ("视图 › 标签页管理 › 下一个标签", "win.menu-tabNext"),
+                ("视图 › 标签页管理 › 关闭当前标签页", "win.menu-closeCurrentTab"),
+                ("视图 › 标签页管理 › 关闭其他标签", "win.menu-closeOtherTabs"),
+                ("视图 › 标签页管理 › 重新打开关闭的标签", "win.menu-restoreClosedTab"),
+            ]
+        );
+    }
+
+    #[test]
     fn submenu_parents_are_registered_with_their_items() {
         // 父项的动作 `win.menu-<x>Parent` 与子项一起登记:条目指向的动作不存在时,GTK 不显示该条目。
         let menu = main_menu_model("zh-Hans", &[], &[], false, &|_| None);
         let commands = model_commands(menu.upcast_ref::<gio::MenuModel>());
-        for (parent, _) in crate::ui::menu_model::SUBMENU_PARENTS {
+        let parents = crate::ui::menu_model::SUBMENU_PARENTS
+            .iter()
+            .map(|(parent, _)| *parent)
+            .chain(crate::ui::menu_model::RULED_SUBMENU_PARENTS.iter().copied());
+        for parent in parents {
             assert!(commands.iter().any(|command| command == parent), "子菜单父项 {parent} 没有登记动作");
         }
     }
@@ -727,7 +758,7 @@ mod tests {
                 ));
                 let known = kernel.has_action(command)
                     || matches!(crate::bridge::command_router::route(command), crate::bridge::command_router::CommandRoute::Host(_))
-                    || crate::ui::menu_model::submenu_parent(command).is_some();
+                    || crate::ui::menu_model::is_submenu_parent(command);
                 assert!(known, "菜单里的 {command} 既不是宿主命令,不在内核表里,也不是子菜单父项");
             } else {
                 assert!(dedicated.contains(&name), "菜单里的 {name} 不是已知的专用动作");

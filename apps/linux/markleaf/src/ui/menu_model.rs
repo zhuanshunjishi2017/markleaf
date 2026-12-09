@@ -86,7 +86,17 @@ pub const SUBMENU_PARENTS: &[(&str, &str)] = &[
     ("imageParent", "saveImageAs"),
 ];
 
-/// 父项的可点性所取的代表命令;`command` 不是子菜单父项时返回 None。
+/// 不跟某一个代表命令、而是有专门规则的子菜单父项(规则见 [`availability`]):
+/// 「标签页管理」里的「重新打开关闭的标签」在没有标签时也能用,所以父项的可点性不是
+/// 组里某一条命令能代表的。
+pub const RULED_SUBMENU_PARENTS: &[&str] = &["tabManagementParent"];
+
+/// 命令是不是子菜单的父项(两种都算):父项的动作不接处理,点它只是展开子菜单。
+pub fn is_submenu_parent(command: &str) -> bool {
+    submenu_parent(command).is_some() || RULED_SUBMENU_PARENTS.contains(&command)
+}
+
+/// 父项的可点性所取的代表命令;`command` 不是「跟代表命令」的父项时返回 None。
 pub fn submenu_parent(command: &str) -> Option<&'static str> {
     SUBMENU_PARENTS.iter().find(|(parent, _)| *parent == command).map(|(_, representative)| *representative)
 }
@@ -128,6 +138,12 @@ pub fn availability(command: &str, context: &MenuContext<'_>) -> bool {
     if let Some(representative) = submenu_parent(command) {
         return availability(representative, context);
     }
+    // 「标签页管理」的父项不跟某一个代表命令:里面的「重新打开关闭的标签」在没有标签时
+    // 也能用,所以有标签或有关闭记录就可点(与 macOS 相同)。
+    if command == "tabManagementParent" {
+        return menu_policy::is_tab_management_enabled(context.state);
+    }
+    // 往后加有专门规则的父项时,在 RULED_SUBMENU_PARENTS 里登记,并在上面接上规则。
     if let Some(kernel) = context.kernel.filter(|_| context.state.has_document) {
         if kernel.has_action(command) {
             return kernel.command_enabled(command, context.host.clipboard_has_content);
@@ -243,6 +259,60 @@ mod tests {
         assert!(!availability("formatPainterApply", &context));
         let armed = kernel_with(serde_json::json!({ "formatPainterApply": { "enabled": true, "checked": false } }));
         assert!(availability("formatPainterApply", &menu_context(&state, Some(&armed))));
+    }
+
+    #[test]
+    fn tab_commands_follow_the_tab_count() {
+        let kernel = kernel();
+        // 只有一个标签:上一个 / 下一个 / 关闭其他没有可去、可关的地方,置灰;关闭当前标签可点。
+        let single = open_document();
+        let context = menu_context(&single, Some(&kernel));
+        for disabled in ["tabPrevious", "tabNext", "closeOtherTabs"] {
+            assert!(!availability(disabled, &context), "{disabled} 只有一个标签时应置灰");
+        }
+        assert!(availability("closeCurrentTab", &context));
+        // Alt+1 指向仅有的那个标签,可点;Alt+2 起没有对应的标签。
+        assert!(availability("switchToTab1", &context));
+        assert!(!availability("switchToTab2", &context));
+        assert!(!availability("switchToTab9", &context));
+
+        // 三个标签:切换类的全部可点,Alt+1–3 可点、Alt+4 起置灰。
+        let mut three = open_document();
+        three.tab_count = 3;
+        let context = menu_context(&three, Some(&kernel));
+        for enabled in ["tabPrevious", "tabNext", "closeOtherTabs", "closeCurrentTab", "switchToTab1", "switchToTab2", "switchToTab3"] {
+            assert!(availability(enabled, &context), "{enabled} 有三个标签时应可点");
+        }
+        for disabled in ["switchToTab4", "switchToTab5", "switchToTab6", "switchToTab7", "switchToTab8", "switchToTab9"] {
+            assert!(!availability(disabled, &context), "{disabled} 只有三个标签时应置灰");
+        }
+
+        // 空窗口:标签命令全部置灰。
+        let empty = MenuState::default();
+        let context = menu_context(&empty, None);
+        for disabled in [
+            "tabPrevious",
+            "tabNext",
+            "closeOtherTabs",
+            "closeCurrentTab",
+            "switchToTab1",
+            "switchToTab9",
+        ] {
+            assert!(!availability(disabled, &context), "{disabled} 在空窗口里应置灰");
+        }
+    }
+
+    #[test]
+    fn tab_management_opens_while_there_is_something_to_switch_to_or_reopen() {
+        let kernel = kernel();
+        // 有标签:可点。
+        assert!(availability("tabManagementParent", &menu_context(&open_document(), Some(&kernel))));
+        // 空窗口、没有关闭记录:置灰。
+        let mut empty = MenuState::default();
+        assert!(!availability("tabManagementParent", &menu_context(&empty, None)));
+        // 空窗口、但关过的标签还能重新打开:可点(与 macOS 相同)。
+        empty.has_closed_tabs = true;
+        assert!(availability("tabManagementParent", &menu_context(&empty, None)));
     }
 
     #[test]

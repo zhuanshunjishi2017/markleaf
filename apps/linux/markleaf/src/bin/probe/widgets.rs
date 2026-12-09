@@ -845,6 +845,23 @@ pub fn status_of(window: Rc<AppWindow>) -> impl Fn() -> String + 'static {
     move || window.status_text()
 }
 
+/// 窗口里的标签视图。
+fn tab_view(window: &AppWindow) -> Option<adw::TabView> {
+    find_of_type(window.gtk_window(), adw::TabView::static_type()).and_then(|widget| widget.downcast::<adw::TabView>().ok())
+}
+
+/// 标签总数。
+pub fn tab_count(window: &AppWindow) -> usize {
+    tab_view(window).map(|view| view.n_pages() as usize).unwrap_or(0)
+}
+
+/// 活动标签的序号(从 0 起);没有标签时为 None。
+pub fn active_tab_index(window: &AppWindow) -> Option<usize> {
+    let view = tab_view(window)?;
+    let selected = view.selected_page()?;
+    (0..view.n_pages()).find(|index| view.nth_page(*index) == selected).map(|index| index as usize)
+}
+
 /// 活动标签的标题。
 pub fn tab_title(window: &AppWindow) -> String {
     find_of_type(window.gtk_window(), adw::TabView::static_type())
