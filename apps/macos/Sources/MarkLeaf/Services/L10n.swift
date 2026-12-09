@@ -983,6 +983,9 @@ enum L10n {
         "在当前窗口的新标签页中打开": "現在のウィンドウの新しいタブで開く",
         "在当前标签页中打开": "現在のタブで開く",
         "工作区文件打开方式": "ワークスペースのファイルを開く方法",
+        // —— 主菜单的表格/图片子菜单:带省略号的条目(会打开对话框) ——
+        "编辑表格标题…": "表のタイトルを編集…",
+        "编辑图片标题…": "画像のタイトルを編集…",
     ]
 
     // MARK: - 繁体中文
@@ -1916,6 +1919,14 @@ enum L10n {
         "页码（居中）": "頁碼（置中）",
         "页码（右对齐）": "頁碼（靠右對齊）",
         "页码/总页数（居中）": "頁碼/總頁數（置中）",
+        // —— 补 1.7.5 漏掉的不安全强调对话框(按钮早有译文,标题与正文漏了) ——
+        "Markdown 粗体标记可能不安全": "Markdown 粗體標記可能不安全",
+        "Markdown 斜体标记可能不安全": "Markdown 斜體標記可能不安全",
+        "这段粗体标记可能与相邻字符连在一起。请选择保留 Markdown 字面量，或转换为 HTML 标签。": "這段粗體標記可能與相鄰字元連在一起。請選擇保留 Markdown 字面量，或轉換為 HTML 標籤。",
+        "这段斜体标记可能与相邻字符连在一起。请选择保留 Markdown 字面量，或转换为 HTML 标签。": "這段斜體標記可能與相鄰字元連在一起。請選擇保留 Markdown 字面量，或轉換為 HTML 標籤。",
+        // —— 主菜单的表格/图片子菜单:带省略号的条目(会打开对话框) ——
+        "编辑表格标题…": "編輯表格標題…",
+        "编辑图片标题…": "編輯圖片標題…",
     ]
 
     // MARK: - English
@@ -2837,5 +2848,13 @@ enum L10n {
         "页码（居中）": "Page Number (Center)",
         "页码（右对齐）": "Page Number (Right)",
         "页码/总页数（居中）": "Page Number / Total Pages (Center)",
+        // Unsafe-emphasis dialog: the buttons were translated, the title and message were not.
+        "Markdown 粗体标记可能不安全": "Markdown Bold Marker May Be Unsafe",
+        "Markdown 斜体标记可能不安全": "Markdown Italic Marker May Be Unsafe",
+        "这段粗体标记可能与相邻字符连在一起。请选择保留 Markdown 字面量，或转换为 HTML 标签。": "This bold marker may join the adjacent characters. Keep the Markdown literal, or convert it to an HTML tag.",
+        "这段斜体标记可能与相邻字符连在一起。请选择保留 Markdown 字面量，或转换为 HTML 标签。": "This italic marker may join the adjacent characters. Keep the Markdown literal, or convert it to an HTML tag.",
+        // Table and image submenus of the Format menu: these entries open a dialog.
+        "编辑表格标题…": "Edit Table Caption…",
+        "编辑图片标题…": "Edit Image Caption…",
     ]
 }

@@ -243,10 +243,12 @@ final class NativeMenuBuilder {
         return menu
     }
 
+    // 条目的键与右键菜单相同（在上方添加行、删除当前行……），译文才查得到；改了这里要同步
+    // EditorSession+ContextMenu.swift 与 L10n 表。
     private func tableEditingMenu() -> NSMenu {
         let menu = NSMenu()
-        for (title, command) in [("编辑标题…", "editTableCaption"), ("上方插入行", "addRowBefore"), ("下方插入行", "addRowAfter"), ("删除行", "deleteRow"),
-                                  ("左侧插入列", "addColumnBefore"), ("右侧插入列", "addColumnAfter"), ("删除列", "deleteColumn"),
+        for (title, command) in [("编辑表格标题…", "editTableCaption"), ("在上方添加行", "addRowBefore"), ("在下方添加行", "addRowAfter"), ("删除当前行", "deleteRow"),
+                                  ("在左侧添加列", "addColumnBefore"), ("在右侧添加列", "addColumnAfter"), ("删除当前列", "deleteColumn"),
                                   ("左对齐", "alignTableLeft"), ("居中对齐", "alignTableCenter"), ("右对齐", "alignTableRight"), ("删除表格", "deleteTable")] {
             menu.addItem(commandItem(L10n.t(title), command))
         }
@@ -255,9 +257,9 @@ final class NativeMenuBuilder {
 
     private func imageEditingMenu() -> NSMenu {
         let menu = NSMenu()
-        for (title, command) in [("更换图片…", "changeImage"), ("编辑标题…", "editImageCaption"),
+        for (title, command) in [("更换图片…", "changeImage"), ("编辑图片标题…", "editImageCaption"),
                                   ("50%", "resizeImage50"), ("75%", "resizeImage75"), ("90%", "resizeImage90"), ("100%", "resizeImage100"),
-                                  ("顺时针旋转90°", "rotateImage"), ("将图片另存为…", "saveImageAs")] {
+                                  ("顺时针旋转图片", "rotateImage"), ("将图片另存为…", "saveImageAs")] {
             menu.addItem(commandItem(L10n.t(title), command))
         }
         return menu

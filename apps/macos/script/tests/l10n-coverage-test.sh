@@ -30,12 +30,24 @@ tables = {
     "ja": table("japaneseTable"),
 }
 
+# Keys that reach L10n through a variable cannot be seen by the call-site pattern above:
+#   - ("标题", "command") tuples iterated with commandItem(L10n.t(title), command)
+#   - titleKey: "…" / messageKey: "…" (UnsafeEmphasisPolicy, ShortcutCatalog)
+# Both are collected here; the call sites must stay in one of these shapes.
+STRING = r'"((?:[^"\\]|\\.)*)"'
+COMMAND = r'"[A-Za-z][A-Za-z0-9]*"'
+
 keys: set[str] = set()
 for path in root.rglob("*.swift"):
     if path.name == "L10n.swift":
         continue
     text = path.read_text(encoding="utf-8")
-    keys |= set(re.findall(r'L10n\.(?:t|f|translate)\("((?:[^"\\]|\\.)*)"', text))
+    keys |= set(re.findall(r'L10n\.(?:t|f|translate)\(' + STRING, text))
+    for title in re.findall(r'\(\s*' + STRING + r'\s*,\s*' + COMMAND + r'\s*\)', text):
+        # Only natural-language titles count: format strings such as ("%@ 张图片", "x") included.
+        if re.search(r"[^\x00-\x7f]", title):
+            keys.add(title)
+    keys |= set(re.findall(r'\b(?:titleKey|messageKey)\s*:\s*' + STRING, text))
 
 failures = []
 for language, translations in tables.items():
