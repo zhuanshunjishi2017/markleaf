@@ -23,7 +23,7 @@ pub const ENTRIES: &[(&str, &str, &str, &str)] = &[
     ("复制图片失败：%@", "複製圖片失敗：%@", "Failed to copy image: %@", "画像のコピーに失敗しました：%@"),
     ("导出失败：%@", "匯出失敗：%@", "Export failed: %@", "書き出しに失敗しました：%@"),
     ("导出超时", "匯出逾時", "Export timed out", "書き出しがタイムアウトしました"),
-    ("导出选区为 HTML…", "匯出選取範圍為 HTML…", "Export Selection as HTML…", "選択範囲を HTML で書き出す…"),
+    ("导出的图片数据无效。", "匯出的圖片資料無效。", "The exported image data is invalid.", "書き出した画像データが無効です。"),
     ("尚未加载编辑器状态", "尚未載入編輯器狀態", "Editor status not loaded yet", "エディタの状態はまだ読み込まれていません"),
     ("已保存 %@", "已儲存 %@", "Saved %@", "%@ を保存しました"),
     ("已关闭只读模式", "已關閉唯讀模式", "Read-only mode off", "読み取り専用モードをオフ"),

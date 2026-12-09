@@ -84,7 +84,6 @@ pub fn main_menu_model(
     let file_export = section(&file);
     // 「导出…」打开导出窗口(PDF / HTML / 长图),对齐 macOS;不再按格式分菜单项。
     file_export.append(Some(&label(lang, "导出…")), Some("win.export"));
-    file_export.append(Some(&label(lang, "导出选区为 HTML…")), Some("win.command::exportSelection"));
     file_export.append(Some(&label(lang, "打印…")), Some("win.print"));
 
     let file_workspace = section(&file);
@@ -118,6 +117,13 @@ pub fn main_menu_model(
     let edit_clip = section(&edit);
     command_item(&edit_clip, lang, "剪切", "cut");
     command_item(&edit_clip, lang, "拷贝", "copy");
+    // 「复制为 › 纯文本 / Markdown / HTML」:对齐 macOS 的同名子菜单。HTML 那一项把选区的
+    // HTML 源码作为纯文本复制(Windows 的「复制 HTML 源码」)。
+    let copy_as = gio::Menu::new();
+    command_item(&copy_as, lang, "纯文本", "copyPlain");
+    command_item(&copy_as, lang, "Markdown", "copyMarkdown");
+    command_item(&copy_as, lang, "HTML", "copyHtml");
+    edit_clip.append_submenu(Some(&label(lang, "复制为")), &copy_as);
     command_item(&edit_clip, lang, "粘贴", "paste");
     command_item(&edit_clip, lang, "粘贴为纯文本", "pastePlainText");
     let edit_find = section(&edit);
@@ -217,4 +223,103 @@ pub fn context_menu_model(lang: &str) -> gio::Menu {
         menu.append(Some(&label(lang, key)), Some(&format!("win.ctx-command::{command}")));
     }
     menu
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // 遍历菜单模型要 gio 的扩展 trait(MenuModelExt);整个 prelude 带进来。
+    use gtk::gio::prelude::*;
+
+    /// 菜单里每个条目的标签与完整动作(`win.command::copyHtml` 这样);有子菜单的条目往下递归,
+    /// 路径用「 › » 连起来。标签与动作都是条目的属性:带参数的动作在模型里拆成
+    /// `action`(`win.command`)与 `target`(`copyHtml`)两个属性,这里拼回去。
+    ///
+    /// 分段(append_section)在模型里是一个没有标签的条目,带一个 `section` 链接;它的条目在
+    /// 界面上与上一段同级显示,所以进到分段里递归时路径前缀不变。
+    fn entries(menu: &gio::MenuModel, prefix: &str, out: &mut Vec<(String, String)>) {
+        let text = |index: i32, attribute: &str| {
+            menu.item_attribute_value(index, attribute, None).and_then(|value| value.get::<String>()).unwrap_or_default()
+        };
+        for index in 0..menu.n_items() {
+            let label = text(index, "label");
+            let Some(section) = menu.item_link(index, "section") else {
+                // 没有标签、也不是分段的条目(占位、分隔线)不算条目。
+                if label.is_empty() {
+                    continue;
+                }
+                let path = if prefix.is_empty() { label } else { format!("{prefix} › {label}") };
+                match menu.item_link(index, "submenu") {
+                    Some(submenu) => entries(&submenu, &path, out),
+                    None => {
+                        let action = text(index, "action");
+                        let target = text(index, "target");
+                        let detailed = if target.is_empty() { action } else { format!("{action}::{target}") };
+                        out.push((path, detailed));
+                    }
+                }
+                continue;
+            };
+            entries(&section, prefix, out);
+        }
+    }
+
+    fn main_entries(lang: &str) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        let menu = main_menu_model(lang, &[], &[], false);
+        entries(menu.upcast_ref::<gio::MenuModel>(), "", &mut out);
+        out
+    }
+
+    #[test]
+    fn copy_as_offers_plain_text_markdown_and_html() {
+        // 对齐 macOS 的「复制为 › 纯文本 / Markdown / HTML」;HTML 那一项把 HTML 源码作为纯文本复制。
+        let all = main_entries("zh-Hans");
+        let listed: Vec<(&str, &str)> = all
+            .iter()
+            .filter(|(path, _)| path.starts_with("编辑 › 复制为 › "))
+            .map(|(path, action)| (path.rsplit(" › ").next().unwrap_or_default(), action.as_str()))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("纯文本", "win.command::copyPlain"),
+                ("Markdown", "win.command::copyMarkdown"),
+                ("HTML", "win.command::copyHtml"),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_three_copy_as_commands_are_host_commands() {
+        // 它们都要先把选区交给内核导出、再由宿主写系统剪贴板,所以必须由宿主处理。
+        for command in ["copyPlain", "copyMarkdown", "copyHtml"] {
+            assert!(
+                matches!(crate::bridge::command_router::route(command), crate::bridge::command_router::CommandRoute::Host(_)),
+                "{command} 应由宿主处理"
+            );
+        }
+    }
+
+    #[test]
+    fn the_file_menu_has_no_export_selection_entry() {
+        // 两端都没有「把选区导出成 HTML 文件」这个功能:文件菜单里不留点了没反应的条目。
+        let all = main_entries("en-US");
+        assert!(
+            !all.iter().any(|(_, action)| action.contains("exportSelection")),
+            "文件菜单里不该再有 exportSelection:{all:?}"
+        );
+        // 「导出…」与「打印…」仍在。
+        for kept in ["win.export", "win.print"] {
+            assert!(all.iter().any(|(_, action)| action == kept), "文件菜单里应有 {kept}");
+        }
+    }
+
+    #[test]
+    fn menu_labels_follow_the_interface_language() {
+        let english = main_entries("en-US");
+        assert!(english.iter().any(|(path, _)| path.ends_with(" › Copy As › HTML")), "英文菜单里应有 Copy As:{english:?}");
+        let japanese = main_entries("ja-JP");
+        assert!(japanese.iter().any(|(path, _)| path.ends_with(" › コピー形式 › HTML")), "日文菜单里应有 コピー形式:{japanese:?}");
+    }
 }

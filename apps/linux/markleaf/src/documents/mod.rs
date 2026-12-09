@@ -4,6 +4,7 @@ pub mod controller;
 pub mod drop;
 pub mod encoding;
 pub mod images;
+pub mod mermaid_export;
 pub mod store;
 pub mod untitled;
 pub mod watch;

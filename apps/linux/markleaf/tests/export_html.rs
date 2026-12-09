@@ -2,7 +2,8 @@
 use std::path::{Path, PathBuf};
 
 use markleaf::export::html::{
-    PRINT_BACKGROUNDS_CSS, PRINT_FRIENDLY_CSS, base64_encode, count_pdf_pages, embed_local_images, inject_style,
+    PRINT_BACKGROUNDS_CSS, PRINT_FRIENDLY_CSS, base64_decode, base64_encode, count_pdf_pages, embed_local_images,
+    inject_style,
 };
 
 static SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -134,6 +135,41 @@ fn base64_matches_rfc_vectors() {
     }
     assert_eq!(base64_encode(&[0xfb, 0xff]), "+/8=");
     assert_eq!(base64_encode(&[0xfb, 0xff, 0xbf]), "+/+/");
+}
+
+#[test]
+fn base64_decodes_rfc_vectors_and_round_trips() {
+    for (expected, encoded) in [
+        ("", ""), ("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v"), ("foob", "Zm9vYg=="),
+        ("fooba", "Zm9vYmE="), ("foobar", "Zm9vYmFy"),
+    ] {
+        assert_eq!(base64_decode(encoded).as_deref(), Some(expected.as_bytes()), "{encoded:?}");
+    }
+    assert_eq!(base64_decode("+/8=").as_deref(), Some(&[0xfb, 0xff][..]));
+    assert_eq!(base64_decode("+/+/").as_deref(), Some(&[0xfb, 0xff, 0xbf][..]));
+    // 往返:内核用 `btoa(String.fromCharCode(bytes))` 编码,输出就是标准 base64。
+    let bytes: Vec<u8> = (0..=255u8).chain([0u8, 255, 1, 2]).collect();
+    assert_eq!(base64_decode(&base64_encode(&bytes)).as_deref(), Some(bytes.as_slice()));
+    // 空串解出空数据;解出多少字节由填充的个数决定。
+    assert_eq!(base64_decode(""), Some(Vec::new()));
+    assert_eq!(base64_decode("Zg=="), Some(b"f".to_vec()));
+    assert_eq!(base64_decode("Zm8="), Some(b"fo".to_vec()));
+}
+
+#[test]
+fn base64_decoder_rejects_malformed_input() {
+    // 长度不是 4 的倍数。
+    for odd in ["Z", "Zm9", "Zm9vY", "Zm9vYg", "=", "Zg=", "Zm8"] {
+        assert_eq!(base64_decode(odd), None, "{odd:?} 长度不对");
+    }
+    // 字母表之外、空白、URL 安全变体。
+    for bad in ["Zm9v\n", "Zm 9v", "Zm9v-", "Zm_9", "Zm9*", "Zg=\0", "Zg=w"] {
+        assert_eq!(base64_decode(bad), None, "{bad:?} 应判非法");
+    }
+    // 填充不在末尾、中间夹着填充、三个以上的填充。
+    for bad in ["=Zg=", "Z=g=", "Zm==Zg==", "Zm9v====", "====Zg==", "====", "Z===", "Zm==="] {
+        assert_eq!(base64_decode(bad), None, "{bad:?} 应判非法");
+    }
 }
 
 #[test]

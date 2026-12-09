@@ -121,6 +121,9 @@ mod save_conflict;
 mod encoding;
 #[path = "probe/external_change.rs"]
 mod external_change;
+// 「将图表另存为图片」:格式框、保存框与内核出图的闭环。
+#[path = "probe/mermaid_save.rs"]
+mod mermaid_save;
 
 const DEADLINE_SECONDS: u64 = 120;
 
@@ -146,6 +149,7 @@ fn main() {
         ("save_conflict", save_conflict::run),
         ("encoding", encoding::run),
         ("external_change", external_change::run),
+        ("mermaid_save", mermaid_save::run),
         ("lifecycle", menu_lifecycle::run),
         ("menu", menu::run),
         ("state", state::run),

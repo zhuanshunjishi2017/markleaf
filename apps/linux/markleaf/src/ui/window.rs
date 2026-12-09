@@ -377,6 +377,9 @@ pub struct AppWindow {
     /// 等待内核 selectionExport 回包的复制请求:requestId → 回调。
     selection_export_requests: RefCell<std::collections::HashMap<String, SelectionExportCallback>>,
     selection_export_seq: std::cell::Cell<u64>,
+    /// 等待内核 mermaidImageExport 回包的「图表另存为」请求:requestId → 请求的格式与回调。
+    mermaid_export_requests: RefCell<std::collections::HashMap<String, MermaidExportRequest>>,
+    mermaid_export_seq: std::cell::Cell<u64>,
     /// 等待内核 commandResult 回包的粘贴命令:requestId → 发命令时的状态。
     paste_requests: RefCell<std::collections::HashMap<String, PastePending>>,
 }
@@ -396,6 +399,15 @@ type CommandResultCallback = Box<dyn FnOnce(bool)>;
 
 /// 等待内核 selectionExport 回包的复制请求(回包,或超时)。
 type SelectionExportCallback = Box<dyn FnOnce(Rc<AppWindow>, Result<SelectionExport, ()>)>;
+
+/// 「图表另存为」拿到内核渲染的图之后的去向(回包,或超时)。
+type MermaidExportCallback = Box<
+    dyn FnOnce(Rc<AppWindow>, Result<crate::documents::mermaid_export::DiagramImage, crate::documents::mermaid_export::ExportError>),
+>;
+
+/// 等待内核 mermaidImageExport 回包的「图表另存为」请求:请求的格式与回调。
+/// 回包按那个格式校验;失败的原因见 `MermaidExportError`。
+type MermaidExportRequest = (crate::documents::mermaid_export::DiagramFormat, MermaidExportCallback);
 
 /// 粘贴命令发出去那一刻的状态:内核的 commandResult 回来之后据此挑提示。
 #[derive(Debug, Clone, Copy)]
@@ -543,6 +555,37 @@ fn block_type_display_name(lang: &str, block_type: &str) -> String {
         "frontMatter" => "Front Matter".into(),
         "" => "—".into(),
         other => other.into(),
+    }
+}
+
+/// 「图表另存为」里格式按钮上的字,也是保存框里文件类型的名字(两端一致;格式名不翻译)。
+/// PNG 是 2 倍尺寸出图(内核 exportMermaidImage 的 outputWidth = width * 2)。
+fn mermaid_format_label(format: crate::documents::mermaid_export::DiagramFormat) -> String {
+    match format {
+        crate::documents::mermaid_export::DiagramFormat::Png => "PNG (2×)".into(),
+        crate::documents::mermaid_export::DiagramFormat::Svg => "SVG".into(),
+    }
+}
+
+/// 格式对话框的响应 id → 格式。响应 id 就是格式的内核名;「取消」与关掉对话框都不是格式。
+fn mermaid_format_of_response(response: &str) -> Option<crate::documents::mermaid_export::DiagramFormat> {
+    crate::documents::mermaid_export::DIAGRAM_FORMATS
+        .into_iter()
+        .find(|format| format.kernel_name() == response)
+}
+
+/// 「图表另存为」没拿到图时给用户看的一句。内核自己报的错原样带上(消息是内核的英文,
+/// 两端也一样);超时与载荷损坏各有一句。
+fn mermaid_export_failure_text(
+    lang: &str,
+    error: &crate::documents::mermaid_export::ExportError,
+) -> String {
+    use crate::documents::mermaid_export::ExportError;
+    match error {
+        ExportError::Reported(message) => tr_fmt(lang, "图片另存为失败：%@", &[message]),
+        ExportError::TimedOut => tr_text(lang, "图像导出超时"),
+        // 载荷坏了、数据不是声明的格式、超过大小上限:都不是用户能处理的事,报同一句。
+        ExportError::Malformed | ExportError::TooLarge => tr_fmt(lang, "图片另存为失败：%@", &[&tr_text(lang, "导出的图片数据无效。")]),
     }
 }
 
@@ -754,6 +797,8 @@ impl AppWindow {
             command_request_seq: std::cell::Cell::new(0),
             selection_export_requests: RefCell::new(std::collections::HashMap::new()),
             selection_export_seq: std::cell::Cell::new(0),
+            mermaid_export_requests: RefCell::new(std::collections::HashMap::new()),
+            mermaid_export_seq: std::cell::Cell::new(0),
             paste_requests: RefCell::new(std::collections::HashMap::new()),
         });
 
@@ -1388,6 +1433,13 @@ impl AppWindow {
                         message.revision,
                         state.session.borrow().document_id()
                     );
+                    // 「图表另存为」的回包被拒(文档在出图期间改过):这次请求就此作废,
+                    // 不等超时——那时再弹「图像导出超时」,对一个早已不成立的请求是错的。
+                    if message.message_type == EditorMessageType::MermaidImageExport {
+                        if let Some(request_id) = message.request_id.as_deref() {
+                            self.mermaid_export_requests.borrow_mut().remove(request_id);
+                        }
+                    }
                     return;
                 }
             }
@@ -1472,6 +1524,19 @@ impl AppWindow {
                     return;
                 };
                 done(self.clone(), Ok(SelectionExport::from_payload(message.payload.as_ref())));
+            }
+            // 「图表另存为」等的就是这条:内核渲染好的图表(base64),按请求时的格式校验。
+            // 没登记过的 requestId 一律丢弃。回包属于哪个标签由分发它的 `state` 决定;
+            // 文档在出图期间改过的话,回包在会话门控那里就被拒了,到不了这里。
+            EditorMessageType::MermaidImageExport => {
+                let Some((expected, done)) = message
+                    .request_id
+                    .as_deref()
+                    .and_then(|request_id| self.mermaid_export_requests.borrow_mut().remove(request_id))
+                else {
+                    return;
+                };
+                done(self.clone(), crate::documents::mermaid_export::parse_export(message.payload.as_ref(), expected));
             }
             // 键盘粘贴走 WebKit 的原生路径:内核在 paste 事件里发现图片时交给宿主,
             // 宿主按「粘贴」的同一套策略读剪贴板(不接的话,粘贴截图没有任何反应)。
@@ -4472,6 +4537,141 @@ impl AppWindow {
         });
     }
 
+    /// 将选中的 Mermaid 图表另存为图片(对齐两端 saveMermaidAs):先问格式(PNG 2× 或 SVG),
+    /// 再开保存框,然后请内核把选中的图表渲染出来,校验后写盘。
+    /// GTK 4.14 的保存框没有放格式下拉框的附件区,所以格式在保存框之前问。
+    fn save_mermaid_as(self: &Rc<Self>) {
+        let Some(state) = self.active_tab() else { return };
+        let context = state.command_state.borrow();
+        // 与内核的命令规则同一个前提:选中了图表,而且已经渲染出图。
+        if !context.mermaid_selected() || !context.mermaid_rendered() {
+            return;
+        }
+        let revision = state.session.borrow().confirmed_revision();
+        drop(context);
+        let this = self.clone();
+        let guarded = state.clone();
+        // 对话框会抢走编辑器的键盘焦点:弹出前布防选区看护,关闭时收防并交还焦点。
+        // 保存框自己另开一份看护(编号不同),这里的收防不会撤掉它的。
+        let guard = self.selection_guard();
+        (guard.arm)();
+        let on_closed = guard.clone();
+        let window = self.window.clone();
+        let dialog = adw::MessageDialog::builder()
+            .heading(self.tr_text("将图表另存为图片"))
+            .transient_for(&self.window)
+            .modal(true)
+            .build();
+        // 响应 id 就是格式的内核名;按钮上的字是格式名,不翻译。
+        for format in crate::documents::mermaid_export::DIAGRAM_FORMATS {
+            dialog.add_response(format.kernel_name(), &mermaid_format_label(format));
+        }
+        dialog.add_response("cancel", &self.tr_text("取消"));
+        dialog.set_close_response("cancel");
+        // MessageDialog 是 gtk::Window 的子类(不是 adw::Dialog),没有 closed 信号;选了哪个按钮、
+        // 按了 Esc、点掉了窗口,都会走到 response:在这里收防并交还焦点。
+        dialog.connect_response(None, move |dialog, response| {
+            dialog.close();
+            on_closed.close(&window);
+            let Some(format) = mermaid_format_of_response(response) else { return };
+            // 问格式期间换了标签或改了文档:这次另存为作废(图表属于原来的那一刻)。
+            if !this.tab_is_active(&guarded) || guarded.session.borrow().confirmed_revision() != revision {
+                return;
+            }
+            this.pick_diagram_destination(&guarded, format, revision);
+        });
+        dialog.present();
+    }
+
+    /// 「图表另存为」的保存框:文件类型限定为所选格式,初始文件名 diagram.<扩展名>。
+    /// 确认之后活动标签与修订号都没变、落点的扩展名与格式相符,才请内核出图。
+    fn pick_diagram_destination(
+        self: &Rc<Self>,
+        state: &Rc<TabState>,
+        format: crate::documents::mermaid_export::DiagramFormat,
+        revision: i64,
+    ) {
+        let dialog = gtk::FileDialog::builder().title(self.tr_text("将图表另存为图片")).build();
+        let filter = gtk::FileFilter::new();
+        filter.set_name(Some(&mermaid_format_label(format)));
+        filter.add_suffix(format.kernel_name());
+        let filters = gio::ListStore::new::<gtk::FileFilter>();
+        filters.append(&filter);
+        dialog.set_filters(Some(&filters));
+        dialog.set_default_filter(Some(&filter));
+        // 只给文件名:给成路径的话,选择框会把落点定到那个路径所在的目录。
+        dialog.set_initial_name(Some(&format.suggested_name()));
+        let this = self.clone();
+        let guarded = state.clone();
+        // 保存框自己重新布防,关闭时收防并交还焦点。
+        let guard = self.selection_guard();
+        (guard.arm)();
+        dialog.save(Some(&self.window), None::<&gio::Cancellable>, move |result| {
+            guard.close(&this.window);
+            let Ok(file) = result else { return };
+            let Some(path) = file.path() else { return };
+            // 选文件期间换了标签或改了文档:图表可能已经不是那一张,静默作废(与两端一致)。
+            if !this.tab_is_active(&guarded) || guarded.session.borrow().confirmed_revision() != revision {
+                return;
+            }
+            // 不能在用户确认过的文件名下默默写出另一种格式。
+            if !format.extension_matches(&path) {
+                alert(&this.window, &this.tr_text("文件扩展名与所选图片格式不一致，请重新导出"), this.language());
+                return;
+            }
+            this.request_mermaid_image(&guarded, format, revision, path);
+        });
+    }
+
+    /// 请内核把选中的图表渲染成 `format`(exportMermaidImage → mermaidImageExport)。
+    /// 回包或超时(30 秒)时写盘;`Err` 的文案见 [`mermaid_export_failure_text`]。
+    fn request_mermaid_image(
+        self: &Rc<Self>,
+        state: &Rc<TabState>,
+        format: crate::documents::mermaid_export::DiagramFormat,
+        revision: i64,
+        path: PathBuf,
+    ) {
+        let request_id = format!("mermaid-{}", self.mermaid_export_seq.get() + 1);
+        self.mermaid_export_seq.set(self.mermaid_export_seq.get() + 1);
+        let guarded = state.clone();
+        let done: MermaidExportCallback = Box::new(move |this, result| {
+            // 出图期间换了标签:这张图属于原来的标签,不再写盘(与两端一致)。
+            if !this.tab_is_active(&guarded) || guarded.session.borrow().confirmed_revision() != revision {
+                return;
+            }
+            match result {
+                Ok(image) => match crate::documents::images::write_bytes_atomically(&path, &image.data) {
+                    Ok(()) => this.set_status(&this.tr_text("图片已另存为")),
+                    Err(err) => {
+                        let detail = this.tr_fmt("图片另存为失败：%@", &[&err]);
+                        alert(&this.window, &detail, this.language());
+                    }
+                },
+                Err(error) => {
+                    log::warn!("[mermaid] 图表另存为失败:{error:?}");
+                    alert(&this.window, &mermaid_export_failure_text(&this.lang, &error), this.language());
+                }
+            }
+        });
+        self.mermaid_export_requests.borrow_mut().insert(request_id.clone(), (format, done));
+        let document_id = state.document.borrow().document_id.clone();
+        // 带上当前的修订号:内核把它原样带回,文档改过之后回包就被会话门控拒掉
+        //(见 bridge::session_state),不会把改之前的图表写到盘上。
+        state.webview.post_to_editor(&HostMessage::command_with_request(
+            &document_id,
+            revision,
+            serde_json::json!({ "command": "exportMermaidImage", "text": format.kernel_name() }),
+            Some(&request_id),
+        ));
+        let this_for_timeout = self.clone();
+        glib::timeout_add_local_once(crate::documents::mermaid_export::EXPORT_TIMEOUT, move || {
+            if let Some((_, done)) = this_for_timeout.mermaid_export_requests.borrow_mut().remove(&request_id) {
+                done(this_for_timeout.clone(), Err(crate::documents::mermaid_export::ExportError::TimedOut));
+            }
+        });
+    }
+
     /// 以只读方式打开:选择文件后以 readOnly=true 载入新标签。
     fn run_open_read_only_dialog(self: &Rc<Self>) {
         let dialog = gtk::FileDialog::new();
@@ -4832,6 +5032,8 @@ impl AppWindow {
             "changeImage" => self.pick_local_image(true),
             "insertImageFromUrl" => self.prompt_image_url(),
             "saveImageAs" => self.save_image_as(),
+            // 图表:先问格式再开保存框,由内核把选中的图表渲染出来(对齐两端 saveMermaidAs)。
+            "saveMermaidAs" => self.save_mermaid_as(),
             // macOS 将菜单 id rotateImage 映射为内核 rotateImageClockwise(M1 审计顺延项)。
             "rotateImage" => self.send_command_to_active("rotateImageClockwise"),
             "undo" | "redo" | "toggleBold" | "toggleItalic" | "toggleUnderline" | "toggleStrike"
@@ -5167,4 +5369,55 @@ impl AppWindow {
 
 fn open_uri(uri: &str) {
     let _ = gio::AppInfo::launch_default_for_uri(uri, None::<&gio::AppLaunchContext>);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::documents::mermaid_export::{DiagramFormat, ExportError};
+
+    #[test]
+    fn diagram_format_buttons_show_the_format_names() {
+        // 格式名不翻译:按钮上的字不随界面语言变。PNG 标出是 2 倍尺寸(与两端同一写法)。
+        assert_eq!(mermaid_format_label(DiagramFormat::Png), "PNG (2×)");
+        assert_eq!(mermaid_format_label(DiagramFormat::Svg), "SVG");
+    }
+
+    #[test]
+    fn a_format_dialog_response_names_a_format_or_cancels() {
+        // 响应 id 就是格式的内核名。
+        assert_eq!(mermaid_format_of_response("png"), Some(DiagramFormat::Png));
+        assert_eq!(mermaid_format_of_response("svg"), Some(DiagramFormat::Svg));
+        // 「取消」、关掉对话框、按 Esc 都不是格式;不是内核名的响应、大小写不一的也不是。
+        for not_a_format in ["cancel", "", "PNG", "pdf", "png "] {
+            assert_eq!(mermaid_format_of_response(not_a_format), None, "{not_a_format:?}");
+        }
+    }
+
+    #[test]
+    fn a_kernel_error_is_reported_verbatim_in_the_interface_language() {
+        // 内核自己报的错原样跟在「失败」后面(消息是内核的英文,两端也这样显示)。
+        let error = ExportError::Reported("Diagram has not rendered successfully".into());
+        assert_eq!(mermaid_export_failure_text("zh-Hans", &error), "图片另存为失败：Diagram has not rendered successfully");
+        assert_eq!(mermaid_export_failure_text("en-US", &error), "Failed to save image: Diagram has not rendered successfully");
+        assert_eq!(mermaid_export_failure_text("zh-Hant", &error), "圖片另存為失敗：Diagram has not rendered successfully");
+        assert_eq!(mermaid_export_failure_text("ja-JP", &error), "画像の保存に失敗しました：Diagram has not rendered successfully");
+    }
+
+    #[test]
+    fn a_timeout_has_its_own_message() {
+        assert_eq!(mermaid_export_failure_text("zh-Hans", &ExportError::TimedOut), "图像导出超时");
+        assert_eq!(mermaid_export_failure_text("en-US", &ExportError::TimedOut), "Image export timed out");
+    }
+
+    #[test]
+    fn a_broken_or_oversized_reply_is_reported_the_same_way() {
+        // 回包坏了、超过大小上限:同一句,说不出更具体的原因。
+        for error in [ExportError::Malformed, ExportError::TooLarge] {
+            assert_eq!(mermaid_export_failure_text("zh-Hans", &error), "图片另存为失败：导出的图片数据无效。", "{error:?}");
+            assert_eq!(mermaid_export_failure_text("zh-Hant", &error), "圖片另存為失敗：匯出的圖片資料無效。", "{error:?}");
+            assert_eq!(mermaid_export_failure_text("en-US", &error), "Failed to save image: The exported image data is invalid.", "{error:?}");
+            assert_eq!(mermaid_export_failure_text("ja-JP", &error), "画像の保存に失敗しました：書き出した画像データが無効です。", "{error:?}");
+        }
+    }
 }

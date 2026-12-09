@@ -195,6 +195,49 @@ pub fn base64_encode(data: &[u8]) -> String {
     out
 }
 
+/// 解开标准 base64(带填充),与两端的 `Data(base64Encoded:)` / `Convert.FromBase64String`
+/// 同样的宽松度:长度不是 4 的倍数、字母表之外(含空白)、填充不在末尾,都算非法。
+/// 内核发来的图片数据原样落盘,解不开就当导出失败,不猜。
+pub fn base64_decode(encoded: &str) -> Option<Vec<u8>> {
+    fn value(byte: u8) -> Option<u8> {
+        match byte {
+            b'A'..=b'Z' => Some(byte - b'A'),
+            b'a'..=b'z' => Some(byte - b'a' + 26),
+            b'0'..=b'9' => Some(byte - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+    if !encoded.len().is_multiple_of(4) {
+        return None;
+    }
+    let quads = encoded.len() / 4;
+    // 填充只能出现在最后一组的末尾,最多两个(三个 `=` 解不出一个字节,没有意义)。
+    let padding = encoded.as_bytes().iter().rev().take_while(|byte| **byte == b'=').count();
+    if padding > 2 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(quads * 3);
+    for (index, quad) in encoded.as_bytes().chunks(4).enumerate() {
+        // 最后一组按填充的个数少读几个;其余组必须是四个数据字符。
+        // `=` 只可能是填充:出现在别处,下面的 value 会拒掉。
+        let data = if index == quads - 1 { 4 - padding } else { 4 };
+        let mut values = [0u8; 4];
+        for (slot, byte) in quad.iter().take(data).enumerate() {
+            values[slot] = value(*byte)?;
+        }
+        out.push((values[0] << 2) | (values[1] >> 4));
+        if data > 2 {
+            out.push((values[1] << 4) | (values[2] >> 2));
+        }
+        if data > 3 {
+            out.push((values[2] << 6) | values[3]);
+        }
+    }
+    Some(out)
+}
+
 /// 在 `</head>` 前注入一段样式;没有 head 时放在最前面。
 pub fn inject_style(html: &str, css: &str) -> String {
     let style = format!("<style>\n{css}\n</style>\n");

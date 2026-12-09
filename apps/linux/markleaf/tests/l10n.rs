@@ -57,7 +57,7 @@ fn desktop_strings_come_from_the_macos_tables() {
 #[test]
 fn linux_supplement_entries_are_served() {
     assert_eq!(tr("en-US", "没有可导出的文档").as_deref(), Some("No document to export"));
-    assert_eq!(tr("zh-Hant", "导出选区为 HTML…").as_deref(), Some("匯出選取範圍為 HTML…"));
+    assert_eq!(tr("zh-Hant", "导出的图片数据无效。").as_deref(), Some("匯出的圖片資料無效。"));
     assert_eq!(tr("ja-JP", "预览失败（仍可导出）").as_deref(), Some("プレビューを表示できません（書き出しは可能です）"));
 }
 

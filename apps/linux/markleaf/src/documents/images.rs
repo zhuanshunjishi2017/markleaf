@@ -54,7 +54,8 @@ pub fn detect_image(data: &[u8]) -> Option<ImageKind> {
 
 /// 数据是不是 SVG:跳过 XML 声明、注释与文档类型声明后,第一个元素必须是 `<svg`。
 /// 只看开头,不做完整的 XML 解析(两端在这一步也不加载外部实体)。
-fn is_svg(data: &[u8]) -> bool {
+/// 「图片另存为」识别格式、「图表另存为」校验内核发来的 SVG,用的都是这一条。
+pub(crate) fn is_svg(data: &[u8]) -> bool {
     let Ok(text) = std::str::from_utf8(data) else { return false };
     let mut rest = text.strip_prefix('\u{feff}').unwrap_or(text).trim_start();
     loop {
