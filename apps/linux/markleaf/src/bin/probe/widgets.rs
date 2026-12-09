@@ -310,6 +310,8 @@ fn wait_page_focus(session: &Rc<Session>, webview: Rc<webkit::WebView>, attempts
 
 /// 把选区放到编辑器里第一个包含 `needle` 的文本节点上:`[start, end)` 相对 `needle` 的起点。
 /// 先让编辑器拿着键盘焦点:内核有焦点时才会跟随页面里的选区变化。
+/// 摆好之后等到内核确实跟上了才继续(见 [`confirm_selection`]):紧接着发的命令、
+/// 紧接着打开的菜单,看的都是内核的选区。
 pub fn select(
     session: &Rc<Session>,
     webview: Rc<webkit::WebView>,
@@ -318,7 +320,76 @@ pub fn select(
     end: u32,
     next: impl FnOnce(&Rc<Session>) + 'static,
 ) {
-    focus_editor(session, webview.clone(), move |session| place_selection(session, webview, needle, start, end, next));
+    let placement = Placement { needle, start, end };
+    focus_editor(session, webview.clone(), move |session| {
+        place_selection(session, webview.clone(), needle, start, end, move |session| {
+            confirm_selection(session, webview, placement, Patience { places: PLACEMENTS, checks: CHECKS }, next)
+        })
+    });
+}
+
+/// 要摆的选区:在哪段文字上、相对它的起止。确认时按同样的参数重读、重摆。
+#[derive(Clone, Copy)]
+struct Placement {
+    needle: &'static str,
+    start: u32,
+    end: u32,
+}
+
+/// 还剩多少次机会:选区被改掉时还能重摆几次(`places`);内核还没跟上时还能再看几次
+/// (`checks`,每 150ms 一次)。
+#[derive(Clone, Copy)]
+struct Patience {
+    places: u32,
+    checks: u32,
+}
+
+/// 摆好的选区被改掉时,最多重摆这么多次。
+const PLACEMENTS: u32 = 4;
+/// 等内核跟上摆好的选区:最多看这么多次。
+const CHECKS: u32 = 40;
+
+/// 摆好选区之后确认两件事,都成立才继续:页面里的选区还停在摆的位置上,编辑器自己的选区
+/// (内核的状态)与它一致。
+///
+/// 平时摆完的那一刻两件事就都成立,这里只是多读一次。机器吃紧时就不一定了:
+///   内核靠页面的 selectionchange 跟着选区走,那条事件排在别的任务后面时,它要晚一会儿才跟上。
+///   这时只能等,不然紧接着发的命令落在旧选区上;
+///   对话框关掉之后 WebKitGTK 在页面层面补做一次「获得焦点」,把它记下的(折叠的)选区写回页面:
+///   平时在拿到焦点之后的几毫秒内,吃紧时可能晚于探针摆选区。选区被改掉了就重摆。
+fn confirm_selection(
+    session: &Rc<Session>,
+    webview: Rc<webkit::WebView>,
+    placement: Placement,
+    patience: Patience,
+    next: impl FnOnce(&Rc<Session>) + 'static,
+) {
+    let script = FOLLOWED
+        .replacen("__NEEDLE__", &serde_json::to_string(placement.needle).expect("字符串总能序列化成 JSON"), 1)
+        .replacen("__START__", &placement.start.to_string(), 1)
+        .replacen("__END__", &placement.end.to_string(), 1);
+    js(session, webview.clone(), &script, move |session, value| {
+        if value["followed"] == true {
+            next(session);
+        } else if value["why"] == "selection moved" {
+            if patience.places <= 1 {
+                session.fail(format!("摆好的选区留不住,最后一次读到:{value}"));
+                return;
+            }
+            // 重摆之后重新计时:内核跟上这一回选区的时间从头算。
+            place_selection(session, webview.clone(), placement.needle, placement.start, placement.end, move |session| {
+                confirm_selection(session, webview, placement, Patience { places: patience.places - 1, checks: CHECKS }, next)
+            });
+        } else if patience.checks <= 1 {
+            session.fail(format!("内核没有跟上摆好的选区:{value}"));
+        } else {
+            step(
+                session,
+                150,
+                move |session| confirm_selection(session, webview, placement, Patience { places: patience.places, checks: patience.checks - 1 }, next),
+            );
+        }
+    });
 }
 
 /// 同 [`select`],但不强求键盘焦点:只读的编辑器不接受焦点,文字照样能选。
@@ -377,6 +448,45 @@ const PLACE: &str = r#"(() => {
     return { placed: true, selected: selection.toString() };
   }
   return { placed: false, reason: 'not found' };
+})()"#;
+
+/// 此刻的选区是不是 [`PLACE`] 摆出来的那一个(同一个文本节点、同样的起止),编辑器自己的选区
+/// 是不是与它一致。查找文本节点的办法与摆选区时相同;`posAtDOM` 把页面里的位置换算成文档位置。
+const FOLLOWED: &str = r#"(() => {
+  const editor = document.querySelector('.ProseMirror');
+  const view = editor && editor.editor ? editor.editor.view : null;
+  const needle = __NEEDLE__;
+  let node;
+  const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+  while ((node = walker.nextNode())) {
+    const at = node.textContent.indexOf(needle);
+    if (at < 0) continue;
+    const from = at + __START__;
+    const to = at + __END__;
+    const selection = window.getSelection();
+    const range = selection && selection.rangeCount ? selection.getRangeAt(0) : null;
+    if (!range || range.startContainer !== node || range.startOffset !== from || range.endContainer !== node || range.endOffset !== to) {
+      return { followed: false, why: 'selection moved', selected: selection ? selection.toString() : null };
+    }
+    if (!view) return { followed: false, why: '编辑器实例不在根节点上' };
+    let docFrom; let docTo;
+    try {
+      docFrom = view.posAtDOM(node, from);
+      docTo = view.posAtDOM(node, to);
+    } catch (error) {
+      return { followed: false, why: String(error) };
+    }
+    const state = view.state.selection;
+    return {
+      followed: state.from === docFrom && state.to === docTo,
+      why: '内核还没跟上',
+      kernel: state.from + '-' + state.to,
+      expected: docFrom + '-' + docTo,
+      selected: selection.toString(),
+      focused: view.hasFocus(),
+    };
+  }
+  return { followed: false, why: '页面上找不到这段文字' };
 })()"#;
 
 /// 把光标放到编辑器里第 `index` 个 `selector` 元素的内容末尾(空表格单元这类没有文本节点的地方:
