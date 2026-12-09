@@ -1,7 +1,8 @@
 // 菜单模型:标题栏的主菜单(HeaderBar MenuButton)。
-// 条目指向每个命令各自的动作:命令类条目是 `win.menu-<id>`(开关型写成 `win.menu-<id>(true)`,
-// 动作状态为 true 时打勾),新建/打开/保存这类用 window.rs install_actions 里的专用动作。
-// 可点与否落在动作的 enabled 上,由 window.rs 在每次重建模型前按 ui::menu_model 刷新。
+// 条目指向每个命令各自的动作:命令类条目是 `win.menu-<id>`(开关型是有状态的动作,状态为 true 时
+// 打勾),新建/打开/保存这类用 window.rs install_actions 里的专用动作,子菜单的父项是
+// `win.menu-<x>Parent`(只管可不可点)。可点与否落在动作的 enabled 上,由 window.rs 在每次重建
+// 模型前按 ui::menu_model 刷新。
 // 按键仍走共用的 `win.command::<id>`;菜单上的快捷键提示写在条目自己的 accel 属性上。
 use gtk::gio;
 
@@ -10,16 +11,25 @@ fn label(lang: &str, key: &str) -> String {
     crate::l10n::lookup(lang, key).unwrap_or(key).to_string()
 }
 
-/// 命令条目:标签 + `win.menu-<id>`(开关型带 `(true)`),加上这一刻的快捷键提示。
+/// 命令条目:标签 + `win.menu-<id>`,加上这一刻的快捷键提示。
 /// `accel` 给出命令此刻的快捷键(没有绑定的命令返回 None)。
 fn command_item(menu: &gio::Menu, lang: &str, title: &str, command: &str, accel: &dyn Fn(&str) -> Option<String>) {
     let item = command_entry(&label(lang, title), command, accel);
     menu.append_item(&item);
 }
 
-/// 一个命令条目,文字已定(段落样式的标题由 l10n 给出现成的说法)。
+/// 一个命令条目,文字已定(段落样式的标题由 l10n 给出现成的说法,图片的缩放比例是数字)。
 fn command_entry(text: &str, command: &str, accel: &dyn Fn(&str) -> Option<String>) -> gio::MenuItem {
-    with_shortcut(gio::MenuItem::new(Some(text), Some(&detailed_action(command))), accel(command))
+    with_shortcut(gio::MenuItem::new(Some(text), Some(&format!("win.menu-{command}"))), accel(command))
+}
+
+/// 子菜单的父项。macOS 上父项随组内的代表命令置灰(没有文档、光标不在表格里……);GTK 的条目
+/// 可不可点只看它所指的动作,父项没有动作时恒可点,所以父项指向一个只管可点的动作
+/// `win.menu-<parent>`(规则见 ui::menu_model::SUBMENU_PARENTS)。点它只是展开子菜单。
+fn submenu(parent: &gio::Menu, lang: &str, title: &str, parent_command: &str, content: &gio::Menu) {
+    let item = gio::MenuItem::new(Some(&label(lang, title)), Some(&format!("win.menu-{parent_command}")));
+    item.set_submenu(Some(content));
+    parent.append_item(&item);
 }
 
 /// 专用动作的条目:新建、打开、保存这类命令在 window.rs install_actions 里另建了动作
@@ -40,16 +50,6 @@ fn with_shortcut(item: gio::MenuItem, accel: Option<String>) -> gio::MenuItem {
         item.set_attribute_value("accel", Some(&gtk::glib::Variant::from(accel.as_str())));
     }
     item
-}
-
-/// 一个菜单命令在模型里的写法。开关型命令带 target:`true` 的意思不是「点下去变成 true」,
-/// 而是「动作状态等于 true 时打勾」(按下之后由命令自己翻转)。
-fn detailed_action(command: &str) -> String {
-    if super::menu_model::is_toggle(command) {
-        format!("win.menu-{command}(true)")
-    } else {
-        format!("win.menu-{command}")
-    }
 }
 
 fn section(parent: &gio::Menu) -> gio::Menu {
@@ -152,7 +152,7 @@ pub fn main_menu_model(
     command_item(&copy_as, lang, "纯文本", "copyPlain", accel);
     command_item(&copy_as, lang, "Markdown", "copyMarkdown", accel);
     command_item(&copy_as, lang, "HTML", "copyHtml", accel);
-    edit_clip.append_submenu(Some(&label(lang, "复制为")), &copy_as);
+    submenu(&edit_clip, lang, "复制为", "copyAsParent", &copy_as);
     command_item(&edit_clip, lang, "粘贴", "paste", accel);
     command_item(&edit_clip, lang, "粘贴为纯文本", "pastePlainText", accel);
     let edit_find = section(&edit);
@@ -160,20 +160,25 @@ pub fn main_menu_model(
     command_item(&edit_find, lang, "全选", "selectAll", accel);
     menu.append_submenu(Some(&label(lang, "编辑")), &edit);
 
-    // ---- 插入 ----
+    // ---- 插入(对齐 macOS insertMenu) ----
     let insert = gio::Menu::new();
+    let insert_image = gio::Menu::new();
+    command_item(&insert_image, lang, "插入本地图片…", "insertImage", accel);
+    command_item(&insert_image, lang, "插入来自互联网的图片…", "insertImageFromUrl", accel);
+    submenu(&insert, lang, "图片", "insertImageParent", &insert_image);
     command_item(&insert, lang, "插入表格", "insertTable", accel);
-    command_item(&insert, lang, "水平线", "insertHorizontalRule", accel);
     command_item(&insert, lang, "插入 Mermaid 图表", "insertMermaid", accel);
+    command_item(&insert, lang, "插入超链接…", "insertLink", accel);
     command_item(&insert, lang, "插入脚注…", "insertFootnote", accel);
     let insert_math = section(&insert);
     command_item(&insert_math, lang, "行内公式", "insertMathInline", accel);
     command_item(&insert_math, lang, "块级公式", "insertMathBlock", accel);
+    command_item(&insert_math, lang, "水平线", "insertHorizontalRule", accel);
     let insert_meta = section(&insert);
     command_item(&insert_meta, lang, "YAML 前置元数据", "showFrontMatter", accel);
     menu.append_submenu(Some(&label(lang, "插入")), &insert);
 
-    // ---- 格式 ----
+    // ---- 格式(对齐 macOS formatMenu;表格里的「调整列宽」取自 Windows) ----
     let format = gio::Menu::new();
     command_item(&format, lang, "加粗", "toggleBold", accel);
     command_item(&format, lang, "斜体", "toggleItalic", accel);
@@ -182,32 +187,81 @@ pub fn main_menu_model(
     command_item(&format, lang, "高亮", "toggleHighlight", accel);
     command_item(&format, lang, "行内代码", "toggleCode", accel);
     let format_paragraph = section(&format);
+    // 段落样式:正文、标题(各级)、提升与降低标题级别。
     let paragraph_style = gio::Menu::new();
     command_item(&paragraph_style, lang, "正文", "setParagraph", accel);
+    let headings = gio::Menu::new();
     // 标题级别与 macOS 的 levelName 一致:「一级标题」/「Heading 1」。
     for level in 1..=6u8 {
-        let title = crate::l10n::heading_label(lang, level);
-        paragraph_style.append_item(&command_entry(&title, &format!("setHeading{level}"), accel));
+        headings.append_item(&command_entry(&crate::l10n::heading_label(lang, level), &format!("setHeading{level}"), accel));
     }
-    format_paragraph.append_submenu(Some(&label(lang, "段落样式")), &paragraph_style);
+    submenu(&paragraph_style, lang, "标题", "headingParent", &headings);
+    let heading_level = section(&paragraph_style);
+    command_item(&heading_level, lang, "提升标题级别", "promoteHeading", accel);
+    command_item(&heading_level, lang, "降低标题级别", "demoteHeading", accel);
+    submenu(&format_paragraph, lang, "段落样式", "paragraphStyleParent", &paragraph_style);
     let lists = gio::Menu::new();
     command_item(&lists, lang, "无序列表", "toggleBulletList", accel);
     command_item(&lists, lang, "有序列表", "toggleOrderedList", accel);
     command_item(&lists, lang, "任务列表", "toggleTaskList", accel);
-    format_paragraph.append_submenu(Some(&label(lang, "列表")), &lists);
+    let list_indent = section(&lists);
+    command_item(&list_indent, lang, "增加列表缩进", "indentListItem", accel);
+    command_item(&list_indent, lang, "减少列表缩进", "outdentListItem", accel);
+    submenu(&format_paragraph, lang, "列表", "listParent", &lists);
     command_item(&format_paragraph, lang, "引用", "toggleBlockquote", accel);
     command_item(&format_paragraph, lang, "代码块", "toggleCodeBlock", accel);
     let alerts = gio::Menu::new();
     command_item(&alerts, lang, "备注", "insertAlertNote", accel);
     command_item(&alerts, lang, "提示", "insertAlertTip", accel);
     command_item(&alerts, lang, "重要", "insertAlertImportant", accel);
-    command_item(&alerts, lang, "注意", "insertAlertCaution", accel);
     command_item(&alerts, lang, "警告", "insertAlertWarning", accel);
-    format_paragraph.append_submenu(Some(&label(lang, "提示框")), &alerts);
-    let format_ops = section(&format);
-    command_item(&format_ops, lang, "段前插入行", "insertLineBefore", accel);
-    command_item(&format_ops, lang, "段后插入行", "insertLineAfter", accel);
-    command_item(&format_ops, lang, "清除格式", "clearFormat", accel);
+    command_item(&alerts, lang, "注意", "insertAlertCaution", accel);
+    submenu(&format_paragraph, lang, "提示框", "alertParent", &alerts);
+    let format_objects = section(&format);
+    let paragraph_actions = gio::Menu::new();
+    command_item(&paragraph_actions, lang, "段前插入行", "insertLineBefore", accel);
+    command_item(&paragraph_actions, lang, "段后插入行", "insertLineAfter", accel);
+    let paragraph_edit = section(&paragraph_actions);
+    command_item(&paragraph_edit, lang, "重复该段", "duplicateParagraph", accel);
+    command_item(&paragraph_edit, lang, "删除该段", "deleteParagraph", accel);
+    submenu(&format_objects, lang, "段落操作", "paragraphActionsParent", &paragraph_actions);
+    let table = gio::Menu::new();
+    // 表格与图片两组的条目名与 macOS 主菜单相同:右键菜单同款的键(在上方添加行、删除当前行……)
+    // 两端都有译文;「编辑表格标题… / 编辑图片标题…」带省略号(会打开对话框),与右键菜单的
+    // 对话框标题区分开。
+    command_item(&table, lang, "编辑表格标题…", "editTableCaption", accel);
+    command_item(&table, lang, "在上方添加行", "addRowBefore", accel);
+    command_item(&table, lang, "在下方添加行", "addRowAfter", accel);
+    command_item(&table, lang, "删除当前行", "deleteRow", accel);
+    command_item(&table, lang, "在左侧添加列", "addColumnBefore", accel);
+    command_item(&table, lang, "在右侧添加列", "addColumnAfter", accel);
+    command_item(&table, lang, "删除当前列", "deleteColumn", accel);
+    command_item(&table, lang, "左对齐", "alignTableLeft", accel);
+    command_item(&table, lang, "居中对齐", "alignTableCenter", accel);
+    command_item(&table, lang, "右对齐", "alignTableRight", accel);
+    // 「调整列宽」是 Windows 有而 macOS 没有的(两端取并集)。
+    let table_widths = gio::Menu::new();
+    command_item(&table_widths, lang, "根据内容调整列宽", "fitTableContents", accel);
+    command_item(&table_widths, lang, "平均分配列宽", "distributeTableColumns", accel);
+    command_item(&table_widths, lang, "恢复自动列宽", "resetTableWidths", accel);
+    submenu(&table, lang, "调整列宽", "tableWidthsParent", &table_widths);
+    command_item(&table, lang, "删除表格", "deleteTable", accel);
+    submenu(&format_objects, lang, "表格", "tableParent", &table);
+    let image = gio::Menu::new();
+    command_item(&image, lang, "更换图片…", "changeImage", accel);
+    command_item(&image, lang, "编辑图片标题…", "editImageCaption", accel);
+    for (percent, command) in [(50, "resizeImage50"), (75, "resizeImage75"), (90, "resizeImage90"), (100, "resizeImage100")] {
+        image.append_item(&command_entry(&format!("{percent}%"), command, accel));
+    }
+    command_item(&image, lang, "顺时针旋转图片", "rotateImage", accel);
+    command_item(&image, lang, "将图片另存为…", "saveImageAs", accel);
+    submenu(&format_objects, lang, "图片", "imageParent", &image);
+    let format_tools = section(&format);
+    command_item(&format_tools, lang, "格式刷", "formatPainter", accel);
+    command_item(&format_tools, lang, "应用格式刷", "formatPainterApply", accel);
+    // 「格式化代码块」随代码格式化器一起补上。
+    let format_clear = section(&format);
+    command_item(&format_clear, lang, "清除格式", "clearFormat", accel);
     menu.append_submenu(Some(&label(lang, "格式")), &format);
 
     // ---- 视图 ----
@@ -251,7 +305,7 @@ pub fn context_menu_model(lang: &str) -> gio::Menu {
     menu
 }
 
-/// 模型里用到的菜单命令(`win.menu-<id>` 里的 id),按出现顺序,去重。
+/// 模型里用到的菜单命令(`win.menu-<id>` 里的 id,含子菜单的父项),按出现顺序,去重。
 /// 窗口在把模型交给浮层之前,要为其中每个命令登记动作:条目指向的动作不存在时,GTK 不显示该条目。
 pub fn model_commands(model: &gio::MenuModel) -> Vec<String> {
     // 遍历菜单模型要 gio 的扩展 trait(MenuModelExt)。
@@ -264,10 +318,6 @@ pub fn model_commands(model: &gio::MenuModel) -> Vec<String> {
                 walk(&section, out);
                 continue;
             }
-            if let Some(submenu) = model.item_link(index, "submenu") {
-                walk(&submenu, out);
-                continue;
-            }
             let action = model
                 .item_attribute_value(index, "action", None)
                 .and_then(|value| value.get::<String>())
@@ -276,6 +326,10 @@ pub fn model_commands(model: &gio::MenuModel) -> Vec<String> {
                 if !out.iter().any(|seen| seen == command) {
                     out.push(command.to_string());
                 }
+            }
+            // 子菜单的父项自己也有动作(只管可点),与它里面的条目一起登记。
+            if let Some(submenu) = model.item_link(index, "submenu") {
+                walk(&submenu, out);
             }
         }
     }
@@ -290,16 +344,14 @@ mod tests {
     // 遍历菜单模型要 gio 的扩展 trait(MenuModelExt);整个 prelude 带进来。
     use gtk::gio::prelude::*;
 
-    /// 菜单里一个叶子条目:路径(「 › » 连起来)、完整动作、快捷键提示(没有绑定的是 None)。
+    /// 菜单里一个叶子条目:路径(「 › 」连起来)、动作、快捷键提示(没有绑定的是 None)。
     struct Entry {
         path: String,
         action: String,
         accel: Option<String>,
     }
 
-    /// 菜单里每个叶子条目。标签、动作、快捷键都是条目的属性:带参数的动作在模型里拆成
-    /// `action` 与 `target` 两个属性(target 是字符串就是 `copyHtml`,是布尔就是开关型的 `true`),
-    /// 这里按 GIO 的 detailed action 写法拼回去(`win.menu-copyHtml`、`win.menu-toggleBold(true)`)。
+    /// 菜单里每个叶子条目:标签、动作、快捷键都是条目的属性(菜单里的条目都不带 target)。
     ///
     /// 分段(append_section)在模型里是一个没有标签的条目,带一个 `section` 链接;它的条目在
     /// 界面上与上一段同级显示,所以进到分段里递归时路径前缀不变。有子菜单的条目往下递归。
@@ -321,15 +373,7 @@ mod tests {
                 Some(submenu) => walk_entries(&submenu, &path, out),
                 None => {
                     let action = attribute(index, "action").unwrap_or_default();
-                    // target 的类型随命令而定(字符串参数,或开关型的布尔),所以按变体取。
-                    let detailed = match menu
-                        .item_attribute_value(index, "target", None)
-                        .map(|value| value.print(true).to_string())
-                    {
-                        Some(target) => format!("{action}({target})"),
-                        None => action,
-                    };
-                    out.push(Entry { path, action: detailed, accel: attribute(index, "accel") });
+                    out.push(Entry { path, action, accel: attribute(index, "accel") });
                 }
             }
         }
@@ -435,7 +479,18 @@ mod tests {
         assert_eq!(accel_of(&table, "编辑 › 拷贝").as_deref(), Some("<Control>c"));
         assert_eq!(accel_of(&table, "格式 › 加粗").as_deref(), Some("<Control>b"));
         // 段落样式的标题走的是另一条建条目的路,提示同样要有。
-        assert_eq!(accel_of(&table, "格式 › 段落样式 › 一级标题").as_deref(), Some("<Control>1"));
+        assert_eq!(accel_of(&table, "格式 › 段落样式 › 标题 › 一级标题").as_deref(), Some("<Control>1"));
+        // 补进菜单的条目照样带提示;没有绑定的不带。
+        for (path, expected) in [
+            ("插入 › 插入超链接…", "<Control>k"),
+            ("格式 › 段落样式 › 提升标题级别", "<Control><Alt>period"),
+            ("格式 › 列表 › 增加列表缩进", "<Control>bracketright"),
+            ("格式 › 格式刷", "<Control><Shift>c"),
+        ] {
+            assert_eq!(accel_of(&table, path).as_deref(), Some(expected), "{path} 旁应显示 {expected}");
+        }
+        assert_eq!(accel_of(&table, "格式 › 表格 › 删除当前行"), None);
+        assert_eq!(accel_of(&table, "格式 › 图片 › 50%"), None);
         // 专用动作的条目(保存、另存为、打开、查找这些另建了 win.save 等动作的命令)同理:
         // 它们的按键也登记在 `win.command::<id>` 上,条目所指的动作名下没有加速键可查。
         for (path, expected) in [
@@ -465,36 +520,183 @@ mod tests {
     }
 
     #[test]
-    fn toggle_entries_carry_a_target() {
-        // 有状态的动作必须带 target:不带 target 的条目 GTK 既不勾选也不可点
-        // (在 GTK 4.22 上实测)。开关型命令都经 detailed_action 写出 `(true)`。
-        // 菜单里出现的开关型条目都必须写成 `win.menu-<id>(true)`。
-        let actions = all_actions();
-        for action in &actions {
-            let Some(command) = action.strip_prefix("win.menu-").and_then(|rest| rest.strip_suffix("(true)")) else {
-                continue;
-            };
-            assert!(crate::ui::menu_model::is_toggle(command), "{action} 带了 target,但 {command} 不在开关表里");
+    fn toggle_entries_point_at_their_own_action_without_a_target() {
+        // 开关型条目写成不带 target 的 `win.menu-<id>`,动作是不带参数的有状态动作:GTK 据此把它画成
+        // 「勾」。带 target 的画成单选点,不带 target 而动作带参数的既不可点也不勾
+        // (在 GTK 4.14 与 4.22 上实测)。菜单里的条目一律不带 target。
+        let mut found = Vec::new();
+        let menu = main_menu_model("zh-Hans", &[], &[], false, &|_| None);
+        walk_entries(menu.upcast_ref::<gio::MenuModel>(), "", &mut found);
+        for entry in &found {
+            assert!(!entry.action.contains('('), "{} 的条目带了 target:{}", entry.path, entry.action);
         }
-        for command in ["toggleBold", "toggleItalic", "setParagraph", "setHeading1", "toggleSidebar", "toggleReadOnlyMode", "sourceMode"] {
-            let expected = format!("win.menu-{command}(true)");
-            assert!(actions.contains(&expected), "菜单里 {command} 应写成 {expected}");
+        for command in [
+            "toggleBold", "toggleItalic", "setParagraph", "insertLink", "alignTableLeft", "formatPainter", "toggleSidebar", "toggleReadOnlyMode",
+            "sourceMode",
+        ] {
+            let expected = format!("win.menu-{command}");
+            assert!(found.iter().any(|entry| entry.action == expected), "菜单里应有 {expected}");
         }
-        // 开关表里的命令不会不带 target 地出现在菜单上(那样的条目点了没反应)。
-        for command in crate::ui::menu_model::TOGGLE_COMMANDS {
-            let bare = format!("win.menu-{command}");
-            assert!(!actions.contains(&bare), "开关型命令 {command} 的条目缺 target:{bare}");
-        }
-        // 非开关型命令不带 target。
+        // 非开关型命令同样指向自己的动作。
         for command in ["copyPlain", "copyHtml", "undo", "insertTable", "closeCurrentTab", "renameActiveTab", "zoomIn"] {
             let expected = format!("win.menu-{command}");
-            assert!(all_actions().contains(&expected), "菜单里 {command} 应写成 {expected}");
+            assert!(found.iter().any(|entry| entry.action == expected), "菜单里应有 {expected}");
+        }
+    }
+
+    /// 菜单里每个带子菜单的条目:(标题, 动作)。
+    fn submenu_titles(lang: &str) -> Vec<(String, String)> {
+        use gtk::gio::prelude::*;
+        let menu = main_menu_model(lang, &[], &[], false, &|_| None);
+        let mut out = Vec::new();
+        fn walk(menu: &gio::MenuModel, out: &mut Vec<(String, String)>) {
+            for index in 0..menu.n_items() {
+                if let Some(section) = menu.item_link(index, "section") {
+                    walk(&section, out);
+                    continue;
+                }
+                if let Some(submenu) = menu.item_link(index, "submenu") {
+                    let label = menu.item_attribute_value(index, "label", None).and_then(|value| value.get::<String>()).unwrap_or_default();
+                    let action = menu.item_attribute_value(index, "action", None).and_then(|value| value.get::<String>()).unwrap_or_default();
+                    out.push((label, action));
+                    walk(&submenu, out);
+                }
+            }
+        }
+        walk(menu.upcast_ref::<gio::MenuModel>(), &mut out);
+        out
+    }
+
+    #[test]
+    fn repeated_submenu_titles_are_only_the_two_image_groups() {
+        // GTK 的翻页式菜单浮层(PopoverMenu 的 SLIDING 形态)拿条目标题当子菜单的页名,同名的子菜单
+        // 撞在同一页上:点「插入 › 图片」打开的是「格式 › 图片」那一页。主菜单因此用逐层弹出的
+        // NESTED 形态(见 ui::window::rebuild_main_menu),同名无妨——两端(macOS、Windows)都是这
+        // 两个都叫「图片」的子菜单。这里记下重名的只有这一对:再添一对的话要记得形态仍得是嵌套的。
+        for lang in ["zh-Hans", "en-US", "zh-Hant", "ja-JP"] {
+            let titles = submenu_titles(lang);
+            let mut repeated: Vec<&String> = Vec::new();
+            for (index, (title, _)) in titles.iter().enumerate() {
+                let earlier = titles[..index].iter().any(|(seen, _)| seen == title);
+                if earlier && !repeated.contains(&title) {
+                    repeated.push(title);
+                }
+            }
+            assert_eq!(repeated, Vec::<&String>::from([&titles.iter().find(|(_, action)| action == "win.menu-imageParent").expect("格式 › 图片").0]),
+                "{lang} 的菜单里出现了新的同名子菜单");
+            assert!(titles.iter().any(|(_, action)| action == "win.menu-insertImageParent"), "{lang} 的菜单里应有「插入 › 图片」");
+        }
+    }
+
+    /// 菜单里某个子菜单下的条目,按出现顺序:(完整路径, 动作)。
+    fn listed_under(prefix: &str) -> Vec<(String, String)> {
+        main_entries("zh-Hans").into_iter().filter(|(path, _)| path.starts_with(&format!("{prefix} › "))).collect()
+    }
+
+    #[test]
+    fn insert_menu_matches_the_desktop_tree() {
+        // 对齐 macOS insertMenu(与 Windows BuildInsertMenu 同一分组)。
+        let found = listed_under("插入");
+        let listed: Vec<(&str, &str)> = found.iter().map(|(path, action)| (path.as_str(), action.as_str())).collect();
+        assert_eq!(
+            listed,
+            [
+                ("插入 › 图片 › 插入本地图片…", "win.menu-insertImage"),
+                ("插入 › 图片 › 插入来自互联网的图片…", "win.menu-insertImageFromUrl"),
+                ("插入 › 插入表格", "win.menu-insertTable"),
+                ("插入 › 插入 Mermaid 图表", "win.menu-insertMermaid"),
+                ("插入 › 插入超链接…", "win.menu-insertLink"),
+                ("插入 › 插入脚注…", "win.menu-insertFootnote"),
+                ("插入 › 行内公式", "win.menu-insertMathInline"),
+                ("插入 › 块级公式", "win.menu-insertMathBlock"),
+                ("插入 › 水平线", "win.menu-insertHorizontalRule"),
+                ("插入 › YAML 前置元数据", "win.menu-showFrontMatter"),
+            ]
+        );
+    }
+
+    #[test]
+    fn format_menu_matches_the_desktop_tree() {
+        // 对齐 macOS formatMenu;表格里的「调整列宽」是 Windows 有而 macOS 没有的(两端取并集)。
+        // 「格式化代码块」随代码格式化器一起补上,暂不在此列。
+        let found = listed_under("格式");
+        let listed: Vec<(&str, &str)> = found.iter().map(|(path, action)| (path.as_str(), action.as_str())).collect();
+        assert_eq!(
+            listed,
+            [
+                ("格式 › 加粗", "win.menu-toggleBold"),
+                ("格式 › 斜体", "win.menu-toggleItalic"),
+                ("格式 › 下划线", "win.menu-toggleUnderline"),
+                ("格式 › 删除线", "win.menu-toggleStrike"),
+                ("格式 › 高亮", "win.menu-toggleHighlight"),
+                ("格式 › 行内代码", "win.menu-toggleCode"),
+                ("格式 › 段落样式 › 正文", "win.menu-setParagraph"),
+                ("格式 › 段落样式 › 标题 › 一级标题", "win.menu-setHeading1"),
+                ("格式 › 段落样式 › 标题 › 二级标题", "win.menu-setHeading2"),
+                ("格式 › 段落样式 › 标题 › 三级标题", "win.menu-setHeading3"),
+                ("格式 › 段落样式 › 标题 › 四级标题", "win.menu-setHeading4"),
+                ("格式 › 段落样式 › 标题 › 五级标题", "win.menu-setHeading5"),
+                ("格式 › 段落样式 › 标题 › 六级标题", "win.menu-setHeading6"),
+                ("格式 › 段落样式 › 提升标题级别", "win.menu-promoteHeading"),
+                ("格式 › 段落样式 › 降低标题级别", "win.menu-demoteHeading"),
+                ("格式 › 列表 › 无序列表", "win.menu-toggleBulletList"),
+                ("格式 › 列表 › 有序列表", "win.menu-toggleOrderedList"),
+                ("格式 › 列表 › 任务列表", "win.menu-toggleTaskList"),
+                ("格式 › 列表 › 增加列表缩进", "win.menu-indentListItem"),
+                ("格式 › 列表 › 减少列表缩进", "win.menu-outdentListItem"),
+                ("格式 › 引用", "win.menu-toggleBlockquote"),
+                ("格式 › 代码块", "win.menu-toggleCodeBlock"),
+                ("格式 › 提示框 › 备注", "win.menu-insertAlertNote"),
+                ("格式 › 提示框 › 提示", "win.menu-insertAlertTip"),
+                ("格式 › 提示框 › 重要", "win.menu-insertAlertImportant"),
+                ("格式 › 提示框 › 警告", "win.menu-insertAlertWarning"),
+                ("格式 › 提示框 › 注意", "win.menu-insertAlertCaution"),
+                ("格式 › 段落操作 › 段前插入行", "win.menu-insertLineBefore"),
+                ("格式 › 段落操作 › 段后插入行", "win.menu-insertLineAfter"),
+                ("格式 › 段落操作 › 重复该段", "win.menu-duplicateParagraph"),
+                ("格式 › 段落操作 › 删除该段", "win.menu-deleteParagraph"),
+                ("格式 › 表格 › 编辑表格标题…", "win.menu-editTableCaption"),
+                ("格式 › 表格 › 在上方添加行", "win.menu-addRowBefore"),
+                ("格式 › 表格 › 在下方添加行", "win.menu-addRowAfter"),
+                ("格式 › 表格 › 删除当前行", "win.menu-deleteRow"),
+                ("格式 › 表格 › 在左侧添加列", "win.menu-addColumnBefore"),
+                ("格式 › 表格 › 在右侧添加列", "win.menu-addColumnAfter"),
+                ("格式 › 表格 › 删除当前列", "win.menu-deleteColumn"),
+                ("格式 › 表格 › 左对齐", "win.menu-alignTableLeft"),
+                ("格式 › 表格 › 居中对齐", "win.menu-alignTableCenter"),
+                ("格式 › 表格 › 右对齐", "win.menu-alignTableRight"),
+                ("格式 › 表格 › 调整列宽 › 根据内容调整列宽", "win.menu-fitTableContents"),
+                ("格式 › 表格 › 调整列宽 › 平均分配列宽", "win.menu-distributeTableColumns"),
+                ("格式 › 表格 › 调整列宽 › 恢复自动列宽", "win.menu-resetTableWidths"),
+                ("格式 › 表格 › 删除表格", "win.menu-deleteTable"),
+                ("格式 › 图片 › 更换图片…", "win.menu-changeImage"),
+                ("格式 › 图片 › 编辑图片标题…", "win.menu-editImageCaption"),
+                ("格式 › 图片 › 50%", "win.menu-resizeImage50"),
+                ("格式 › 图片 › 75%", "win.menu-resizeImage75"),
+                ("格式 › 图片 › 90%", "win.menu-resizeImage90"),
+                ("格式 › 图片 › 100%", "win.menu-resizeImage100"),
+                ("格式 › 图片 › 顺时针旋转图片", "win.menu-rotateImage"),
+                ("格式 › 图片 › 将图片另存为…", "win.menu-saveImageAs"),
+                ("格式 › 格式刷", "win.menu-formatPainter"),
+                ("格式 › 应用格式刷", "win.menu-formatPainterApply"),
+                ("格式 › 清除格式", "win.menu-clearFormat"),
+            ]
+        );
+    }
+
+    #[test]
+    fn submenu_parents_are_registered_with_their_items() {
+        // 父项的动作 `win.menu-<x>Parent` 与子项一起登记:条目指向的动作不存在时,GTK 不显示该条目。
+        let menu = main_menu_model("zh-Hans", &[], &[], false, &|_| None);
+        let commands = model_commands(menu.upcast_ref::<gio::MenuModel>());
+        for (parent, _) in crate::ui::menu_model::SUBMENU_PARENTS {
+            assert!(commands.iter().any(|command| command == parent), "子菜单父项 {parent} 没有登记动作");
         }
     }
 
     #[test]
     fn every_command_action_is_refreshed() {
-        // 每个条目要么是 `win.menu-<id>`(由 window.rs 的 refresh_menu_actions 刷新),
+        // 每个条目要么是 `win.menu-<id>`(含子菜单的父项;由 window.rs 的 refresh_menu_actions 刷新),
         // 要么是 install_actions 里的专用动作(同一处刷新)。不在这两类的条目会一直可点。
         let dedicated = [
             "win.newMarkdown",
@@ -524,8 +726,9 @@ mod tests {
                         .expect("夹具是合法 JSON"),
                 ));
                 let known = kernel.has_action(command)
-                    || matches!(crate::bridge::command_router::route(command), crate::bridge::command_router::CommandRoute::Host(_));
-                assert!(known, "菜单里的 {command} 既不是宿主命令,也不在内核表里");
+                    || matches!(crate::bridge::command_router::route(command), crate::bridge::command_router::CommandRoute::Host(_))
+                    || crate::ui::menu_model::submenu_parent(command).is_some();
+                assert!(known, "菜单里的 {command} 既不是宿主命令,不在内核表里,也不是子菜单父项");
             } else {
                 assert!(dedicated.contains(&name), "菜单里的 {name} 不是已知的专用动作");
             }

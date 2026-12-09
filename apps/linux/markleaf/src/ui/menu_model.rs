@@ -27,8 +27,8 @@ pub struct MenuContext<'a> {
     pub host: HostToggles,
 }
 
-/// 有勾选态的命令(开关型)。菜单项写成 `win.menu-<id>(true)`,动作状态为 true 时打勾。
-/// 内核命令的勾选看 commandStateChanged 的 checked;宿主开关看 [`checked`]。
+/// 有勾选态的命令(开关型)。菜单项指向 `win.menu-<id>`(不带 target),动作是布尔有状态的,
+/// 状态为 true 时打勾。内核命令的勾选看 commandStateChanged 的 checked;宿主开关看 [`checked`]。
 pub const TOGGLE_COMMANDS: &[&str] = &[
     "toggleBold",
     "toggleItalic",
@@ -48,6 +48,14 @@ pub const TOGGLE_COMMANDS: &[&str] = &[
     "setHeading4",
     "setHeading5",
     "setHeading6",
+    // 光标在链接里时打勾(内核的 setLink;与 macOS 相同)。
+    "insertLink",
+    // 表格当前的对齐方式(内核报 checked)。
+    "alignTableLeft",
+    "alignTableCenter",
+    "alignTableRight",
+    // 格式刷已拿起时打勾。
+    "formatPainter",
     "toggleSidebar",
     "toggleStatusBar",
     "toggleReadOnlyMode",
@@ -60,6 +68,27 @@ pub const TOGGLE_COMMANDS: &[&str] = &[
 /// 某个命令是否有勾选态(见 [`TOGGLE_COMMANDS`])。
 pub fn is_toggle(command: &str) -> bool {
     TOGGLE_COMMANDS.contains(&command)
+}
+
+/// 子菜单的父项(`win.menu-<父项>`):本身不是命令,点它是展开子菜单;可不可点取组内一个
+/// 代表命令的可点性(对齐 macOS MenuRouter.submenuParents 的 enablementCommand)——没有文档、
+/// 光标不在表格里、没有选中的图片时,整个子菜单跟着置灰。
+pub const SUBMENU_PARENTS: &[(&str, &str)] = &[
+    ("copyAsParent", "copyPlain"),
+    ("insertImageParent", "insertImage"),
+    ("paragraphStyleParent", "setParagraph"),
+    ("headingParent", "setHeading1"),
+    ("listParent", "toggleBulletList"),
+    ("alertParent", "insertAlertNote"),
+    ("paragraphActionsParent", "insertLineBefore"),
+    ("tableParent", "addRowAfter"),
+    ("tableWidthsParent", "fitTableContents"),
+    ("imageParent", "saveImageAs"),
+];
+
+/// 父项的可点性所取的代表命令;`command` 不是子菜单父项时返回 None。
+pub fn submenu_parent(command: &str) -> Option<&'static str> {
+    SUBMENU_PARENTS.iter().find(|(parent, _)| *parent == command).map(|(_, representative)| *representative)
 }
 
 /// 勾选态:宿主开关取各自的现状,其余取内核报的 checked。
@@ -89,12 +118,16 @@ fn is_tab_command(command: &str) -> bool {
 
 /// 命令此刻是否可用。判断顺序对齐 macOS 的 validateMenuItem:
 ///
+/// 0. 子菜单的父项跟随组内的代表命令([`SUBMENU_PARENTS`])。
 /// 1. 内核 `actions` 表里有条目的命令(撤销、格式、插入、拷贝……)按内核报的状态,
 ///    粘贴另看系统剪贴板。拷贝与插入表格这类最终由宿主配合完成的命令也在其中——
 ///    内核照样报它们此刻成不成立。
 /// 2. 没有活动标签(空窗口):只有白名单里的命令可用,其余全部置灰。
 /// 3. 有活动标签:标签命令、保存、重命名各有前提;其余宿主命令(导出、打印、视图……)可用。
 pub fn availability(command: &str, context: &MenuContext<'_>) -> bool {
+    if let Some(representative) = submenu_parent(command) {
+        return availability(representative, context);
+    }
     if let Some(kernel) = context.kernel.filter(|_| context.state.has_document) {
         if kernel.has_action(command) {
             return kernel.command_enabled(command, context.host.clipboard_has_content);
@@ -192,6 +225,78 @@ mod tests {
         for enabled in ["copy", "cut", "copyPlain"] {
             assert!(availability(enabled, &context), "{enabled} 有选区时应可用");
         }
+        // 补进菜单的插入与格式命令同理:插入图片、超链接、段落操作、格式刷在段落里可用;
+        // 标题升降级要光标在标题里,列表缩进要在列表里,表格与图片命令要在表格里、选中图片。
+        let context = menu_context(&state, Some(&kernel));
+        for enabled in [
+            "insertImage", "insertImageFromUrl", "insertLink", "insertLineBefore", "duplicateParagraph", "deleteParagraph", "formatPainter",
+        ] {
+            assert!(availability(enabled, &context), "{enabled} 在段落里应可用");
+        }
+        for disabled in [
+            "promoteHeading", "demoteHeading", "indentListItem", "outdentListItem", "addRowBefore", "deleteTable", "fitTableContents", "changeImage",
+            "resizeImage50", "rotateImage", "saveImageAs",
+        ] {
+            assert!(!availability(disabled, &context), "{disabled} 在段落里应置灰");
+        }
+        // 「应用格式刷」要先把格式刷拿起来。
+        assert!(!availability("formatPainterApply", &context));
+        let armed = kernel_with(serde_json::json!({ "formatPainterApply": { "enabled": true, "checked": false } }));
+        assert!(availability("formatPainterApply", &menu_context(&state, Some(&armed))));
+    }
+
+    #[test]
+    fn submenu_parents_follow_their_representative_command() {
+        // 光标在段落里,没有选区:复制为、表格、调整列宽、图片这几组里没有一条可用,父项跟着置灰;
+        // 段落样式、标题、列表、提示框、段落操作、插入图片照常可点。
+        let state = open_document();
+        let kernel = kernel();
+        let context = menu_context(&state, Some(&kernel));
+        for disabled in ["copyAsParent", "tableParent", "tableWidthsParent", "imageParent"] {
+            assert!(!availability(disabled, &context), "{disabled} 此刻应置灰");
+        }
+        for enabled in [
+            "insertImageParent", "paragraphStyleParent", "headingParent", "listParent", "alertParent", "paragraphActionsParent",
+        ] {
+            assert!(availability(enabled, &context), "{enabled} 此刻应可点");
+        }
+        // 有选区:「复制为」可点。
+        let selected = kernel_with(serde_json::json!({ "copyPlainText": { "enabled": true, "checked": false } }));
+        assert!(availability("copyAsParent", &menu_context(&state, Some(&selected))));
+        // 光标进了表格、并选中了图片(载荷里把这几条报成可用):三组都可点。
+        let inside = kernel_with(serde_json::json!({
+            "addRowAfter": { "enabled": true, "checked": false },
+            "fitTableContents": { "enabled": true, "checked": false },
+            "saveImageAs": { "enabled": true, "checked": false },
+        }));
+        let context = menu_context(&state, Some(&inside));
+        for enabled in ["tableParent", "tableWidthsParent", "imageParent"] {
+            assert!(availability(enabled, &context), "{enabled} 此刻应可点");
+        }
+        // 空窗口:所有父项都置灰。
+        let empty = MenuState::default();
+        let context = menu_context(&empty, None);
+        for (parent, _) in SUBMENU_PARENTS {
+            assert!(!availability(parent, &context), "{parent} 在空窗口里应置灰");
+        }
+    }
+
+    #[test]
+    fn submenu_parents_are_unique_and_stand_for_known_commands() {
+        // 父项不重复;代表命令要么是宿主命令、要么在内核表里,而且不能又是开关、又是另一个父项。
+        let kernel = kernel();
+        let mut seen = std::collections::BTreeSet::new();
+        for (parent, representative) in SUBMENU_PARENTS {
+            assert!(seen.insert(*parent), "{parent} 出现两次");
+            assert!(!is_toggle(parent), "{parent} 不能既是子菜单父项,又是开关");
+            assert!(submenu_parent(representative).is_none(), "{parent} 指向了另一个父项 {representative}");
+            let known = kernel.has_action(representative)
+                || matches!(
+                    crate::bridge::command_router::route(representative),
+                    crate::bridge::command_router::CommandRoute::Host(_)
+                );
+            assert!(known, "{parent} 的代表命令 {representative} 既不是宿主命令,也不在内核表里");
+        }
     }
 
     #[test]
@@ -275,6 +380,21 @@ mod tests {
         assert!(checked("setParagraph", &context));
         assert!(!checked("toggleBold", &context));
         assert!(!checked("setHeading1", &context));
+        assert!(!checked("insertLink", &context));
+        assert!(!checked("formatPainter", &context));
+        // 链接、表格对齐、格式刷的勾选同样取内核的 checked(菜单 id 经别名表对上动作名);
+        // 置灰的条目照样带勾(只读的表格里对齐方式仍显示出来)。
+        let marked = kernel_with(serde_json::json!({
+            "setLink": { "enabled": true, "checked": true },
+            "alignTableLeft": { "enabled": false, "checked": true },
+            "formatPainter": { "enabled": true, "checked": true },
+        }));
+        let marked = menu_context(&state, Some(&marked));
+        assert!(checked("insertLink", &marked));
+        assert!(checked("alignTableLeft", &marked));
+        assert!(!checked("alignTableRight", &marked));
+        assert!(!availability("alignTableLeft", &marked));
+        assert!(checked("formatPainter", &marked));
         // 宿主开关取宿主记住的现状:默认都关着。
         for command in ["toggleSidebar", "toggleStatusBar", "toggleFocusMode", "toggleEditorFocusMode", "toggleTypewriterMode"] {
             assert!(!checked(command, &context), "{command} 默认不勾选");

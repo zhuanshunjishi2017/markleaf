@@ -3,6 +3,10 @@
 //   有文档、有选区:拷贝、剪切可点;加粗没有勾选;
 //   有文档、没有选区:拷贝、剪切置灰,粘贴看剪贴板;
 //   加粗之后「加粗」打勾;再点一次取消勾选;
+//   子菜单的父项随光标所在的对象置灰(正文里「表格」「图片」置灰,进了表格才可点);
+//   子菜单逐层弹出(嵌套形态):三层同时可见,上面两层的条目不消失;
+//   两个同名的子菜单(插入 › 图片、格式 › 图片)各显示自己的条目;
+//   深层子菜单里的命令(格式 › 段落样式 › 标题 › 一级标题)落在光标所在的段上;
 //   关闭全部标签(空窗口):保存、另存为、导出、加粗置灰,新建、打开、偏好设置可点。
 //   条目旁的快捷键提示:条目改指各自的动作之后,提示要写在条目上才不会丢;保存、打开、查找
 //   这些专用动作的条目同理(它们的按键登记在 win.command::<id> 上)。
@@ -17,14 +21,17 @@ use markleaf::editor::webview::build_context;
 use markleaf::ui::window::AppWindow;
 
 use super::widgets::{
-    activate_command, click_menu_item, clipboard_mime_types, find_editor, find_menu_item, focus_editor, js, select, set_clipboard_content, set_clipboard_text,
-    step, wait_focus_on, wait_status,
+    activate_command, click_menu_item, clipboard_mime_types, find_active_editor, find_editor, find_menu_item, focus_editor, js, menu_item_is_shown,
+    select, set_clipboard_content, set_clipboard_text, step, wait_focus_on, wait_status,
 };
 use super::{Scratch, Session};
 
 const MARKDOWN: &str = "第一段正文,后面是[链接文字](https://example.com/a)。\n\n第二段正文。\n";
 
-/// 编辑器里选中的文字与加粗的文字。
+/// 第二个文档:带一张表格(单独一个文件,见 [`submenu_in_table`])。
+const TABLE_MARKDOWN: &str = "| 甲 | 乙 |\n| --- | --- |\n| 单元甲 | 单元乙 |\n";
+
+/// 编辑器里选中的文字、加粗的文字与各级标题(标签名与文字)。
 const STATE: &str = r#"(() => {
   const editor = document.querySelector('.ProseMirror');
   if (!editor) return { loaded: false };
@@ -34,6 +41,8 @@ const STATE: &str = r#"(() => {
     text: editor.textContent,
     selected: selection ? selection.toString() : '',
     bold: [...editor.querySelectorAll('strong, b')].map((node) => node.textContent),
+    // 各级标题:(标签名, 文字)。
+    headings: [...editor.querySelectorAll('h1, h2, h3, h4, h5, h6')].map((node) => [node.tagName.toLowerCase(), node.textContent]),
   };
 })()"#;
 
@@ -44,6 +53,8 @@ struct Context {
     _scratch: Scratch,
     window: Rc<AppWindow>,
     webview: Rc<webkit::WebView>,
+    /// 带表格的文档,「光标在表格里」那一步用。
+    table: std::path::PathBuf,
 }
 
 /// 一个菜单条目此刻的样子:能不能点、有没有打勾。
@@ -135,7 +146,11 @@ pub fn run(session: &Rc<Session>) {
     }
     let scratch = Scratch::new("menu-state");
     let document = scratch.path().join("notes").join("doc.md");
-    if let Err(error) = std::fs::create_dir_all(document.parent().expect("文档有目录")).and_then(|()| std::fs::write(&document, MARKDOWN.as_bytes())) {
+    let table = scratch.path().join("notes").join("table.md");
+    if let Err(error) = std::fs::create_dir_all(document.parent().expect("文档有目录"))
+        .and_then(|()| std::fs::write(&document, MARKDOWN.as_bytes()))
+        .and_then(|()| std::fs::write(&table, TABLE_MARKDOWN.as_bytes()))
+    {
         session.fail(format!("写测试文档失败:{error}"));
         return;
     }
@@ -163,7 +178,7 @@ pub fn run(session: &Rc<Session>) {
             session.fail("窗口里找不到编辑器 WebView");
             return;
         };
-        let context = Rc::new(Context { _scratch: scratch, window: window.clone(), webview });
+        let context = Rc::new(Context { _scratch: scratch, window: window.clone(), webview, table });
         wait_loaded(session, context, 60, with_selection);
     });
 }
@@ -323,7 +338,181 @@ fn undo_after_edit(session: &Rc<Session>, context: Rc<Context>) {
             println!("[probe] 加粗之后:撤销 {undo:?} 重做 {redo:?}");
             expect!(session, undo.is_some_and(|look| look.sensitive), "加粗之后「撤销」应可点:{undo:?}");
             expect!(session, redo.is_some_and(|look| !look.sensitive), "没有撤销过时「重做」应置灰:{redo:?}");
-            close_menu(session, window.clone(), context.webview.clone(), move |session| save_then_close(session, context.clone()));
+            close_menu(session, window.clone(), context.webview.clone(), move |session| submenu_parents(session, context.clone()));
+        });
+    });
+}
+
+/// 4c. 子菜单的父项随光标所在的对象置灰;子菜单逐层弹出。
+///
+/// 正文里:「表格」「图片」置灰(里面没有一条可用),「段落样式」可点。展开「段落样式」,「正文」
+/// 打勾,再展开「标题」,各级标题都在,上一层的条目还在原处(逐层弹出,不是翻页)。
+///
+/// 两个都叫「图片」的子菜单(插入 › 图片、格式 › 图片)各自是自己的浮层:翻页形态下它们同名、
+/// 撞在同一页上,点「插入 › 图片」打开的是「格式 › 图片」那一页,两项插入图片就点不到了。
+fn submenu_parents(session: &Rc<Session>, context: Rc<Context>) {
+    println!("[probe] 主菜单状态:子菜单的父项");
+    select(session, context.webview.clone(), "第一段正文", 2, 2, move |session| {
+        let window = context.window.clone();
+        open_menu(session, context.window.clone(), move |session| {
+            expect!(session, click_menu_item(window.gtk_window(), "格式"), "主菜单里没有「格式」");
+            step(session, 400, move |session| {
+                let table = look(window.gtk_window(), "表格");
+                let image = look(window.gtk_window(), "图片");
+                let paragraph_style = look(window.gtk_window(), "段落样式");
+                println!("[probe] 正文里的格式菜单:表格 {table:?} 图片 {image:?} 段落样式 {paragraph_style:?}");
+                expect!(session, table.is_some_and(|look| !look.sensitive), "光标在正文里时「表格」应置灰:{table:?}");
+                expect!(session, image.is_some_and(|look| !look.sensitive), "光标在正文里时「图片」应置灰:{image:?}");
+                expect!(session, paragraph_style.is_some_and(|look| look.sensitive), "「段落样式」应可点:{paragraph_style:?}");
+                expect!(session, click_menu_item(window.gtk_window(), "段落样式"), "点不到「段落样式」");
+                step(session, 400, move |session| {
+                    let paragraph = look(window.gtk_window(), "正文");
+                    let promote = look(window.gtk_window(), "提升标题级别");
+                    println!("[probe] 段落样式子菜单:正文 {paragraph:?} 提升标题级别 {promote:?}");
+                    expect!(session, paragraph.is_some_and(|look| look.sensitive && look.checked), "段落样式子菜单里「正文」应打勾:{paragraph:?}");
+                    expect!(session, promote.is_some_and(|look| !look.sensitive), "光标在正文里时「提升标题级别」应置灰:{promote:?}");
+                    expect!(session, click_menu_item(window.gtk_window(), "标题"), "点不到「标题」");
+                    step(session, 400, move |session| {
+                        let first = look(window.gtk_window(), "一级标题");
+                        let sixth = look(window.gtk_window(), "六级标题");
+                        println!("[probe] 标题子菜单:一级标题 {first:?} 六级标题 {sixth:?}");
+                        expect!(session, first.is_some_and(|look| look.sensitive && !look.checked), "标题子菜单里「一级标题」应可点、不打勾:{first:?}");
+                        expect!(session, sixth.is_some_and(|look| look.sensitive), "标题子菜单里「六级标题」应可点:{sixth:?}");
+                        // 逐层弹出:进了两层之后,上面两层(段落样式、格式)的条目还显示着。
+                        let stacked = menu_item_is_shown(window.gtk_window(), "正文")
+                            && menu_item_is_shown(window.gtk_window(), "段落样式")
+                            && menu_item_is_shown(window.gtk_window(), "加粗");
+                        expect!(session, stacked, "逐层弹出时上面两层的条目应还显示着");
+                        println!("[probe] 子菜单逐层展开,三层同时可见");
+                        close_menu(session, window.clone(), context.webview.clone(), move |session| same_name_submenus(session, context.clone()));
+                    });
+                });
+            });
+        });
+    });
+}
+
+/// 4c'. 两个同名的子菜单(插入 › 图片、格式 › 图片)各显示自己的条目。
+///
+/// 正文里「插入 › 图片」可点(插入图片只要能编辑),「格式 › 图片」置灰(要选中图片),所以
+/// 这一页就是「插入 › 图片」自己的:两项插入图片在里面,格式那组的编辑项不在。
+fn same_name_submenus(session: &Rc<Session>, context: Rc<Context>) {
+    println!("[probe] 主菜单状态:同名的两个「图片」子菜单");
+    let window = context.window.clone();
+    open_menu(session, context.window.clone(), move |session| {
+        expect!(session, click_menu_item(window.gtk_window(), "插入"), "主菜单里没有「插入」");
+        step(session, 400, move |session| {
+            let image = look(window.gtk_window(), "图片");
+            println!("[probe] 插入菜单:图片 {image:?}");
+            expect!(session, image.is_some_and(|look| look.sensitive), "正文里「插入 › 图片」应可点:{image:?}");
+            expect!(session, click_menu_item(window.gtk_window(), "图片"), "点不到「插入 › 图片」");
+            step(session, 400, move |session| {
+                let local = look(window.gtk_window(), "插入本地图片…");
+                let remote = look(window.gtk_window(), "插入来自互联网的图片…");
+                let caption = menu_item_is_shown(window.gtk_window(), "编辑图片标题…");
+                let resize = menu_item_is_shown(window.gtk_window(), "50%");
+                println!("[probe] 插入 › 图片:插入本地图片… {local:?} 插入来自互联网的图片… {remote:?} 编辑图片标题…显示 {caption} 50% 显示 {resize}");
+                expect!(session, local.is_some_and(|look| look.sensitive), "「插入 › 图片」里应有「插入本地图片…」且可点:{local:?}");
+                expect!(session, remote.is_some_and(|look| look.sensitive), "「插入 › 图片」里应有「插入来自互联网的图片…」且可点:{remote:?}");
+                expect!(session, !caption, "「插入 › 图片」里不该出现「格式 › 图片」的条目(编辑图片标题…)");
+                expect!(session, !resize, "「插入 › 图片」里不该出现「格式 › 图片」的条目(50%)");
+                close_menu(session, window.clone(), context.webview.clone(), move |session| deep_submenu_command(session, context.clone()));
+            });
+        });
+    });
+}
+
+/// 4c''. 深层子菜单里的命令也要落在选区上:选中一段文字,经「格式 › 段落样式 › 标题 › 一级标题」
+/// 把它变成标题。嵌套形态下这是第三层浮层,选区看护只挂在主浮层上。
+fn deep_submenu_command(session: &Rc<Session>, context: Rc<Context>) {
+    // 第一段正文没被动过(第二段的前四个字在「加粗的勾选」那一步起就是粗体,按纯文本找不到)。
+    println!("[probe] 主菜单状态:深层子菜单里的命令落在选区上");
+    select(session, context.webview.clone(), "第一段正文", 0, 4, move |session| {
+        let window = context.window.clone();
+        open_menu(session, context.window.clone(), move |session| {
+            expect!(session, click_menu_item(window.gtk_window(), "格式"), "主菜单里没有「格式」");
+            step(session, 400, move |session| {
+                expect!(session, click_menu_item(window.gtk_window(), "段落样式"), "点不到「段落样式」");
+                step(session, 400, move |session| {
+                    expect!(session, click_menu_item(window.gtk_window(), "标题"), "点不到「标题」");
+                    step(session, 400, move |session| {
+                        expect!(session, click_menu_item(window.gtk_window(), "一级标题"), "点不到「一级标题」");
+                        // 条目按下之后整个菜单收起,焦点交还编辑器;等焦点到了再读文档。
+                        wait_focus_on(session, window.clone(), context.webview.clone(), "深层子菜单收起后", 20, move |session| {
+                            read_state(session, context.clone(), move |session, state| {
+                                // 标题级别作用于光标所在的整段:第一段整段成为一级标题。
+                                let headings = &state["headings"];
+                                println!("[probe] 深层子菜单之后:标题 {headings}");
+                                expect!(
+                                    session,
+                                    headings == &serde_json::json!([["h1", "第一段正文,后面是链接文字。"]]),
+                                    "「格式 › 段落样式 › 标题 › 一级标题」没有落在光标所在的段上:{state}"
+                                );
+                                println!("[probe] 深层子菜单里的命令落在了光标所在的段上");
+                                submenu_in_table(session, context.clone());
+                            });
+                        });
+                    });
+                });
+            });
+        });
+    });
+}
+
+/// 4d. 光标在表格里:「表格」可点,里面的表格命令跟着可点。
+///
+/// 表格放在另一个文档里、另开一个标签:带表格的文档一载入,内核就报「可撤销」(撤销一步之后
+/// 文档不变),放进第一个文档的话,前面「没编辑过时撤销置灰」的前提就不成立了。看完关掉
+/// 这个标签(没有修改,不会问),回到第一个文档去。
+fn submenu_in_table(session: &Rc<Session>, context: Rc<Context>) {
+    println!("[probe] 主菜单状态:光标在表格里");
+    context.window.open_document_in_tab(&context.table);
+    step(session, 1500, move |session| {
+        let Some(webview) = find_active_editor(context.window.gtk_window()).map(Rc::new) else {
+            session.fail("新标签里找不到编辑器 WebView");
+            return;
+        };
+        wait_table_loaded(session, context.clone(), webview, 40);
+    });
+}
+
+/// 等带表格的文档载入:页面里出现表格单元的文字。
+fn wait_table_loaded(session: &Rc<Session>, context: Rc<Context>, webview: Rc<webkit::WebView>, attempts: u32) {
+    if attempts == 0 {
+        session.fail("带表格的文档没有在限定时间内载入");
+        return;
+    }
+    js(session, webview.clone(), STATE, move |session, state| {
+        if state["text"].as_str().is_some_and(|text| text.contains("单元甲")) {
+            in_table_cell(session, context, webview);
+        } else {
+            step(session, 150, move |session| wait_table_loaded(session, context, webview, attempts - 1));
+        }
+    });
+}
+
+fn in_table_cell(session: &Rc<Session>, context: Rc<Context>, webview: Rc<webkit::WebView>) {
+    select(session, webview.clone(), "单元甲", 0, 0, move |session| {
+        let window = context.window.clone();
+        open_menu(session, context.window.clone(), move |session| {
+            expect!(session, click_menu_item(window.gtk_window(), "格式"), "主菜单里没有「格式」");
+            step(session, 400, move |session| {
+                let table = look(window.gtk_window(), "表格");
+                println!("[probe] 表格里的格式菜单:表格 {table:?}");
+                expect!(session, table.is_some_and(|look| look.sensitive), "光标在表格里时「表格」应可点:{table:?}");
+                expect!(session, click_menu_item(window.gtk_window(), "表格"), "点不到「表格」");
+                step(session, 400, move |session| {
+                    let add_row = look(window.gtk_window(), "在上方添加行");
+                    let delete_table = look(window.gtk_window(), "删除表格");
+                    println!("[probe] 表格子菜单:在上方添加行 {add_row:?} 删除表格 {delete_table:?}");
+                    expect!(session, add_row.is_some_and(|look| look.sensitive), "表格子菜单里「在上方添加行」应可点:{add_row:?}");
+                    expect!(session, delete_table.is_some_and(|look| look.sensitive), "表格子菜单里「删除表格」应可点:{delete_table:?}");
+                    close_menu(session, window.clone(), webview.clone(), move |session| {
+                        activate_command(&context.window, "closeCurrentTab");
+                        step(session, 800, move |session| save_then_close(session, context.clone()));
+                    });
+                });
+            });
         });
     });
 }

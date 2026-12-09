@@ -722,11 +722,26 @@ pub fn wait_closed(
 }
 
 /// 模型菜单(gio::Menu 弹出的菜单)里的条目:类型是 GtkModelButton,文案在 text 属性上。
+///
+/// 主菜单逐层弹出,各层浮层的条目都在窗口的控件树里,同一个名字会出现多次(「图片」在
+/// 「插入」和「格式」下各有一个):开着的几层上的条目是已映射的,先在已映射的里找;都没开时
+/// (条目还没显示)退回到控件树里找,交给调用方判断可不可点。
 pub fn find_menu_item(root: &impl IsA<gtk::Widget>, text: &str) -> Option<gtk::Widget> {
+    let is_item = |widget: &gtk::Widget| {
+        widget.type_().name() == "GtkModelButton" && widget.property::<Option<String>>("text").as_deref() == Some(text)
+    };
+    let root = root.upcast_ref::<gtk::Widget>();
+    find_widget(root, &|widget| widget.is_mapped() && is_item(widget)).or_else(|| find_widget(root, &is_item))
+}
+
+/// 文字是 `text` 的菜单条目此刻是否显示着(在浮层的当前页上)。
+pub fn menu_item_is_shown(root: &impl IsA<gtk::Widget>, text: &str) -> bool {
     find_widget(root.upcast_ref::<gtk::Widget>(), &|widget| {
         widget.type_().name() == "GtkModelButton"
-            && widget.property::<String>("text") == text
+            && widget.is_mapped()
+            && widget.property::<Option<String>>("text").as_deref() == Some(text)
     })
+    .is_some()
 }
 
 /// 点模型菜单里的条目(子菜单条目点了会展开下一级);找不到条目返回 false。

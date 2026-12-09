@@ -33,6 +33,8 @@ const HOST_COMMANDS: &[&str] = &[
     // 数学/脚注/Mermaid/代码块切换等内核自带无参实现:透传(不在此集合)。
     "insertLink", "insertImage", "insertImageFromUrl", "changeImage",
     "saveImageAs", "saveMermaidAs",
+    // 调整图片大小:菜单 id 带着百分比,内核收的是 resizeImage 加文本参数(与 macOS 相同)。
+    "resizeImage50", "resizeImage75", "resizeImage90", "resizeImage100",
     "resetFootnoteLabel", "goToFootnoteReference",
     "clearFootnoteReferences", "deleteFootnote", "editMermaid",
     "rerenderMermaid", "deleteMermaid",
@@ -75,9 +77,11 @@ mod tests {
         }
         // 要先问用户、再带着参数发给内核的命令必须由宿主处理(参数在宿主对话框里拿)。
         // 取自各端都要宿主配合的命令:拿参数的对话框、选文件的图片命令、等回包的跳转。
+        // 调整图片大小的 id 内核不认识,透传过去没有反应。
         for host_id in [
             "insertLink", "insertFootnote", "insertTable", "declareCodeLanguage", "setMathNumber",
             "insertImage", "changeImage", "saveImageAs", "goToFootnoteReference", "copyCodeBlock", "editMath", "editMermaid",
+            "resizeImage50", "resizeImage75", "resizeImage90", "resizeImage100",
         ] {
             assert!(HOST_COMMANDS.contains(&host_id), "{host_id} 应由宿主处理");
         }

@@ -2686,27 +2686,30 @@ impl AppWindow {
     /// 而不是共用的 `win.command::<id>`:可点与否只能落在动作的 enabled 上,每个菜单
     /// 条目要有自己的动作才能各自置灰。按下之后与快捷键走同一个入口(dispatch_command)。
     ///
-    /// 开关型命令(menu_model::TOGGLE_COMMANDS)建布尔有状态的动作,菜单项写成
-    /// `win.menu-<id>(true)`:动作状态为 true 时打勾。按下时内核(或宿主开关)自己翻转,
-    /// 新的状态随 commandStateChanged 回来,再由 refresh_menu_actions 写进动作。
+    /// 开关型命令(menu_model::TOGGLE_COMMANDS)建布尔有状态的动作,条目不带 target:
+    /// GTK 按动作的形态画条目——不带 target 的布尔状态画成勾,带 target 的画成单选点
+    /// (在 GTK 4.14 与 4.22 上实测)。动作状态为 true 时打勾。按下时内核(或宿主开关)
+    /// 自己翻转,新的状态随 commandStateChanged 回来,再由 refresh_menu_actions 写进动作。
+    ///
+    /// 子菜单的父项(menu_model::SUBMENU_PARENTS)只管可不可点,不接处理:点父项是展开
+    /// 子菜单,GTK 会顺带触发它的动作,没人听就是了。
     fn menu_action(self: &Rc<Self>, command: &str) -> gio::SimpleAction {
         if let Some(action) = self.menu_actions.borrow().get(command) {
             return action.clone();
         }
         let name = format!("menu-{command}");
         let action = if menu_model::is_toggle(command) {
-            gio::SimpleAction::new_stateful(&name, Some(&bool::static_variant_type()), &false.to_variant())
+            gio::SimpleAction::new_stateful(&name, None, &false.to_variant())
         } else {
             gio::SimpleAction::new(&name, None)
         };
-        let owned = command.to_string();
-        // 普通动作发 activate;有状态的动作发 change_state(参数是菜单项的 target)。
-        // 两者的处理一样:执行命令,状态由命令执行后的结果决定。
-        let this = self.clone();
-        let for_activate = owned.clone();
-        action.connect_activate(move |_, _| this.dispatch_command(&for_activate));
-        let this = self.clone();
-        action.connect_change_state(move |_, _| this.dispatch_command(&owned));
+        if menu_model::submenu_parent(command).is_none() {
+            // 点条目激活动作:普通动作与有状态的动作都发 activate(接了处理函数,GIO 就不会
+            // 自作主张去翻转状态)。处理一样——执行命令,状态由命令执行后的结果决定。
+            let owned = command.to_string();
+            let this = self.clone();
+            action.connect_activate(move |_, _| this.dispatch_command(&owned));
+        }
         self.window.add_action(&action);
         self.menu_actions.borrow_mut().insert(command.to_string(), action.clone());
         action
@@ -2730,7 +2733,7 @@ impl AppWindow {
     ];
 
     /// 按此刻的现状刷新主菜单每个动作的可点与勾选(菜单模型重建之前调用)。
-    /// 开关型的勾选:有状态动作的状态写到 true 时,模型里 `win.menu-<id>(true)` 的条目才打勾。
+    /// 开关型的勾选:有状态动作的状态写到 true 时,模型里 `win.menu-<id>` 的条目才打勾。
     fn refresh_menu_actions(self: &Rc<Self>) {
         let (state, kernel, host) = self.collect_menu_snapshot();
         let context = menu_model::MenuContext { state: &state, kernel: kernel.as_ref(), host };
@@ -3557,9 +3560,19 @@ impl AppWindow {
             self.menu_action(&command);
         }
         self.refresh_menu_actions();
-        // 弹出层用 PopoverMenu(它是 gtk::Popover,能挂 show/closed 的看护);
-        // 条目仍然是 GtkModelButton。PopoverMenuBar 是菜单栏形态的独立控件,不挂在按钮上。
-        let popover = gtk::PopoverMenu::from_model(Some(&model));
+        // 弹出层用 PopoverMenu(它是 gtk::Popover,能挂 show/closed 的看护);条目仍然是
+        // GtkModelButton。PopoverMenuBar 是菜单栏形态的独立控件,不挂在按钮上。
+        //
+        // 形态取 NESTED(子菜单逐层弹出),不用默认的 SLIDING(翻页)。翻页形态把子菜单的页
+        // 存进一个 GtkStack,页名就是条目的标题:4.14 与 4.22 的 gtkmenusectionbox.c 都是按标题
+        // 存页、也按标题取页。「插入 › 图片」和「格式 › 图片」同名,于是撞在同一页上,点「插入 ›
+        // 图片」打开的是「格式 › 图片」那一页,两项插入图片就点不到了(每次打开还报 duplicate
+        // child name in GtkStack)。逐层弹出时每个子菜单是自己的浮层,互不相干。嵌套形态要
+        // GTK 4.14 起(v4_14 feature),正是基线 Ubuntu 24.04。
+        //
+        // 选区看护只挂在这个主浮层上:子浮层弹出、收回时主浮层不收,选区由主浮层的看护守着;
+        // 子浮层里的条目按下之后整个菜单收起,焦点照常交还编辑器。
+        let popover = gtk::PopoverMenu::from_model_full(&model, gtk::PopoverMenuFlags::NESTED);
         menu_button.set_popover(Some(&popover));
 
         let this = self.clone();
@@ -5189,6 +5202,11 @@ impl AppWindow {
             "saveMermaidAs" => self.save_mermaid_as(),
             // macOS 将菜单 id rotateImage 映射为内核 rotateImageClockwise(M1 审计顺延项)。
             "rotateImage" => self.send_command_to_active("rotateImageClockwise"),
+            // 调整图片大小:菜单 id 带着百分比,内核收的是 resizeImage 加文本参数(与 macOS 相同)。
+            "resizeImage50" => self.send_command_to_active_with_text("resizeImage", "50"),
+            "resizeImage75" => self.send_command_to_active_with_text("resizeImage", "75"),
+            "resizeImage90" => self.send_command_to_active_with_text("resizeImage", "90"),
+            "resizeImage100" => self.send_command_to_active_with_text("resizeImage", "100"),
             "undo" | "redo" | "toggleBold" | "toggleItalic" | "toggleUnderline" | "toggleStrike"
             | "toggleHighlight" | "toggleBlockquote" | "promoteHeading" | "demoteHeading"
             | "selectAll" | "exitCode" | "insertHorizontalRule"
