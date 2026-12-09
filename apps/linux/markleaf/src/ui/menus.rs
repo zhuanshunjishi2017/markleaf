@@ -500,6 +500,12 @@ mod tests {
         }
         assert_eq!(accel_of(&table, "格式 › 表格 › 删除当前行"), None);
         assert_eq!(accel_of(&table, "格式 › 图片 › 50%"), None);
+        // 标签页管理里的条目照样带提示。
+        assert_eq!(accel_of(&table, "视图 › 标签页管理 › 下一个标签").as_deref(), Some("<Control>Tab"));
+        assert_eq!(accel_of(&table, "视图 › 标签页管理 › 上一个标签").as_deref(), Some("<Control><Shift>Tab"));
+        assert_eq!(accel_of(&table, "视图 › 标签页管理 › 关闭当前标签页").as_deref(), Some("<Control>w"));
+        assert_eq!(accel_of(&table, "视图 › 标签页管理 › 关闭其他标签").as_deref(), Some("<Control><Alt>w"));
+        assert_eq!(accel_of(&table, "视图 › 标签页管理 › 重新打开关闭的标签").as_deref(), Some("<Control><Shift>T"));
         // 专用动作的条目(保存、另存为、打开、查找这些另建了 win.save 等动作的命令)同理:
         // 它们的按键也登记在 `win.command::<id>` 上,条目所指的动作名下没有加速键可查。
         for (path, expected) in [
@@ -519,10 +525,11 @@ mod tests {
         // 自定义过的快捷键:提示跟着变(菜单每次弹出都重建)。清除之后不再显示。
         let mut settings = crate::data::settings::AppSettings::default();
         settings.shortcuts.insert("copy".to_string(), "<Control><Alt>c".to_string());
-        settings.shortcuts.insert("save".to_string(), "<Control><Alt>w".to_string());
+        // 换一个默认表里没人用的键:默认表会变,别在这里复用某个命令的默认键。
+        settings.shortcuts.insert("save".to_string(), "<Control><Alt>e".to_string());
         let customized = crate::app::shortcuts(&settings);
         assert_eq!(accel_of(&customized, "编辑 › 拷贝").as_deref(), Some("<Control><Alt>c"));
-        assert_eq!(accel_of(&customized, "文件 › 保存").as_deref(), Some("<Control><Alt>w"));
+        assert_eq!(accel_of(&customized, "文件 › 保存").as_deref(), Some("<Control><Alt>e"));
         let mut cleared = crate::ui::shortcuts::default_table();
         cleared.clear_accel("copy");
         assert_eq!(accel_of(&cleared, "编辑 › 拷贝"), None);

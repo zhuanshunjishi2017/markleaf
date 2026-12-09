@@ -102,12 +102,14 @@ pub fn default_table() -> ShortcutTable {
         ("toggleOrderedList", "<Control><Shift>bracketleft"),
         ("toggleTaskList", "<Control><Alt>t"),
         ("restoreClosedTab", "<Control><Shift>T"),
-        // 标签页:macOS 的 tabPrevious / tabNext 与 closeCurrentTab;Ctrl+W、Ctrl+Shift+Tab 与下面的
-        // Alt+1–9 取自 Windows(两端取并集)。「关闭其他标签」在 Windows 是 Ctrl+Shift+W,这个键
-        // 现在给了「关闭窗口」(见 ui::window::install_actions),归属待定,先不绑。
+        // 标签页:macOS 的 tabPrevious / tabNext;Ctrl+W、Ctrl+Shift+Tab 与下面的 Alt+1–9 取自
+        // Windows(两端取并集)。macOS 的「关闭其他标签」没有快捷键,Windows 给它的是 Ctrl+Shift+W,
+        // 那个键在 Linux 上是「关闭窗口」(ui::window::install_actions),所以这里用 Ctrl+Alt+W:
+        // 比 Ctrl+W 多一个 Alt,表示关的范围更大,与 closeFolder 的 Ctrl+Alt+Q 同一种做法。
         ("tabPrevious", "<Control><Shift>Tab"),
         ("tabNext", "<Control>Tab"),
         ("closeCurrentTab", "<Control>w"),
+        ("closeOtherTabs", "<Control><Alt>w"),
         ("switchToTab1", "<Alt>1"),
         ("switchToTab2", "<Alt>2"),
         ("switchToTab3", "<Alt>3"),
@@ -121,6 +123,8 @@ pub fn default_table() -> ShortcutTable {
         ("outdentListItem", "<Control>bracketleft"),
         ("openFolder", "<Control><Shift>o"),
         ("closeFolder", "<Control><Alt>q"),
+        // 关闭窗口:不走 win.command(没有这条命令),键在表里只是为了别的命令不能占用它。
+        ("closeWindow", "<Control><Shift>w"),
         ("toggleSidebar", "<Control><Alt>z"),
         ("toggleStatusBar", "<Control><Alt>x"),
         ("toggleEditorFocusMode", "F8"),
@@ -242,10 +246,14 @@ mod tests {
     }
 
     #[test]
-    fn close_other_tabs_has_no_default_shortcut_yet() {
-        // Windows 给它的是 Ctrl+Shift+W,那个键现在归「关闭窗口」;归属定下来之前不绑。
-        // 定下来之后改这条测试和 default_table()。
-        assert_eq!(default_table().accel_for("closeOtherTabs"), None);
+    fn close_window_and_close_other_tabs_have_separate_shortcuts() {
+        // 「关闭窗口」的键也在表里:别的命令(包括用户自定义的)再想占 Ctrl+Shift+W 时,
+        // 冲突检测才看得到。「关闭其他标签」是 Ctrl+Alt+W。
+        let mut table = default_table();
+        assert_eq!(table.accel_for("closeWindow").as_deref(), Some("<Control><Shift>w"));
+        assert_eq!(table.accel_for("closeOtherTabs").as_deref(), Some("<Control><Alt>w"));
+        let conflict = table.bind("toggleBold", "<Control><Shift>w").expect_err("Ctrl+Shift+W 已被关闭窗口占用");
+        assert_eq!(conflict.command, "closeWindow");
     }
 
     #[test]

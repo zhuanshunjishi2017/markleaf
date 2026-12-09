@@ -595,7 +595,9 @@ fn mermaid_export_failure_text(
 }
 
 /// 在窗口上注册了专用 action、自己挂加速键的命令(其余命令统一走 win.command::<id>)。
-const DEDICATED_ACTIONS: [&str; 4] = ["export", "print", "openFolder", "toggleSidebar"];
+/// 有专用动作的命令:键在快捷键表里,但不走 `win.command::<id>`,各自由专用动作挂加速键
+/// (export、print、openFolder、toggleSidebar 在下面逐一挂;closeWindow 挂到 win.close-window)。
+const DEDICATED_ACTIONS: [&str; 5] = ["export", "print", "openFolder", "toggleSidebar", "closeWindow"];
 
 impl AppWindow {
     pub fn new(
@@ -3224,7 +3226,7 @@ impl AppWindow {
         });
         self.window.add_action(&toggle_sidebar_action);
 
-        // 关闭窗口动作(菜单)。
+        // 关闭窗口动作(快捷键 Ctrl+Shift+W;没有菜单条目指向它)。
         let close_action = gio::SimpleAction::new("close-window", None);
         {
             let windows = windows.clone();
@@ -3247,7 +3249,9 @@ impl AppWindow {
             }
             app.set_accels_for_action(&format!("win.command::{command}"), &[accel]);
         }
-        app.set_accels_for_action("win.close-window", &["<Control><Shift>w"]);
+        // 关闭窗口:键取自快捷键表(用户改过就按改过的来)。
+        let close_window = table.accel_for("closeWindow").unwrap_or_else(|| "<Control><Shift>w".to_string());
+        app.set_accels_for_action("win.close-window", &[close_window.as_str()]);
     }
 
     fn apply_shortcuts(self: &Rc<Self>, _app: &adw::Application) {
