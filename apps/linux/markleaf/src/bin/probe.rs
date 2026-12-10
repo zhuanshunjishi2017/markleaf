@@ -136,6 +136,10 @@ mod view_menu;
 // 重启编辑器:未保存的修改、只读、源码模式、缩放都留着;空窗口里置灰。
 #[path = "probe/restart_editor.rs"]
 mod restart_editor;
+// 会话恢复:关窗采下记录、退出写清单、重开窗口恢复(几何、工作区、标签、未保存的修改、
+// 选区、只读、已关闭的标签;旧版清单;文件没了的标签)。
+#[path = "probe/session_restore.rs"]
+mod session_restore;
 
 const DEADLINE_SECONDS: u64 = 120;
 
@@ -168,6 +172,7 @@ fn main() {
         ("tabs", tabs::run),
         ("view_menu", view_menu::run),
         ("restart_editor", restart_editor::run),
+        ("session_restore", session_restore::run),
         ("state", state::run),
     ];
     let args: Vec<String> = std::env::args().skip(1).collect();

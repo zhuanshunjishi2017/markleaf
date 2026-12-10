@@ -258,10 +258,17 @@ struct TabState {
     /// 接下来这次载入完成要报的状态(重新加载、切换编码):载入完成的回报是异步的,
     /// 不留话给它,这里设的状态栏会被那句「已加载」盖掉。None 表示照常报「已加载」。
     status_after_load: std::cell::RefCell<Option<String>>,
+    /// 阅读位置与选区(会话恢复用):滚动位置与阅读锚点来自 requestSnapshot 的回包,
+    /// 两份选区来自 selectionChanged。退出时随会话清单存盘。
+    viewport: RefCell<crate::ui::session_viewport::Viewport>,
 }
 
 /// 重启编辑器向内核要快照时用的 requestId(回包在 handle_snapshot 里按它分派)。
 const RESTART_SNAPSHOT_REQUEST: &str = "restart";
+/// 关窗前为未保存的修改要快照时用的 requestId。
+const CLOSE_SNAPSHOT_REQUEST: &str = "close";
+/// 关窗等快照回包的时限:页面卡住、回包不来,到点照关。
+const CLOSE_SNAPSHOT_TIMEOUT_MS: u64 = 1_000;
 
 struct TabDocument {
     path: Option<PathBuf>,
@@ -286,6 +293,10 @@ struct TabDocument {
     read_only: crate::bridge::read_only::ReadOnlyState,
     /// 另存为选好了落点、内容还没写出去:写盘时不比对基线(conflict::save_target)。
     saving_as: bool,
+    /// 会话恢复出来的标签上次是在源码模式:首次载入时随 loadDocument 交下去,内核载入后
+    /// 直接进源码模式。只在建标签后的那一次载入里读(stylesApplied 的回调只触发一次;
+    /// 重启编辑器的回放自带源码模式,不走这里)。
+    restored_source_mode: bool,
     /// 「转换并保存为此编码」进行中:内容写不进新编码时退回这个编码;None 表示没有在转换。
     /// 「转换并保存为此编码」之前的编码;写不进去时退回它。
     encoding_before_conversion: Option<EncodingDecision>,
@@ -307,6 +318,7 @@ impl Default for TabDocument {
             untitled_sequence: None,
             read_only: Default::default(),
             saving_as: false,
+            restored_source_mode: false,
             encoding_before_conversion: None,
         }
     }
@@ -358,7 +370,24 @@ pub struct AppWindow {
     minimal_mode: std::cell::Cell<bool>,
     minimal_restore: std::cell::Cell<(bool, bool)>,
     /// 最近关闭的标签路径,供「重新打开关闭的标签」。
-    closed_tabs: RefCell<Vec<PathBuf>>,
+    /// 已关闭的标签(最近的在末尾,最多 20 条):供「重新打开关闭的标签」,
+    /// 退出时随会话清单存盘。
+    closed_tabs: RefCell<Vec<crate::data::session::ClosedTab>>,
+    /// 窗口在非最大化、非全屏时的尺寸(会话恢复用;见 data::session::size_to_remember)。
+    normal_size: std::cell::Cell<(i32, i32)>,
+    /// 本次运行的会话存档(app 层注入;见 data::session::SessionArchive)。窗口收到关闭
+    /// 请求时把最后的会话记录交进去,并从窗口表移除。没有注入(探针)就什么都不做。
+    session_archive: RefCell<Option<Rc<crate::data::session::SessionArchive>>>,
+    /// 会话恢复带来「上次是最大化的」:窗口显示之后由 app 层调 restore_maximized_if_needed。
+    restore_maximized: std::cell::Cell<bool>,
+    /// 等着下一次载入完成时说的那句(启动时「上次工作区不可用」的提示):载入完成时
+    /// 状态栏会报「已加载」,不留话给它,提示就被盖掉了。只管接下来建的那个标签。
+    startup_notice: RefCell<Option<String>>,
+    /// 关窗已经放行(见 request_close):再来的关闭请求直接放过去。
+    closing: std::cell::Cell<bool>,
+    /// 关窗在等几个恢复快照落盘;关窗的看门狗(回包不来也到点放行)。
+    close_snapshots: std::cell::Cell<usize>,
+    close_watchdog: RefCell<Option<glib::SourceId>>,
     /// 工作区根(供 watcher 重扫)。
     workspace_root: Rc<RefCell<Option<PathBuf>>>,
     /// 工作区监视器(保持存活维持 inotify 订阅)。
@@ -510,8 +539,9 @@ pub const SIDEBAR_MIN_WIDTH: i32 = 232;
 /// 编辑器的最小宽度:侧栏再宽也不能把编辑器挤到比这更窄(对齐 macOS SidebarLayout)。
 pub const EDITOR_MIN_WIDTH: i32 = 420;
 
-/// 窗口还没布局(总宽未知)时恢复保存的侧栏宽度用的假定总宽。
+/// 窗口的默认大小:没记下过尺寸(第一次运行、清单里没有)时用它。
 const DEFAULT_WINDOW_WIDTH: i32 = 1100;
+const DEFAULT_WINDOW_HEIGHT: i32 = 760;
 
 /// 侧栏允许的宽度范围:下限为侧栏内容最小宽度与保底值取大;上限为总宽减去编辑器
 /// 最小宽度(对齐 macOS `SidebarLayout.maximumSidebarWidth`),窗口很窄时至少等于下限。
@@ -532,6 +562,52 @@ pub fn sidebar_width_for_window(saved_width: i32, sidebar_min_width: i32, total_
 /// 捏合缩放后的百分比:起点百分比乘以手势的累计倍率,取整后夹在缩放范围内
 /// (公式对齐 macOS EditorGestureZoomPolicy.pinchZoom,范围取本端的 50%–300%)。
 /// 倍率不是有限正数时保持原样。
+/// 会话恢复时在线程池里读回来的一个标签(见 load_session_tab)。
+#[derive(Clone)]
+struct LoadedTab {
+    path: Option<PathBuf>,
+    snapshot: DocumentSnapshot,
+    recovered_markdown: Option<String>,
+    read_only: bool,
+    restore: super::session_viewport::RestoreTab,
+}
+
+/// 读一个会话标签恢复时要用的内容:磁盘上的文件、恢复快照。读不到的按
+/// data::session::restore_plan 的规则决定建不建、拿什么建。
+fn load_session_tab(record: &crate::data::session::SessionTab) -> Option<LoadedTab> {
+    let path = record.path.as_deref().map(PathBuf::from);
+    let from_disk = || path.as_ref().and_then(|path| read_document(path).ok());
+    let snapshot = record.document_id.as_deref().and_then(read_recovery_markdown);
+    let from_disk_snapshot = from_disk();
+    let plan = crate::data::session::restore_plan(record, snapshot.is_some(), from_disk_snapshot.is_some());
+    let restore = super::session_viewport::restore_tab_of(record);
+    let (snapshot, recovered_markdown) = match plan.content {
+        crate::data::session::RestoreContent::Skip => {
+            log::info!("[session] nothing left to restore for {:?}", record.path);
+            return None;
+        }
+        crate::data::session::RestoreContent::FromSnapshot => {
+            (from_disk_snapshot.unwrap_or_default(), snapshot)
+        }
+        crate::data::session::RestoreContent::FromDisk => (from_disk_snapshot?, None),
+        crate::data::session::RestoreContent::Blank => (DocumentSnapshot::default(), None),
+    };
+    Some(LoadedTab {
+        path: if matches!(plan.content, crate::data::session::RestoreContent::Blank) { None } else { path },
+        snapshot,
+        recovered_markdown,
+        read_only: record.read_only,
+        restore,
+    })
+}
+
+/// 恢复快照的正文(`<id>.recovery.json`);没有、或读坏了就是 None。
+/// 文件名由 recovery::read_recovery 按 id 拼,id 里带不进路径分隔符。
+fn read_recovery_markdown(document_id: &str) -> Option<String> {
+    let (_config, state_dir) = crate::app::storage_dirs();
+    crate::data::recovery::read_recovery(&state_dir.join("recovery"), document_id).map(|entry| entry.markdown)
+}
+
 pub fn pinch_zoom_percent(start_percent: i32, scale: f64) -> i32 {
     if !scale.is_finite() || scale <= 0.0 {
         return start_percent;
@@ -625,8 +701,8 @@ impl AppWindow {
         let window = adw::ApplicationWindow::builder()
             .application(app)
             .title("MarkLeaf")
-            .default_width(1100)
-            .default_height(760)
+            .default_width(DEFAULT_WINDOW_WIDTH)
+            .default_height(DEFAULT_WINDOW_HEIGHT)
             .build();
 
         let tab_view = adw::TabView::new();
@@ -783,6 +859,13 @@ impl AppWindow {
             minimal_mode: std::cell::Cell::new(false),
             minimal_restore: std::cell::Cell::new((true, true)),
             closed_tabs: RefCell::new(Vec::new()),
+            normal_size: std::cell::Cell::new((0, 0)),
+            session_archive: RefCell::new(None),
+            restore_maximized: std::cell::Cell::new(false),
+            startup_notice: RefCell::new(None),
+            closing: std::cell::Cell::new(false),
+            close_snapshots: std::cell::Cell::new(0),
+            close_watchdog: RefCell::new(None),
             workspace_root,
             watcher: RefCell::new(None),
             needs_rescan: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -886,6 +969,33 @@ impl AppWindow {
             });
         }
         this.wire_find_bar(&find_entry, &find_next, &find_prev, &find_close);
+        // 记住窗口的正常大小:从最大化、全屏回到正常状态时量一次。推迟一拍再量——
+        // 回调触发的那一刻窗口可能还没恢复到原来的尺寸。最大化、全屏期间的尺寸
+        // 不算(见 size_to_remember)。
+        {
+            let weak = Rc::downgrade(&this);
+            this.window.connect_maximized_notify(move |_| {
+                if let Some(window) = weak.upgrade() {
+                    window.note_normal_size_later();
+                }
+            });
+            let weak = Rc::downgrade(&this);
+            this.window.connect_fullscreened_notify(move |_| {
+                if let Some(window) = weak.upgrade() {
+                    window.note_normal_size_later();
+                }
+            });
+        }
+        // 关闭请求:有未保存的修改时,先把恢复快照落盘(会话恢复靠它取回修改),再关。
+        {
+            let weak = Rc::downgrade(&this);
+            this.window.connect_close_request(move |_| {
+                match weak.upgrade() {
+                    Some(window) => window.request_close(),
+                    None => glib::Propagation::Proceed,
+                }
+            });
+        }
         this.install_actions(app, windows);
         this.wire_tab_view();
         this.wire_status_bar();
@@ -917,6 +1027,119 @@ impl AppWindow {
         true
     }
 
+    /// 注入本次运行的会话存档(见字段说明)。
+    pub fn set_session_archive(self: &Rc<Self>, archive: Rc<crate::data::session::SessionArchive>) {
+        *self.session_archive.borrow_mut() = Some(archive);
+    }
+
+    /// 留一句话,等接下来建的那个标签载入完成时显示在状态栏(见 startup_notice)。
+    pub fn show_after_next_load(self: &Rc<Self>, text: String) {
+        *self.startup_notice.borrow_mut() = Some(text);
+    }
+
+    /// 关窗请求。窗口里有未保存的修改时先拦一下:它们的恢复快照是 3 秒防抖写的,改完
+    /// 就关窗的话最后这几秒还没落盘——会话恢复取回的就是上一次写下的内容。所以先向
+    /// 每个脏标签要一份快照(回包即落盘),到齐再关;页面卡住、回包不来,看门狗到点照关
+    /// (最坏是关窗慢一秒,不会关不掉)。
+    ///
+    /// 真正要关的时候(`finish_close`):趁窗口和标签都还完好采下会话记录,移出窗口表。
+    ///
+    /// 等待期间再点一次关闭(改完就关,看着没反应又点了一下):不重发请求,也不重挂
+    /// 看门狗——否则先挂的那个到点时会再记一遍会话记录,同一个窗口在清单里出现两份,
+    /// 下次启动开出两个一模一样的窗口。
+    fn request_close(self: &Rc<Self>) -> glib::Propagation {
+        if self.closing.get() {
+            return glib::Propagation::Proceed;
+        }
+        if self.close_watchdog.borrow().is_some() {
+            return glib::Propagation::Stop;
+        }
+        let dirty: Vec<Rc<TabState>> = self.tab_states.borrow().iter().filter(|state| state.document.borrow().dirty).cloned().collect();
+        if dirty.is_empty() {
+            self.finish_close();
+            return glib::Propagation::Proceed;
+        }
+        self.close_snapshots.set(dirty.len());
+        for state in &dirty {
+            // 回包在 handle_snapshot: requestId 是 CLOSE_SNAPSHOT_REQUEST,落盘并减计数。
+            let document_id = state.document.borrow().document_id.clone();
+            state.webview.post_to_editor(&HostMessage::request_snapshot(&document_id, 0, CLOSE_SNAPSHOT_REQUEST));
+        }
+        let weak = Rc::downgrade(self);
+        let watchdog = glib::timeout_add_local(std::time::Duration::from_millis(CLOSE_SNAPSHOT_TIMEOUT_MS), move || {
+            if let Some(window) = weak.upgrade() {
+                log::warn!("[close] snapshot replies did not arrive in time; closing anyway");
+                window.finish_close();
+                window.window.close();
+            }
+            glib::ControlFlow::Break
+        });
+        *self.close_watchdog.borrow_mut() = Some(watchdog);
+        glib::Propagation::Stop
+    }
+
+    /// 快照到齐(或看门狗到点):撤看门狗,记下会话记录,放行关闭。只会生效一次——
+    /// 请求是 `close-request` 发的,窗口真关时 GTK 还会再发一次,那一次 `closing` 已经置位。
+    fn finish_close(self: &Rc<Self>) {
+        if self.closing.get() {
+            return;
+        }
+        if let Some(watchdog) = self.close_watchdog.borrow_mut().take() {
+            watchdog.remove();
+        }
+        self.close_snapshots.set(0);
+        if let Some(archive) = self.session_archive.borrow().clone() {
+            archive.record(self.session_record());
+            self.windows.borrow_mut().retain(|other| !Rc::ptr_eq(other, self));
+        }
+        self.closing.set(true);
+    }
+
+    /// 关窗等的快照到了一个:落盘(与恢复快照同一个文件),到齐就关。
+    fn note_close_snapshot(self: &Rc<Self>, state: &Rc<TabState>, markdown: &str, revision: i64) {
+        // 与恢复快照同一个文件:会话恢复按 documentId 找的就是它。文档已经不脏了
+        // (这段等待里保存过)就不写,免得给已保存的文档留下一份「未保存」的旧内容。
+        let (path, display_name, document_id, dirty) = {
+            let document = state.document.borrow();
+            (document.path.clone(), self.tab_display_name(&document), document.document_id.clone(), document.dirty)
+        };
+        if dirty {
+            let (_config, state_dir) = crate::app::storage_dirs();
+            let entry = RecoveryEntry {
+                document_id,
+                path: path.map(|p| p.to_string_lossy().into_owned()),
+                markdown: markdown.to_string(),
+                revision: revision.to_string(),
+                saved_at: glib::DateTime::now_utc().map(|d| d.to_unix()).unwrap_or(0),
+                display_name: Some(display_name),
+            };
+            let _ = save_recovery(&state_dir.join("recovery"), &entry);
+        }
+        // 仍可能在等别的标签的回包;到齐了就关。
+        let left = self.close_snapshots.get().saturating_sub(1);
+        self.close_snapshots.set(left);
+        if left == 0 && self.close_watchdog.borrow().is_some() {
+            self.finish_close();
+            self.window.close();
+        }
+    }
+
+    /// 推一拍再量窗口的正常大小(最大化、全屏的回调触发时窗口可能还没恢复原尺寸)。
+    fn note_normal_size_later(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        glib::idle_add_local_once(move || {
+            let Some(window) = weak.upgrade() else { return };
+            if let Some(size) = crate::data::session::size_to_remember(
+                window.window.width(),
+                window.window.height(),
+                window.window.is_maximized(),
+                window.window.is_fullscreen(),
+            ) {
+                window.normal_size.set(size);
+            }
+        });
+    }
+
     /// 会话恢复:选中指定序号的标签。
     pub fn select_tab(self: &Rc<Self>, index: usize) {
         let view = self.tabs.borrow();
@@ -928,39 +1151,100 @@ impl AppWindow {
         view.set_selected_page(&page);
     }
 
-    /// 会话恢复:异步读取清单内各标签,全部完成后选中 active_tab(越界钳制)。
-    /// 不复用 open_document_in_tab:恢复不应改写最近文件记录。
-    pub fn restore_tabs(self: &Rc<Self>, paths: &[String], active_tab: usize) {
-        let expected = paths.len();
-        if expected == 0 {
+    /// 恢复一个窗口的会话:几何、工作区、已关闭的标签,然后是各个标签。
+    ///
+    /// 要在窗口显示(present)之前调用——几何要赶在窗口第一次排版前设下。
+    /// 标签的读取(磁盘上的文件、恢复快照)放线程池;全部读回来之后按清单里的顺序建
+    /// 标签,再选中活动标签(标签一个都没有时选中会让 libadwaita 断言崩溃)。
+    pub fn restore_session(self: &Rc<Self>, session: &crate::data::session::SessionWindow) {
+        self.apply_session_geometry(session);
+        // 工作区:侧栏扫描 + 监视。目录不在了就当没有工作区。
+        if let Some(root) = session.workspace_path.as_deref().map(PathBuf::from) {
+            if root.is_dir() {
+                self.sidebar.set_workspace_root(Some(root.clone()));
+                self.start_workspace_watcher(&root);
+            } else {
+                log::info!("[session] workspace {} is gone; restored without it", root.display());
+            }
+        }
+        *self.closed_tabs.borrow_mut() = session.closed_tabs.clone();
+        // 侧栏上次是收着的:不动画,直接收起(见 animate_sidebar_toggle)。
+        if !session.sidebar_visible {
+            self.paned.set_shrink_start_child(true);
+            self.paned.set_position(0);
+        }
+        // 最大化要等窗口显示出来之后(见 app 层:present 之后调 maximize_if_needed)。
+        self.restore_maximized.set(session.maximized);
+
+        let records: Vec<crate::data::session::SessionTab> = session.tabs.clone();
+        if records.is_empty() {
             return;
         }
-        let remaining = Rc::new(std::cell::Cell::new(expected));
-        let active = Rc::new(std::cell::Cell::new(active_tab));
-        for path_str in paths {
-            let path = PathBuf::from(path_str);
+        let active = session.active_tab;
+        let pending: Rc<RefCell<Vec<Option<LoadedTab>>>> = Rc::new(RefCell::new(vec![None; records.len()]));
+        let remaining = Rc::new(std::cell::Cell::new(records.len()));
+        for (index, record) in records.into_iter().enumerate() {
             let this = self.clone();
-            let remaining = remaining.clone();
-            let active = active.clone();
-            let path_for_task = path.clone();
+            let pending = pending.clone();
+            let remaining_cell = remaining.clone();
             glib::spawn_future_local(async move {
-                match gio::spawn_blocking(move || read_document(&path_for_task)).await {
-                    Ok(Ok(snapshot)) => {
-                        this.create_tab_with_snapshot(path.clone(), snapshot, None);
-                    }
-                    Ok(Err(err)) => {
-                        log::warn!("[restore] 无法读取 {}: {err}", path.display());
-                    }
-                    Err(_) => {
-                        log::warn!("[restore] 读取任务 panic:{}", path.display());
-                    }
-                }
-                let left = remaining.get() - 1;
-                remaining.set(left);
-                if left == 0 {
-                    this.select_tab(active.get());
+                let loaded = gio::spawn_blocking(move || load_session_tab(&record)).await.ok().flatten();
+                pending.borrow_mut()[index] = loaded;
+                // 全部读回来(或确认读不到)才建标签:按清单里的顺序,读得快慢不影响。
+                if remaining_cell.get() == 1 {
+                    let loaded = std::mem::take(&mut *pending.borrow_mut());
+                    this.create_restored_tabs(loaded, active);
+                } else {
+                    remaining_cell.set(remaining_cell.get() - 1);
                 }
             });
+        }
+    }
+
+    /// 窗口显示之后调用:上次是最大化的,现在最大化(Xvfb 下没有窗口管理器,
+    /// 请求会被忽略,真机才生效)。
+    pub fn restore_maximized_if_needed(self: &Rc<Self>) {
+        if self.restore_maximized.replace(false) {
+            self.window.maximize();
+        }
+    }
+
+    /// 会话里的几何:窗口尺寸(没记或太小就用默认的,大过屏幕就收到屏幕大小)。
+    /// 最大化不在这里——要等窗口显示出来,见 restore_maximized_if_needed。
+    fn apply_session_geometry(&self, session: &crate::data::session::SessionWindow) {
+        // 上限取主显示器的像素尺寸:上次用的显示器可能比现在这台大,照原样恢复的话
+        // 窗口会比屏幕还大,右下角够不着。窗口这时还没显示,量它自己的尺寸没有意义。
+        let monitor = gtk::gdk::Display::default().and_then(|display| {
+            let monitors = display.monitors();
+            (monitors.n_items() > 0).then(|| monitors.item(0).and_downcast::<gtk::gdk::Monitor>()).flatten()
+        });
+        let max = monitor.map(|monitor| monitor.geometry()).map_or((i32::MAX, i32::MAX), |rect| (rect.width(), rect.height()));
+        let (width, height) = crate::data::session::window_size(
+            session.width,
+            session.height,
+            (DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
+            max,
+        );
+        self.window.set_default_size(width, height);
+    }
+
+    /// 按清单里的顺序建出恢复的标签,然后选中活动标签。
+    ///
+    /// 活动标签读不到(文件没了)时选中建出来的第一个。全部建完才选:标签一个都没有的
+    /// 时候选中会让 libadwaita 断言崩溃。
+    fn create_restored_tabs(self: &Rc<Self>, loaded: Vec<Option<LoadedTab>>, active: usize) {
+        let mut first_page: Option<adw::TabPage> = None;
+        let mut active_page: Option<adw::TabPage> = None;
+        for (index, tab) in loaded.into_iter().enumerate() {
+            let Some(tab) = tab else { continue };
+            let page = self.create_tab_inner(tab.path, tab.snapshot, tab.recovered_markdown, "markdown", tab.read_only, Some(tab.restore));
+            first_page.get_or_insert_with(|| page.clone());
+            if index == active {
+                active_page = Some(page);
+            }
+        }
+        if let Some(page) = active_page.or(first_page) {
+            self.tabs.borrow().set_selected_page(&page);
         }
     }
 
@@ -1056,6 +1340,91 @@ impl AppWindow {
         });
     }
 
+    /// 窗口的会话记录(退出时写进会话清单,下次启动据此恢复):几何、工作区、
+    /// 每个标签的状态与阅读位置、已关闭的标签。
+    pub fn session_record(self: &Rc<Self>) -> crate::data::session::SessionWindow {
+        // 尺寸:此刻不是最大化、全屏就量现在的;是的话用上一次记下的正常大小。
+        let (width, height) = match crate::data::session::size_to_remember(
+            self.window.width(),
+            self.window.height(),
+            self.window.is_maximized(),
+            self.window.is_fullscreen(),
+        ) {
+            Some(size) => {
+                self.normal_size.set(size);
+                size
+            }
+            None => self.normal_size.get(),
+        };
+        let tabs: Vec<crate::data::session::SessionTab> = self
+            .tab_states
+            .borrow()
+            .iter()
+            .map(|state| {
+                let document = state.document.borrow();
+                let mut tab = crate::data::session::SessionTab {
+                    path: document.path.as_ref().map(|path| path.to_string_lossy().into_owned()),
+                    title: self.tab_display_name(&document),
+                    untitled_sequence: document.untitled_sequence,
+                    dirty: document.dirty,
+                    // 脏文档的正文在恢复快照里,按这个 id 找。干净的文档从磁盘重读。
+                    document_id: document.dirty.then(|| document.document_id.clone()),
+                    source_mode: state.source_mode.get(),
+                    read_only: document.read_only.read_only,
+                    read_only_locked: document.read_only.locked,
+                    ..Default::default()
+                };
+                drop(document);
+                state.viewport.borrow().write_to(&mut tab);
+                tab
+            })
+            .collect();
+        crate::data::session::SessionWindow {
+            width,
+            height,
+            maximized: self.window.is_maximized(),
+            workspace_path: self
+                .workspace_root
+                .borrow()
+                .as_ref()
+                .map(|root| root.to_string_lossy().into_owned()),
+            sidebar_visible: self.paned.position() > 0,
+            active_tab: self.active_tab_index(),
+            tabs,
+            closed_tabs: self.closed_tabs.borrow().clone(),
+        }
+    }
+
+    /// 直接打开一个文件夹作为工作区(启动选项「恢复最后工作区」、会话恢复之外的路)。
+    /// 与文件夹对话框走同一条:侧栏扫描 + 监视 + 记最近文件夹。目录不在了就什么都不做。
+    pub fn open_workspace(self: &Rc<Self>, root: &Path) {
+        if !root.is_dir() {
+            return;
+        }
+        self.sidebar.set_workspace_root(Some(root.to_path_buf()));
+        self.start_workspace_watcher(root);
+        let name = root
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| root.to_string_lossy().into_owned());
+        self.settings.borrow_mut().remember_recent_folder(&root.to_string_lossy(), &name);
+    }
+
+    /// 当前工作区的根(没开工作区时为 None)。
+    pub fn workspace_path(&self) -> Option<PathBuf> {
+        self.workspace_root.borrow().clone()
+    }
+
+    /// 「已关闭的标签」有几条。
+    pub fn closed_tab_count(&self) -> usize {
+        self.closed_tabs.borrow().len()
+    }
+
+    /// 侧栏是不是收着的。
+    pub fn sidebar_is_collapsed(&self) -> bool {
+        self.paned.position() == 0
+    }
+
     pub fn tab_paths(self: &Rc<Self>) -> Vec<String> {
         self.tab_states
             .borrow()
@@ -1123,6 +1492,7 @@ impl AppWindow {
                 Some(markdown),
                 "markdown",
                 false,
+                None,
             );
             self.tabs.borrow().set_selected_page(&page);
             return;
@@ -1147,16 +1517,16 @@ impl AppWindow {
         snapshot: DocumentSnapshot,
         recovered_markdown: Option<String>,
     ) -> adw::TabPage {
-        self.create_tab_inner(Some(path), snapshot, recovered_markdown, "markdown", false)
+        self.create_tab_inner(Some(path), snapshot, recovered_markdown, "markdown", false, None)
     }
 
     /// 以只读方式打开的文档:新标签从一开始就是只读的。
     fn create_read_only_tab_with_snapshot(self: &Rc<Self>, path: PathBuf, snapshot: DocumentSnapshot) -> adw::TabPage {
-        self.create_tab_inner(Some(path), snapshot, None, "markdown", true)
+        self.create_tab_inner(Some(path), snapshot, None, "markdown", true, None)
     }
 
     fn create_tab_blank_with_type(self: &Rc<Self>, document_type: &str) {
-        let page = self.create_tab_inner(None, DocumentSnapshot::default(), None, document_type, false);
+        let page = self.create_tab_inner(None, DocumentSnapshot::default(), None, document_type, false, None);
         self.tabs.borrow().set_selected_page(&page);
     }
 
@@ -1167,7 +1537,10 @@ impl AppWindow {
         recovered_markdown: Option<String>,
         document_type: &str,
         open_read_only: bool,
+        // 会话恢复出来的标签带的上次的状态;平时打开的文档传 None。
+        restore: Option<super::session_viewport::RestoreTab>,
     ) -> adw::TabPage {
+        let restore = restore.unwrap_or_default();
         let detection = detect(&snapshot.bytes);
         let decision = EncodingDecision::from_detection(&detection);
         let newline = detect_newline(&detection.decoded);
@@ -1190,8 +1563,15 @@ impl AppWindow {
             view.append(&content)
         };
         // 未命名文档在此取号:标签显示「未命名 N」,同窗口内不重号(对齐 macOS)。
+        // 会话恢复出来的沿用上次的序号,并把窗口的计数推到它之后。
         let untitled_sequence = if path.is_none() {
-            Some(self.alloc_untitled_sequence())
+            Some(match restore.untitled_sequence {
+                Some(recorded) => {
+                    self.untitled_counter.set(self.untitled_counter.get().max(recorded));
+                    recorded
+                }
+                None => self.alloc_untitled_sequence(),
+            })
         } else {
             None
         };
@@ -1214,6 +1594,7 @@ impl AppWindow {
             untitled_sequence,
             read_only,
             saving_as: false,
+            restored_source_mode: restore.source_mode,
             encoding_before_conversion: None,
         };
         let tab_name = self.tab_display_name(&document);
@@ -1243,6 +1624,7 @@ impl AppWindow {
             restart_watchdog: RefCell::new(None),
             restarting: std::cell::Cell::new(None),
             status_after_load: std::cell::RefCell::new(None),
+            viewport: RefCell::new(restore.viewport),
         });
         self.tab_states.borrow_mut().push(state.clone());
         log::debug!("[create_tab] document_id={document_id} path={path:?} title={tab_name}");
@@ -1255,6 +1637,10 @@ impl AppWindow {
         self.attach_drop_target(&state);
 
         self.send_after_ready(&state);
+        // 启动时留下的提示(上次工作区/文件不可用)归这个标签:它载入完成时说。
+        if let Some(notice) = self.startup_notice.borrow_mut().take() {
+            *state.status_after_load.borrow_mut() = Some(notice);
+        }
 
         webview.load_editor_page();
         if recovered_markdown.is_none() {
@@ -1377,14 +1763,22 @@ impl AppWindow {
                     let initial_dirty = document.recovered_markdown.is_some();
                     let document_type = document.document_type.clone();
                     let read_only = document.read_only.read_only;
-                    serde_json::json!({
+                    drop(document);
+                    // 首次载入(打开文档、会话恢复):源码模式与阅读位置、选区都是会话
+                    // 恢复带来的才有内容,平时打开的文档这几项都是空的。
+                    let source_mode = state_for_styles.document.borrow_mut().restored_source_mode;
+                    let mut payload = serde_json::json!({
                         "markdown": markdown,
                         "documentType": document_type,
                         "readOnly": read_only,
                         "initialDirty": initial_dirty,
-                        "scrollTop": 0,
+                        "sourceMode": source_mode,
                         "restoreViewState": true,
-                    })
+                    });
+                    for (key, value) in state_for_styles.viewport.borrow().load_fields().as_object().expect("视口字段是对象") {
+                        payload[key] = value.clone();
+                    }
+                    payload
                 }
             };
             let document_id = state_for_styles.document.borrow().document_id.clone();
@@ -1484,6 +1878,8 @@ impl AppWindow {
                         let (_config, state_dir) = crate::app::storage_dirs();
                         crate::data::recovery::discard_recovery(&state_dir.join("recovery"), &previous_id);
                     }
+                    // 新文档载入了:记着的阅读位置作废(选区不动,见 Viewport::note_loaded)。
+                    state.viewport.borrow_mut().note_loaded();
                     // 重新加载、切换编码这类载入有自己的话要说:由发起载入的地方留在这里。
                     // 打开标签时状态栏已经报过路径(「已打开 %@」);载入完成只报一声,
                     // 与 macOS 的 statusText = "已加载" 一致。
@@ -1618,6 +2014,18 @@ impl AppWindow {
                     .unwrap_or_else(|| self.tr_text("未知错误"));
                 self.set_status(&self.tr_fmt("错误：%@", &[&text]));
             }
+            // selectionChanged:记下这个模式下的选区,会话恢复时放回去。可视化与源码的位置
+            // 是两套坐标,按消息里的 sourceMode 各记各的。
+            EditorMessageType::SelectionChanged => {
+                let payload = message.payload.as_ref();
+                let Some((from, to)) = (payload.and_then(|p| p.get("from")).and_then(|v| v.as_i64()))
+                    .zip(payload.and_then(|p| p.get("to")).and_then(|v| v.as_i64()))
+                else {
+                    return;
+                };
+                let source_mode = payload.and_then(|p| p.get("sourceMode")).and_then(|v| v.as_bool()).unwrap_or(false);
+                state.viewport.borrow_mut().note_selection(source_mode, from, to);
+            }
             // outlineSelectionChanged:光标所在标题位置,侧栏大纲就近选中
             // (对齐 macOS outlineSelectionChanged)。
             EditorMessageType::OutlineSelectionChanged => {
@@ -1707,6 +2115,8 @@ impl AppWindow {
             return;
         };
         let request_id = message.request_id.as_deref().unwrap_or("");
+        // 每一次快照回包都带着此刻的阅读位置:记下来,会话恢复时回到这里。
+        state.viewport.borrow_mut().note_position(message.payload.as_ref());
         // 分享:requestId="share" → 全文写系统剪贴板(见 share_active_document)。
         if request_id == "copy-contents" {
             if let Some(display) = gtk::gdk::Display::default() {
@@ -1749,6 +2159,13 @@ impl AppWindow {
                 display_name: Some(display_name),
             };
             let _ = save_recovery(&state_dir.join("recovery"), &entry);
+            return;
+        }
+
+        if request_id == CLOSE_SNAPSHOT_REQUEST {
+            // 关窗前要的快照:落盘,再看是不是到齐了。已经不在等了(看门狗到过头、
+            // 窗口已经在关)就只落盘。
+            self.note_close_snapshot(state, &markdown, message.revision);
             return;
         }
 
@@ -2589,14 +3006,25 @@ impl AppWindow {
                     if let Some(watchdog) = state.restart_watchdog.borrow_mut().take() {
                         watchdog.remove();
                     }
+                    // 窗口正在等这个标签的关窗快照:标签没了,回包不会来了。
+                    if this.close_snapshots.get() > 0 {
+                        this.close_snapshots.set(this.close_snapshots.get() - 1);
+                    }
                     // 真的关掉了才记路径,供「重新打开关闭的标签」(最多留 20 个)。记在这里而不是
                     // 发起关闭的地方:关闭被取消的标签不会走到这一步,不会留下打不开的记录。
-                    if let Some(path) = state.document.borrow().path.clone() {
-                        let mut closed = this.closed_tabs.borrow_mut();
-                        closed.push(path);
-                        if closed.len() > 20 {
-                            closed.remove(0);
-                        }
+                    // 未命名文档不记:它的内容随标签一起没了,「重新打开」只能得到一个空白文档。
+                    let (path, read_only) = {
+                        let document = state.document.borrow();
+                        (document.path.clone(), document.read_only.read_only)
+                    };
+                    let closed_record = path.map(|path| crate::data::session::ClosedTab {
+                        path: Some(path.to_string_lossy().into_owned()),
+                        read_only,
+                        scroll_top: state.viewport.borrow().scroll_top,
+                    });
+                    if let Some(record) = closed_record {
+                        let history = std::mem::take(&mut *this.closed_tabs.borrow_mut());
+                        *this.closed_tabs.borrow_mut() = crate::data::session::push_closed_tab(history, &record);
                     }
                     this.tab_states
                         .borrow_mut()
@@ -5203,12 +5631,15 @@ impl AppWindow {
 
     /// 重新打开最近关闭的标签:按记录的路径在新标签里打开。
     fn reopen_closed_tab(self: &Rc<Self>) {
-        let path = self.closed_tabs.borrow_mut().pop();
-        let Some(path) = path else {
+        let Some(record) = self.closed_tabs.borrow_mut().pop() else {
             self.set_status(&self.tr_text("没有可重新打开的标签"));
             return;
         };
-        self.open_document_in_tab(&path);
+        let Some(path) = record.path else {
+            self.set_status(&self.tr_text("没有可重新打开的标签"));
+            return;
+        };
+        self.open_document_in_tab(std::path::Path::new(&path));
     }
 
     /// 状态栏开关(只影响当前窗口)。
@@ -5458,6 +5889,9 @@ impl AppWindow {
             return;
         };
         let window = AppWindow::new(&app, &self.context, self.settings.clone(), self.windows.clone());
+        if let Some(archive) = self.session_archive.borrow().clone() {
+            window.set_session_archive(archive);
+        }
         window.present();
         self.windows.borrow_mut().push(window);
     }

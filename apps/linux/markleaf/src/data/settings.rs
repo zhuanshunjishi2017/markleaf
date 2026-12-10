@@ -119,6 +119,11 @@ pub struct AppSettings {
     pub clipboard_image_handling: String,
     /// 图片默认目录(空串表示系统的「图片」目录下的 MarkLeaf;对齐 macOS imageDefaultDirectory)。
     pub image_default_directory: String,
+    /// 启动时打开什么(对齐 macOS startupAction;默认恢复完整会话)。
+    pub startup_action: crate::data::session::StartupAction,
+    /// 上次打开的工作区与文件(对齐 macOS lastFolder / lastFile):启动选项据此决定打开什么。
+    pub last_folder: Option<String>,
+    pub last_file: Option<String>,
 }
 
 impl AppSettings {
@@ -233,6 +238,9 @@ impl Default for AppSettings {
             prefix_relative_with_dot_slash: true,
             clipboard_image_handling: "copyToAssets".into(),
             image_default_directory: String::new(),
+            startup_action: crate::data::session::StartupAction::RestoreSession,
+            last_folder: None,
+            last_file: None,
         }
     }
 }
@@ -275,4 +283,53 @@ pub fn save_settings(path: &Path, settings: &AppSettings) -> std::io::Result<()>
     let temp = path.with_extension("json.tmp");
     fs::write(&temp, json)?;
     fs::rename(&temp, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_without_the_startup_keys_get_the_defaults() {
+        // 旧版设置文件:没有 startupAction / lastFolder / lastFile。
+        let settings: AppSettings = serde_json::from_str(r#"{"zoomPercent":120}"#).expect("parse");
+        assert_eq!(settings.zoom_percent, 120);
+        assert_eq!(settings.startup_action, crate::data::session::StartupAction::RestoreSession);
+        assert_eq!((settings.last_folder.clone(), settings.last_file.clone()), (None, None));
+    }
+
+    #[test]
+    fn startup_keys_use_the_desktop_names_and_migrate_the_old_value() {
+        // macOS 的旧值 openLastWorkspaceAndFiles 并入 restoreSession。
+        let settings: AppSettings = serde_json::from_str(
+            r#"{"startupAction":"openLastWorkspaceAndFiles","lastFolder":"/ws","lastFile":"/ws/a.md"}"#,
+        )
+        .expect("parse");
+        assert_eq!(settings.startup_action, crate::data::session::StartupAction::RestoreSession);
+        assert_eq!(settings.last_folder.as_deref(), Some("/ws"));
+        assert_eq!(settings.last_file.as_deref(), Some("/ws/a.md"));
+
+        let text = serde_json::to_string(&settings).expect("serialize");
+        for key in ["\"startupAction\"", "\"lastFolder\"", "\"lastFile\""] {
+            assert!(text.contains(key), "settings should use the desktop key {key}");
+        }
+    }
+
+    #[test]
+    fn saving_keeps_the_startup_keys_and_unknown_ones() {
+        let dir = std::env::temp_dir().join(format!("markleaf-settings-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let path = dir.join("settings.json");
+        std::fs::write(&path, r#"{"zoomPercent":90,"futureKey":true}"#).expect("write");
+        let mut settings = load_settings(&path);
+        settings.startup_action = crate::data::session::StartupAction::OpenLastWorkspace;
+        settings.last_folder = Some("/ws".into());
+        save_settings(&path, &settings).expect("save");
+        let text = std::fs::read_to_string(&path).expect("read back");
+        assert!(text.contains("\"futureKey\": true"), "unknown keys must survive: {text}");
+        assert!(text.contains("\"startupAction\": \"openLastWorkspace\""), "{text}");
+        assert!(text.contains("\"lastFolder\": \"/ws\""), "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

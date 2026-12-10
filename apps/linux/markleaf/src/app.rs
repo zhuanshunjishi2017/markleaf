@@ -8,7 +8,7 @@ use adw::prelude::*;
 use gtk::gio;
 use gtk::glib;
 
-use crate::data::session::{load as load_session, save as save_session, SessionManifest};
+use crate::data::session::{read_manifest, InitialWindows, SessionArchive, StartupOperation, StartupPlan, WindowManifest};
 use crate::data::settings::{load_settings, save_settings, AppSettings};
 use crate::editor::webview::build_context;
 use crate::ui::window::AppWindow;
@@ -61,6 +61,8 @@ pub fn run() -> glib::ExitCode {
     let settings = Rc::new(RefCell::new(AppSettings::default()));
     let context: Rc<RefCell<Option<webkit::WebContext>>> = Rc::new(RefCell::new(None));
     let windows: Rc<RefCell<Vec<Rc<AppWindow>>>> = Rc::new(RefCell::new(Vec::new()));
+    // 会话存档:窗口关闭时各交一份记录,退出时写成清单(见 SessionArchive)。
+    let archive = Rc::new(SessionArchive::new());
 
     {
         let settings = settings.clone();
@@ -89,42 +91,59 @@ pub fn run() -> glib::ExitCode {
         let settings = settings.clone();
         let context = context.clone();
         let windows_activate = windows.clone();
+        let archive_activate = archive.clone();
         let startup_recovery_done = std::cell::Cell::new(false);
         app.connect_activate(move |app| {
             let Some(context) = context.borrow().clone() else {
                 return;
             };
-            // 会话恢复:清单里的每个窗口一组标签;无清单则开空窗口。
-            let restored = restored_session();
-            match restored {
-                Some(manifest) if !manifest.windows.is_empty() => {
-                    for window_session in &manifest.windows {
-                        let window = AppWindow::new(
-                            app,
-                            &context.clone(),
-                            settings.clone(),
-                            windows_activate.clone(),
-                        );
-                        // 异步建标签,全部完成后选 active_tab(同步 select 在
-                        // TabView 空时触发 libadwaita 断言崩溃,见 restore_tabs)。
-                        window.restore_tabs(&window_session.tabs, window_session.active_tab);
-                        window.present();
-                        windows_activate.borrow_mut().push(window);
-                    }
-                }
-                _ => {
-                    let window = AppWindow::new(app, &context, settings.clone(), windows_activate.clone());
-                    // 对齐桌面 restoreSession 兜底:无任何会话/历史时新建空白文档,
-                    // 而不是开一个右侧全空的窗口。
-                    window.create_tab_blank();
+            // 启动:先试恢复完整会话,不成再按启动选项开一个新窗口(对齐 macOS,
+            // 决定本身在 data::session,那里有测试)。
+            let settings_snapshot = settings.borrow().clone();
+            let manifest = read_manifest(&session_path());
+            let open_windows = windows_activate.borrow().len();
+            let Some(initial) = crate::data::session::on_activate(
+                open_windows,
+                &manifest,
+                settings_snapshot.startup_action,
+                &crate::data::session::LastOpened { folder: settings_snapshot.last_folder.clone(), file: settings_snapshot.last_file.clone() },
+                |path| std::path::Path::new(path).is_dir(),
+                |path| std::path::Path::new(path).is_file(),
+            ) else {
+                // 已有窗口(应用在运行中再次被启动、或点了 dock 上的图标):把最后那个窗口
+                // 提到前面,不再恢复一遍会话。
+                if let Some(window) = windows_activate.borrow().last().cloned() {
                     window.present();
-                    windows_activate.borrow_mut().push(window);
+                }
+                return;
+            };
+            let restored_manifest = match &initial {
+                InitialWindows::Restore(manifest) => Some(manifest.clone()),
+                InitialWindows::Fresh(plan) => {
+                    let window = new_window(app, &context, &settings, &windows_activate, &archive_activate);
+                    perform_startup_plan(&window, plan);
+                    None
+                }
+            };
+            if let Some(manifest) = &restored_manifest {
+                for window_session in &manifest.windows {
+                    let window = new_window(app, &context, &settings, &windows_activate, &archive_activate);
+                    // 几何要赶在窗口第一次排版之前;标签异步建,全部读回来再选活动标签。
+                    window.restore_session(window_session);
+                    window.present();
+                    // 最大化要等窗口显示出来之后才生效。
+                    window.restore_maximized_if_needed();
                 }
             }
             // 启动恢复:有上次遗留的快照则弹恢复对话框(对齐 macOS:与是否有会话
             // 清单无关)。每个进程只提示一次,应用再次被激活时不重复弹出。
             if !startup_recovery_done.replace(true) {
-                let pending = pending_recoveries();
+                // 会话要恢复的脏文档有自己的快照,随标签回来;这里只提示其余的
+                // (崩溃遗留的),否则同一份未保存内容会出现两次。
+                let pending = crate::data::session::unrestored_recoveries(
+                    pending_recoveries(),
+                    restored_manifest.as_ref().unwrap_or(&WindowManifest::default()),
+                );
                 if !pending.is_empty() {
                     if let Some(window) = windows_activate.borrow().last().cloned() {
                         glib::idle_add_local_once(move || {
@@ -140,6 +159,7 @@ pub fn run() -> glib::ExitCode {
         let settings = settings.clone();
         let context = context.clone();
         let windows_open = windows.clone();
+        let archive_open = archive.clone();
         app.connect_open(move |app, files, _hint| {
             let Some(context) = context.borrow().clone() else {
                 return;
@@ -155,6 +175,7 @@ pub fn run() -> glib::ExitCode {
                 }
                 None => {
                     let window = AppWindow::new(app, &context, settings.clone(), windows_open.clone());
+                    window.set_session_archive(archive_open.clone());
                     for path in paths {
                         window.open_document_in_tab(&path);
                     }
@@ -165,24 +186,13 @@ pub fn run() -> glib::ExitCode {
         });
     }
 
-    // 正常退出:保存设置与会话清单(shutdown 在窗口销毁前触发)。
+    // 正常退出:保存设置与会话清单。
     {
         let settings = settings.clone();
         let windows_shutdown = windows.clone();
+        let archive_shutdown = archive.clone();
         app.connect_shutdown(move |_app| {
-            let manifest = SessionManifest {
-                windows: windows_shutdown
-                    .borrow()
-                    .iter()
-                    .map(|window| crate::data::session::WindowSession {
-                        tabs: window.tab_paths(),
-                        active_tab: window.active_tab_index(),
-                        width: 0,
-                        height: 0,
-                    })
-                    .collect(),
-            };
-            let _ = save_session(&session_path(), &manifest);
+            save_sessions(&session_path(), &windows_shutdown, &archive_shutdown, &settings);
             persist_settings(&settings.borrow());
         });
     }
@@ -200,8 +210,66 @@ pub(crate) fn pending_recoveries() -> Vec<crate::data::recovery::RecoveryEntry> 
     crate::ui::recovery_dialog::newest_first(crate::data::recovery::list_recovery(&recovery_dir()))
 }
 
-fn restored_session() -> Option<SessionManifest> {
-    load_session(&session_path())
+/// 建一个窗口,登记进窗口表,并给它会话存档。
+fn new_window(
+    app: &adw::Application,
+    context: &webkit::WebContext,
+    settings: &Rc<RefCell<AppSettings>>,
+    windows: &Rc<RefCell<Vec<Rc<AppWindow>>>>,
+    archive: &Rc<SessionArchive>,
+) -> Rc<AppWindow> {
+    let window = AppWindow::new(app, context, settings.clone(), windows.clone());
+    window.set_session_archive(archive.clone());
+    windows.borrow_mut().push(window.clone());
+    window
+}
+
+/// 在一个新窗口里执行启动计划(data::session::resolve_startup 的结果):
+/// 新建文档 / 打开工作区 / 打开上次的文件 / 工作区与文件。上次的东西不在了,
+/// 在状态栏提示一句(文案与 macOS 相同)。
+fn perform_startup_plan(window: &Rc<AppWindow>, plan: &StartupPlan) {
+    // 提示先留下、再建标签:建标签的时候把它领走,载入完成时说。
+    if let Some(notice) = plan.notice {
+        let key = crate::data::session::notice_text_key(notice);
+        window.show_after_next_load(crate::l10n::lookup(window.language(), key).unwrap_or(key).to_string());
+    }
+    match &plan.operation {
+        StartupOperation::NewDocument => window.create_tab_blank(),
+        StartupOperation::OpenWorkspace(workspace) => {
+            window.open_workspace(workspace);
+            window.create_tab_blank();
+        }
+        StartupOperation::OpenFile(file) => window.open_document_in_tab(file),
+        StartupOperation::OpenWorkspaceAndFile { workspace, file } => {
+            window.open_workspace(workspace);
+            window.open_document_in_tab(file);
+        }
+    }
+    window.present();
+}
+
+/// 写出会话清单:存档里已有的记录(关闭时采集的),加上仍在窗口表里的窗口(退出时
+/// 还开着的——这里现场采集)。两拨互不重复:关闭时采集过的窗口已经从表里移除了。
+///
+/// 顺带把「上次打开的是什么」(lastFolder / lastFile,启动选项的依据)写回设置。
+pub fn save_sessions(
+    path: &std::path::Path,
+    windows: &RefCell<Vec<Rc<AppWindow>>>,
+    archive: &SessionArchive,
+    settings: &RefCell<AppSettings>,
+) {
+    for window in windows.borrow().iter() {
+        archive.record(window.session_record());
+    }
+    let manifest = archive.manifest();
+    // 「上次打开的是什么」从要写下去的清单里推:先关掉的窗口已经不在窗口表里,
+    // 只在存档里。
+    let last = crate::data::session::last_opened(&crate::data::session::windows_of(&manifest));
+    settings.borrow_mut().last_folder = last.folder;
+    settings.borrow_mut().last_file = last.file;
+    if let Err(err) = crate::data::session::write_manifest(path, &manifest) {
+        log::warn!("[session] cannot write {}: {err}", path.display());
+    }
 }
 
 /// 「文件 → 恢复未保存的文件…」:有遗留快照则弹恢复对话框,没有则提示
