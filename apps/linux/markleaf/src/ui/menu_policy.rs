@@ -28,6 +28,8 @@ pub struct MenuState {
     pub has_savable_target: bool,
     /// 工作区根。
     pub workspace_root: Option<PathBuf>,
+    /// 活动标签的缩放百分比(「设置缩放」里哪一档打勾);没有活动标签时为 0。
+    pub zoom_percent: i32,
 }
 
 /// 空窗口(关闭了全部标签)时仍可用、与文档无关的应用级命令。
@@ -73,6 +75,7 @@ const EMPTY_WINDOW_WINDOW_COMMANDS: &[&str] = &[
     "toggleFullScreen",
     "toggleSidebar",
     "toggleStatusBar",
+    "sidebarSettingsParent",
     "workspaceTab",
     "outlineTab",
     "treeView",
@@ -169,6 +172,20 @@ pub fn tab_at_position(position: usize, tab_count: usize) -> Option<usize> {
         return None;
     }
     Some(position - 1)
+}
+
+/// 「设置缩放」子菜单里的百分比(与 macOS EditorSession.zoomOptions 相同)。
+pub const ZOOM_OPTIONS: &[i32] = &[50, 75, 90, 100, 110, 125, 150, 175, 200];
+
+/// 「设置缩放」里哪一项打勾:活动标签的缩放正好是这个百分比时才勾。
+/// 用户用 Ctrl+滚轮或捏合缩放到列表之外的值(比如 83%)时,哪一项都不勾。
+pub fn zoom_option_checked(option: i32, zoom_percent: i32) -> bool {
+    option == zoom_percent
+}
+
+/// 活动标签此刻的缩放百分比(zoom 是 1.0 = 100% 的倍率,四舍五入到整数)。
+pub fn zoom_percent_of(zoom: f64) -> i32 {
+    (zoom * 100.0).round() as i32
 }
 
 /// 「视图 › 标签页管理」的父项:有标签,或者关掉的标签里还有可重新打开的(空窗口里
@@ -299,6 +316,26 @@ mod tests {
         for position in 1..=9 {
             assert!(!is_tab_command_enabled(&format!("switchToTab{position}"), &state));
         }
+    }
+
+    #[test]
+    fn zoom_options_match_the_desktop_list() {
+        // 与 macOS 的 zoomOptions 同一张表,顺序相同。
+        assert_eq!(ZOOM_OPTIONS, &[50, 75, 90, 100, 110, 125, 150, 175, 200]);
+    }
+
+    #[test]
+    fn a_zoom_option_is_checked_only_at_its_exact_percent() {
+        assert!(zoom_option_checked(100, 100));
+        assert!(!zoom_option_checked(90, 100));
+        // 缩放到列表之外的值:哪一项都不勾。
+        for option in ZOOM_OPTIONS {
+            assert!(!zoom_option_checked(*option, 83), "{option}% 不该在缩放为 83% 时打勾");
+        }
+        // 倍率转百分比:四舍五入。
+        assert_eq!(zoom_percent_of(1.0), 100);
+        assert_eq!(zoom_percent_of(1.25), 125);
+        assert_eq!(zoom_percent_of(0.833), 83);
     }
 
     #[test]

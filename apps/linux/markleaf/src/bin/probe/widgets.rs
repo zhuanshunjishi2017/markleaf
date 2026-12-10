@@ -113,6 +113,24 @@ fn collect_of_type(root: &gtk::Widget, type_: gtk::glib::types::Type, found: &mu
     }
 }
 
+/// 按条件找出全部满足 `matches` 的控件(递归,先序)。`find_all_of_type` 是按类型精确匹配,
+/// 按基类找(比如所有 GtkWidget)要用自己的条件时用这个。
+pub fn find_all_matching(root: &impl IsA<gtk::Widget>, matches: &dyn Fn(&gtk::Widget) -> bool) -> Vec<gtk::Widget> {
+    fn collect(root: &gtk::Widget, matches: &dyn Fn(&gtk::Widget) -> bool, found: &mut Vec<gtk::Widget>) {
+        if matches(root) {
+            found.push(root.clone());
+        }
+        let mut child = root.first_child();
+        while let Some(widget) = child {
+            collect(&widget, matches, found);
+            child = widget.next_sibling();
+        }
+    }
+    let mut found = Vec::new();
+    collect(root.upcast_ref::<gtk::Widget>(), matches, &mut found);
+    found
+}
+
 /// 文本正好是 `text` 的第一个标签(递归)。
 pub fn find_label(root: &impl IsA<gtk::Widget>, text: &str) -> Option<gtk::Label> {
     find_widget(root.upcast_ref::<gtk::Widget>(), &|widget| {

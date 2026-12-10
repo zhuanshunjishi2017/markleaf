@@ -38,6 +38,8 @@ const HOST_COMMANDS: &[&str] = &[
     "saveImageAs", "saveMermaidAs",
     // 调整图片大小:菜单 id 带着百分比,内核收的是 resizeImage 加文本参数(与 macOS 相同)。
     "resizeImage50", "resizeImage75", "resizeImage90", "resizeImage100",
+    // 「设置缩放」的各档:id 带着百分比,由宿主直接设缩放(不走内核)。
+    "setZoom50", "setZoom75", "setZoom90", "setZoom100", "setZoom110", "setZoom125", "setZoom150", "setZoom175", "setZoom200",
     "resetFootnoteLabel", "goToFootnoteReference",
     "clearFootnoteReferences", "deleteFootnote", "editMermaid",
     "rerenderMermaid", "deleteMermaid",
@@ -86,6 +88,7 @@ mod tests {
             "insertImage", "changeImage", "saveImageAs", "goToFootnoteReference", "copyCodeBlock", "editMath", "editMermaid",
             "resizeImage50", "resizeImage75", "resizeImage90", "resizeImage100",
             "tabNext", "tabPrevious", "closeOtherTabs", "switchToTab1", "switchToTab9",
+            "setZoom50", "setZoom100", "setZoom200",
         ] {
             assert!(HOST_COMMANDS.contains(&host_id), "{host_id} 应由宿主处理");
         }

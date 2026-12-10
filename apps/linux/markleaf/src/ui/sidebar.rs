@@ -31,7 +31,14 @@ pub enum ContextTarget {
     File(String),
 }
 
-#[allow(deprecated)]
+/// 侧栏的两页(「视图 › 侧栏设置」的工作区 / 大纲)。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SidebarPage {
+    #[default]
+    Workspace,
+    Outline,
+}
+
 pub struct Sidebar {
     pub root: gtk::Box,
     /// 工作区/大纲两页切换。
@@ -251,6 +258,11 @@ impl Sidebar {
                 }
             });
         }
+
+        // 还没有工作区时侧栏停在大纲页:工作区页这会儿只有一棵空树。原先是大纲第一次刷新时
+        // 跳过去,现在刷新不再切页,改在这里定下起始页。打开工作区时 set_workspace_root
+        // 会切到工作区页。
+        this.stack.set_visible_child_name("outline");
 
         // 空态「打开文件夹」按钮转发 win.openFolder。
         {
@@ -554,7 +566,12 @@ impl Sidebar {
         let Some(root_dir) = root else {
             self.tree_store.clear();
             self.cached_entries.borrow_mut().clear();
-            self.stack.set_visible_child_name("empty");
+            // 关掉工作区:不在大纲页的话改到大纲页——工作区的树空了,搜索结果也没有可搜的了。
+            // 原先是大纲下一次刷新时跳过去。空态页留给用户自己点「工作区」的时候看(里面有
+            // 「打开文件夹」)。
+            if self.current_page() == SidebarPage::Workspace {
+                self.stack.set_visible_child_name("outline");
+            }
             return;
         };
         let mut entries = scan_workspace(&root_dir);
@@ -721,6 +738,29 @@ impl Sidebar {
         }
     }
 
+    /// 「视图 › 侧栏设置」:切到工作区或大纲。只管侧栏自己显示哪一页;侧栏收着的时候
+    /// 由窗口负责展开(ui::window 的 show_sidebar_page)。
+    /// 没有打开工作区时「工作区」落在空态页(那里有「打开文件夹」):工作区的树空着,
+    /// 给用户看的是「打开文件夹」的入口,而不是一棵空树。
+    pub fn show_page(&self, page: SidebarPage) {
+        let name = match page {
+            SidebarPage::Outline => "outline",
+            // 有工作区才显示树;没有的话是空态页(与搜索清空时同一个取舍)。
+            SidebarPage::Workspace if self.current_workspace_root.borrow().is_some() => "workspace",
+            SidebarPage::Workspace => "empty",
+        };
+        self.stack.set_visible_child_name(name);
+    }
+
+    /// 此刻显示的是哪一页:栈自己显示的那一页就是唯一的事实(搜索结果页、空态页都算在
+    /// 工作区名下)。「工作区 / 大纲」的勾选取它。
+    pub fn current_page(&self) -> SidebarPage {
+        match self.stack.visible_child_name().as_deref() {
+            Some("outline") => SidebarPage::Outline,
+            _ => SidebarPage::Workspace,
+        }
+    }
+
     /// 大纲刷新(outlineChanged 消息驱动)。position/标题文本存隐藏列,
     /// 供激活回调发起跳转(可视化 scrollToPosition / 源码 scrollToSourceHeading)。
     pub fn set_outline(&self, items: &[serde_json::Value]) {
@@ -739,9 +779,9 @@ impl Sidebar {
         }
         *self.outline_cache.borrow_mut() = cache;
         self.rebuild_outline();
-        if !items.is_empty() {
-            self.stack.set_visible_child_name("outline");
-        }
+        // 只刷新数据,不切页:侧栏停在哪一页由用户决定(侧栏的切换按钮、「视图 › 侧栏设置」),
+        // 与 macOS 的 outlineChanged 相同。要是每次刷新都跳到大纲,刚选的「工作区」一改文档
+        // 就被拽回去。
     }
 
     /// 按过滤文本重建大纲(小写子串匹配标题)。

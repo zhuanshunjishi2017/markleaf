@@ -17,6 +17,10 @@ pub struct HostToggles {
     pub typewriter_mode: bool,
     /// 系统剪贴板有没有内容(粘贴类命令的前提)。
     pub clipboard_has_content: bool,
+    /// 窗口此刻是全屏(「全屏幕模式」的勾选)。
+    pub fullscreen: bool,
+    /// 侧栏此刻显示的是哪一页(「侧栏设置」里「工作区 / 大纲」的勾选)。
+    pub sidebar_page: crate::ui::sidebar::SidebarPage,
 }
 
 /// 判定命令可用性时的窗口现状。
@@ -62,12 +66,24 @@ pub const TOGGLE_COMMANDS: &[&str] = &[
     "toggleEditorFocusMode",
     "toggleTypewriterMode",
     "toggleFocusMode",
+    "toggleFullScreen",
     "sourceMode",
+    // 侧栏当前显示的是哪一页。
+    "workspaceTab",
+    "outlineTab",
 ];
 
-/// 某个命令是否有勾选态(见 [`TOGGLE_COMMANDS`])。
+/// 「设置缩放」的某一档(`setZoom50`、`setZoom100`……):活动标签的缩放正好是这个百分比时打勾。
+/// 档位是一串带编号的命令,不逐个列进 [`TOGGLE_COMMANDS`],按前缀认。
+pub fn is_zoom_option(command: &str) -> bool {
+    command.strip_prefix("setZoom").and_then(|digits| digits.parse::<i32>().ok()).is_some_and(|option| {
+        menu_policy::ZOOM_OPTIONS.contains(&option)
+    })
+}
+
+/// 某个命令是否有勾选态(见 [`TOGGLE_COMMANDS`];「设置缩放」的档位另算)。
 pub fn is_toggle(command: &str) -> bool {
-    TOGGLE_COMMANDS.contains(&command)
+    TOGGLE_COMMANDS.contains(&command) || is_zoom_option(command)
 }
 
 /// 子菜单的父项(`win.menu-<父项>`):本身不是命令,点它是展开子菜单;可不可点取组内一个
@@ -84,12 +100,13 @@ pub const SUBMENU_PARENTS: &[(&str, &str)] = &[
     ("tableParent", "addRowAfter"),
     ("tableWidthsParent", "fitTableContents"),
     ("imageParent", "saveImageAs"),
+    ("zoomParent", "zoomIn"),
 ];
 
 /// 不跟某一个代表命令、而是有专门规则的子菜单父项(规则见 [`availability`]):
 /// 「标签页管理」里的「重新打开关闭的标签」在没有标签时也能用,所以父项的可点性不是
 /// 组里某一条命令能代表的。
-pub const RULED_SUBMENU_PARENTS: &[&str] = &["tabManagementParent"];
+pub const RULED_SUBMENU_PARENTS: &[&str] = &["tabManagementParent", "sidebarSettingsParent"];
 
 /// 命令是不是子菜单的父项(两种都算):父项的动作不接处理,点它只是展开子菜单。
 pub fn is_submenu_parent(command: &str) -> bool {
@@ -109,7 +126,15 @@ pub fn checked(command: &str, context: &MenuContext<'_>) -> bool {
         "toggleFocusMode" => context.host.minimal_mode,
         "toggleEditorFocusMode" => context.host.editor_focus_mode,
         "toggleTypewriterMode" => context.host.typewriter_mode,
+        "toggleFullScreen" => context.host.fullscreen,
+        "workspaceTab" => context.host.sidebar_page == crate::ui::sidebar::SidebarPage::Workspace,
+        "outlineTab" => context.host.sidebar_page == crate::ui::sidebar::SidebarPage::Outline,
         "toggleReadOnlyMode" => context.state.is_read_only,
+        // 「设置缩放」的某一档:活动标签的缩放正好是这个百分比时打勾。
+        command if is_zoom_option(command) => menu_policy::zoom_option_checked(
+            command.trim_start_matches("setZoom").parse::<i32>().expect("is_zoom_option 已确认档位是整数"),
+            context.state.zoom_percent,
+        ),
         // 源码模式的勾选看载荷顶层的 sourceMode 标志,不在 actions 表里。
         "sourceMode" => source_mode_checked(context),
         _ => context.kernel.map(|kernel| kernel.action(command).checked).unwrap_or(false),
@@ -142,6 +167,10 @@ pub fn availability(command: &str, context: &MenuContext<'_>) -> bool {
     // 也能用,所以有标签或有关闭记录就可点(与 macOS 相同)。
     if command == "tabManagementParent" {
         return menu_policy::is_tab_management_enabled(context.state);
+    }
+    // 「侧栏设置」与文档无关:空窗口里也能切侧栏的页(与 macOS 相同,那边的父项不要求有文档)。
+    if command == "sidebarSettingsParent" {
+        return true;
     }
     // 往后加有专门规则的父项时,在 RULED_SUBMENU_PARENTS 里登记,并在上面接上规则。
     if let Some(kernel) = context.kernel.filter(|_| context.state.has_document) {
@@ -515,8 +544,117 @@ mod tests {
             // ……每一项都要么是内核表里的命令(取 checked),要么是上面 checked 里有专门分支的宿主开关。
             let kernel = kernel();
             let known = kernel.has_action(command)
-                || matches!(command, "toggleSidebar" | "toggleStatusBar" | "toggleFocusMode" | "toggleEditorFocusMode" | "toggleTypewriterMode" | "toggleReadOnlyMode" | "sourceMode");
+                || matches!(
+                    command,
+                    "toggleSidebar" | "toggleStatusBar" | "toggleFocusMode" | "toggleEditorFocusMode" | "toggleTypewriterMode" | "toggleReadOnlyMode"
+                        | "toggleFullScreen" | "workspaceTab" | "outlineTab" | "sourceMode"
+                );
             assert!(known, "{command} 既不在内核表里,也没有宿主分支");
+        }
+    }
+
+    #[test]
+    fn fullscreen_and_sidebar_pages_are_checked_from_the_host() {
+        // 「全屏幕模式」看窗口此刻是不是全屏;「侧栏设置 › 工作区 / 大纲」看侧栏此刻显示的是哪一页,
+        // 同一时刻只勾其中一项。三者都与文档无关:没有活动标签时照样有勾选态。
+        let state = MenuState::default();
+        let kernel = kernel();
+        let mut context = menu_context(&state, Some(&kernel));
+        // 侧栏默认显示工作区:默认勾的是「工作区」;全屏默认关。
+        for command in ["toggleFullScreen", "outlineTab"] {
+            assert!(!checked(command, &context), "{command} 默认不勾选");
+        }
+        assert!(checked("workspaceTab", &context));
+        context.host.fullscreen = true;
+        assert!(checked("toggleFullScreen", &context));
+        // 全屏只影响自己那一项。
+        assert!(!checked("toggleFocusMode", &context));
+        assert!(checked("workspaceTab", &context));
+        context.host.sidebar_page = crate::ui::sidebar::SidebarPage::Workspace;
+        assert!(checked("workspaceTab", &context));
+        assert!(!checked("outlineTab", &context));
+        context.host.sidebar_page = crate::ui::sidebar::SidebarPage::Outline;
+        assert!(!checked("workspaceTab", &context));
+        assert!(checked("outlineTab", &context));
+        // 没有活动标签:勾选照样取宿主的现状(侧栏的页在空窗口里也能切)。
+        context.kernel = None;
+        assert!(checked("toggleFullScreen", &context));
+        assert!(checked("outlineTab", &context));
+    }
+
+    #[test]
+    fn the_zoom_submenu_checks_the_active_tabs_zoom() {
+        let state = open_document();
+        let kernel = kernel();
+        // 「设置缩放」的父项跟随「放大」:与 macOS 的 zoomParent 相同,需要文档。
+        assert!(availability("zoomParent", &menu_context(&state, Some(&kernel))));
+        assert!(!availability("zoomParent", &menu_context(&MenuState::default(), None)));
+        let mut at_100 = open_document();
+        at_100.zoom_percent = 100;
+        let context = menu_context(&at_100, Some(&kernel));
+        assert!(checked("setZoom100", &context));
+        for option in menu_policy::ZOOM_OPTIONS {
+            let command = format!("setZoom{option}");
+            assert_eq!(checked(&command, &context), *option == 100, "{command} 只在缩放为 {option}% 时勾选");
+        }
+        let mut at_150 = open_document();
+        at_150.zoom_percent = 150;
+        let context = menu_context(&at_150, Some(&kernel));
+        assert!(checked("setZoom150", &context));
+        assert!(!checked("setZoom100", &context));
+        // 滚轮缩放到列表之外的值:哪一档都不勾。
+        let mut at_83 = open_document();
+        at_83.zoom_percent = 83;
+        let context = menu_context(&at_83, Some(&kernel));
+        for option in menu_policy::ZOOM_OPTIONS {
+            assert!(!checked(&format!("setZoom{option}"), &context));
+        }
+        // 每一档都是宿主命令,置灰与否与「放大」相同(需要文档)。
+        for option in menu_policy::ZOOM_OPTIONS {
+            let command = format!("setZoom{option}");
+            assert!(availability(&command, &context), "{command} 有文档时应可用");
+            assert!(
+                matches!(crate::bridge::command_router::route(&command), crate::bridge::command_router::CommandRoute::Host(_)),
+                "{command} 应由宿主处理"
+            );
+        }
+        assert!(!availability("setZoom100", &menu_context(&MenuState::default(), None)));
+    }
+
+    #[test]
+    fn zoom_options_are_toggles() {
+        // 「设置缩放」的九档要有勾选态:动作得建成有状态的(is_toggle),勾选才写得进去。
+        // 只测 checked() 抓不到这一截——checked 有分支、动作却不是开关的话,条目永远不打勾。
+        for option in menu_policy::ZOOM_OPTIONS {
+            let command = format!("setZoom{option}");
+            assert!(is_toggle(&command), "{command} 应有勾选态");
+            let mut at = open_document();
+            at.zoom_percent = *option;
+            assert!(checked(&command, &menu_context(&at, None)), "{command} 在缩放为 {option}% 时应勾选");
+        }
+        // 不在列表里的编号不是档位,也不该有勾选态。
+        assert!(!is_toggle("setZoom83"));
+        assert!(!is_toggle("setZoom"));
+        assert!(!is_toggle("zoomIn"));
+    }
+
+    #[test]
+    fn the_sidebar_settings_submenu_is_always_available() {
+        // 「侧栏设置」与文档无关:空窗口里也能切侧栏的页(与 macOS 相同,那边的父项不要求有文档)。
+        // 它不跟代表命令,有专门的规则,所以要登记在 RULED_SUBMENU_PARENTS 里。
+        let empty = MenuState::default();
+        let context = menu_context(&empty, None);
+        assert!(availability("sidebarSettingsParent", &context));
+        assert!(availability("workspaceTab", &context));
+        assert!(availability("outlineTab", &context));
+        assert!(availability("toggleFullScreen", &context));
+        assert!(is_submenu_parent("sidebarSettingsParent"));
+        assert!(submenu_parent("sidebarSettingsParent").is_none(), "侧栏设置不跟代表命令");
+        assert!(RULED_SUBMENU_PARENTS.contains(&"sidebarSettingsParent"));
+        // 「主题设置」是应用级的,空窗口里照常可点;需要文档的视图命令照旧置灰。
+        assert!(availability("showThemeSettings", &context));
+        for disabled in ["zoomIn", "zoomOut", "resetZoom", "setZoom100", "rerenderAllMermaid"] {
+            assert!(!availability(disabled, &context), "{disabled} 在空窗口里应置灰");
         }
     }
 }

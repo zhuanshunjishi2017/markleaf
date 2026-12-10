@@ -130,6 +130,9 @@ mod menu_state;
 // 标签页命令:切换、关闭其他、重新打开(视图 › 标签页管理)。
 #[path = "probe/tabs.rs"]
 mod tabs;
+// 视图菜单:结构、侧栏设置、设置缩放、全屏幕模式(视图菜单对齐 macOS)。
+#[path = "probe/view_menu.rs"]
+mod view_menu;
 
 const DEADLINE_SECONDS: u64 = 120;
 
@@ -160,6 +163,7 @@ fn main() {
         ("menu", menu::run),
         ("menu_state", menu_state::run),
         ("tabs", tabs::run),
+        ("view_menu", view_menu::run),
         ("state", state::run),
     ];
     let args: Vec<String> = std::env::args().skip(1).collect();

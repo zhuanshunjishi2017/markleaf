@@ -264,13 +264,18 @@ pub fn main_menu_model(
     command_item(&format_clear, lang, "清除格式", "clearFormat", accel);
     menu.append_submenu(Some(&label(lang, "格式")), &format);
 
-    // ---- 视图 ----
+    // ---- 视图(对齐 macOS viewMenu;从上到下同一分组、同一次序) ----
     let view = gio::Menu::new();
-    command_item(&view, lang, "源码模式", "sourceMode", accel);
     command_item(&view, lang, "显示侧栏", "toggleSidebar", accel);
-    command_item(&view, lang, "只读模式", "toggleReadOnlyMode", accel);
-    // 「标签页管理」:对齐 macOS 的同名子菜单。逐标签的列表不在这里——它在标签栏的
-    // 「所有标签」按钮里(与 macOS 的溢出按钮同一个位置),主菜单里再放一份只会变长。
+    // 「侧栏设置」:macOS 有工作区 / 大纲 / 树结构 / 文档列表 / 在右侧显示大纲五项。Linux 的侧栏
+    // 只有工作区与大纲两页,后三项要等对应的功能做出来再加。
+    let sidebar_settings = gio::Menu::new();
+    command_item(&sidebar_settings, lang, "工作区", "workspaceTab", accel);
+    command_item(&sidebar_settings, lang, "大纲", "outlineTab", accel);
+    submenu(&view, lang, "侧栏设置", "sidebarSettingsParent", &sidebar_settings);
+    command_item(&view, lang, "显示状态栏", "toggleStatusBar", accel);
+    // 「标签页管理」:逐标签的列表在标签栏的「所有标签」按钮里(与 macOS 的溢出按钮同一个
+    // 位置),主菜单里不重复。
     let tab_management = gio::Menu::new();
     command_item(&tab_management, lang, "上一个标签", "tabPrevious", accel);
     command_item(&tab_management, lang, "下一个标签", "tabNext", accel);
@@ -278,10 +283,35 @@ pub fn main_menu_model(
     command_item(&tab_management, lang, "关闭其他标签", "closeOtherTabs", accel);
     command_item(&tab_management, lang, "重新打开关闭的标签", "restoreClosedTab", accel);
     submenu(&view, lang, "标签页管理", "tabManagementParent", &tab_management);
+
+    let view_mode = section(&view);
+    command_item(&view_mode, lang, "源码模式", "sourceMode", accel);
+    command_item(&view_mode, lang, "只读模式", "toggleReadOnlyMode", accel);
+
+    let view_focus = section(&view);
+    command_item(&view_focus, lang, "段落专注模式", "toggleEditorFocusMode", accel);
+    command_item(&view_focus, lang, "打字机模式", "toggleTypewriterMode", accel);
+    command_item(&view_focus, lang, "最简模式", "toggleFocusMode", accel);
+    command_item(&view_focus, lang, "全屏幕模式", "toggleFullScreen", accel);
+
     let view_zoom = section(&view);
+    // 「设置缩放」:百分比列表,活动标签的缩放是哪一档哪一档打勾。
+    let zoom_menu = gio::Menu::new();
+    for percent in crate::ui::menu_policy::ZOOM_OPTIONS {
+        zoom_menu.append_item(&command_entry(&format!("{percent}%"), &format!("setZoom{percent}"), accel));
+    }
+    submenu(&view_zoom, lang, "设置缩放", "zoomParent", &zoom_menu);
     command_item(&view_zoom, lang, "放大", "zoomIn", accel);
     command_item(&view_zoom, lang, "缩小", "zoomOut", accel);
     command_item(&view_zoom, lang, "重置为100%", "resetZoom", accel);
+
+    let view_appearance = section(&view);
+    command_item(&view_appearance, lang, "主题设置…", "showThemeSettings", accel);
+
+    let view_tools = section(&view);
+    command_item(&view_tools, lang, "重新渲染所有 Mermaid 图表", "rerenderAllMermaid", accel);
+
+    // 偏好设置…:macOS 在应用菜单里,Linux 按 GNOME 惯例放在视图菜单末尾。
     let view_prefs = section(&view);
     view_prefs.append(Some(&label(lang, "偏好设置…")), Some("win.showPreferences"));
     menu.append_submenu(Some(&label(lang, "视图")), &view);
@@ -696,6 +726,51 @@ mod tests {
                 ("格式 › 格式刷", "win.menu-formatPainter"),
                 ("格式 › 应用格式刷", "win.menu-formatPainterApply"),
                 ("格式 › 清除格式", "win.menu-clearFormat"),
+            ]
+        );
+    }
+
+    #[test]
+    fn view_menu_matches_the_desktop_tree() {
+        // 对齐 macOS viewMenu 的分组与次序。没做的两项不在此列:「显示代码高亮」「与操作系统同步」
+        // 要等设置下发给内核,「重启编辑器」单独一批。
+        // 末尾的「偏好设置…」不来自 macOS 的视图菜单(那边在应用菜单里):Linux 按 GNOME 惯例
+        // 放在视图菜单末尾,是 Linux 自己加的一项。
+        let found = listed_under("视图");
+        let listed: Vec<(&str, &str)> = found.iter().map(|(path, action)| (path.as_str(), action.as_str())).collect();
+        assert_eq!(
+            listed,
+            [
+                ("视图 › 显示侧栏", "win.menu-toggleSidebar"),
+                ("视图 › 侧栏设置 › 工作区", "win.menu-workspaceTab"),
+                ("视图 › 侧栏设置 › 大纲", "win.menu-outlineTab"),
+                ("视图 › 显示状态栏", "win.menu-toggleStatusBar"),
+                ("视图 › 标签页管理 › 上一个标签", "win.menu-tabPrevious"),
+                ("视图 › 标签页管理 › 下一个标签", "win.menu-tabNext"),
+                ("视图 › 标签页管理 › 关闭当前标签页", "win.menu-closeCurrentTab"),
+                ("视图 › 标签页管理 › 关闭其他标签", "win.menu-closeOtherTabs"),
+                ("视图 › 标签页管理 › 重新打开关闭的标签", "win.menu-restoreClosedTab"),
+                ("视图 › 源码模式", "win.menu-sourceMode"),
+                ("视图 › 只读模式", "win.menu-toggleReadOnlyMode"),
+                ("视图 › 段落专注模式", "win.menu-toggleEditorFocusMode"),
+                ("视图 › 打字机模式", "win.menu-toggleTypewriterMode"),
+                ("视图 › 最简模式", "win.menu-toggleFocusMode"),
+                ("视图 › 全屏幕模式", "win.menu-toggleFullScreen"),
+                ("视图 › 设置缩放 › 50%", "win.menu-setZoom50"),
+                ("视图 › 设置缩放 › 75%", "win.menu-setZoom75"),
+                ("视图 › 设置缩放 › 90%", "win.menu-setZoom90"),
+                ("视图 › 设置缩放 › 100%", "win.menu-setZoom100"),
+                ("视图 › 设置缩放 › 110%", "win.menu-setZoom110"),
+                ("视图 › 设置缩放 › 125%", "win.menu-setZoom125"),
+                ("视图 › 设置缩放 › 150%", "win.menu-setZoom150"),
+                ("视图 › 设置缩放 › 175%", "win.menu-setZoom175"),
+                ("视图 › 设置缩放 › 200%", "win.menu-setZoom200"),
+                ("视图 › 放大", "win.menu-zoomIn"),
+                ("视图 › 缩小", "win.menu-zoomOut"),
+                ("视图 › 重置为100%", "win.menu-resetZoom"),
+                ("视图 › 主题设置…", "win.menu-showThemeSettings"),
+                ("视图 › 重新渲染所有 Mermaid 图表", "win.menu-rerenderAllMermaid"),
+                ("视图 › 偏好设置…", "win.showPreferences"),
             ]
         );
     }

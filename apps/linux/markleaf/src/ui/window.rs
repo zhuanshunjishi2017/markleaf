@@ -2666,6 +2666,7 @@ impl AppWindow {
                     has_content,
                     has_savable_target,
                     workspace_root: self.workspace_root.borrow().clone(),
+                    zoom_percent: menu_policy::zoom_percent_of(state.zoom.get()),
                 };
                 drop(document);
                 (snapshot, Some(state.command_state.borrow().clone()))
@@ -2685,6 +2686,8 @@ impl AppWindow {
         let host = menu_model::HostToggles {
             sidebar_visible: self.paned.position() > 0,
             status_bar_visible: self.status_bar.is_visible(),
+            fullscreen: self.window.is_fullscreen(),
+            sidebar_page: self.sidebar.current_page(),
             minimal_mode: self.minimal_mode.get(),
             editor_focus_mode: self.focus_mode.get(),
             typewriter_mode: self.typewriter_mode.get(),
@@ -5045,6 +5048,23 @@ impl AppWindow {
         self.select_tab(index);
     }
 
+    /// 全屏幕模式(对齐 macOS toggleFullScreen):进出全屏。
+    fn toggle_fullscreen(self: &Rc<Self>) {
+        if self.window.is_fullscreen() {
+            self.window.unfullscreen();
+        } else {
+            self.window.fullscreen();
+        }
+    }
+
+    /// 「侧栏设置」:切到工作区或大纲。侧栏收着的时候先展开,不然切了也看不见。
+    fn show_sidebar_page(self: &Rc<Self>, page: super::sidebar::SidebarPage) {
+        if self.paned.position() == 0 {
+            self.animate_sidebar_toggle();
+        }
+        self.sidebar.show_page(page);
+    }
+
     /// 重新打开最近关闭的标签:按记录的路径在新标签里打开。
     fn reopen_closed_tab(self: &Rc<Self>) {
         let path = self.closed_tabs.borrow_mut().pop();
@@ -5151,6 +5171,18 @@ impl AppWindow {
             "renameActiveTab" => self.prompt_rename_active_tab(),
             "closeCurrentTab" => self.close_current_tab(),
             "closeOtherTabs" => self.close_other_tabs(),
+            "toggleFullScreen" => self.toggle_fullscreen(),
+            "workspaceTab" => self.show_sidebar_page(super::sidebar::SidebarPage::Workspace),
+            "outlineTab" => self.show_sidebar_page(super::sidebar::SidebarPage::Outline),
+            "setZoom50" => self.set_active_tab_zoom(50),
+            "setZoom75" => self.set_active_tab_zoom(75),
+            "setZoom90" => self.set_active_tab_zoom(90),
+            "setZoom100" => self.set_active_tab_zoom(100),
+            "setZoom110" => self.set_active_tab_zoom(110),
+            "setZoom125" => self.set_active_tab_zoom(125),
+            "setZoom150" => self.set_active_tab_zoom(150),
+            "setZoom175" => self.set_active_tab_zoom(175),
+            "setZoom200" => self.set_active_tab_zoom(200),
             "tabNext" => self.select_neighbor_tab(false),
             "tabPrevious" => self.select_neighbor_tab(true),
             "closeFolder" => self.close_workspace(),

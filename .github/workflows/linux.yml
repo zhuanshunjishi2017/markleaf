@@ -85,12 +85,12 @@ jobs:
       # 主菜单的置灰与勾选(随选区、剪贴板、有没有文档变化;菜单每次弹出按现状重建);
       # 标签页命令(切换与绕回、Alt+N、关闭其他、重新打开、取消的关闭不进记录)。
       # state 场景只打印不断言,是取内核载荷的诊断,不在这里跑。
-      - name: Headless probe (document images; context menu lifecycle and loop; command dialogs; image commands; code, footnotes, find; clipboard; drag and drop; read-only mode; save conflicts; encoding changes; external changes; diagram export; main menu enablement and check marks; tab commands)
+      - name: Headless probe (document images; context menu lifecycle and loop; command dialogs; image commands; code, footnotes, find; clipboard; drag and drop; read-only mode; save conflicts; encoding changes; external changes; diagram export; main menu enablement and check marks; tab commands; the View menu)
         working-directory: apps/linux
         env:
           WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: '1'
           GDK_BACKEND: x11
         run: |
-          for scenario in images lifecycle menu dialogs insert_image objects clipboard drop readonly save_conflict encoding external_change mermaid_save menu_state tabs; do
+          for scenario in images lifecycle menu dialogs insert_image objects clipboard drop readonly save_conflict encoding external_change mermaid_save menu_state tabs view_menu; do
             xvfb-run -a -s "-screen 0 1024x768x24" cargo run --bin probe -- "$scenario"
           done
