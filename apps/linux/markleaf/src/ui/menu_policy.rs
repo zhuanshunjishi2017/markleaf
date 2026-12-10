@@ -75,6 +75,7 @@ const EMPTY_WINDOW_WINDOW_COMMANDS: &[&str] = &[
     "toggleFullScreen",
     "toggleSidebar",
     "toggleStatusBar",
+    "toggleMenuBar",
     "sidebarSettingsParent",
     "workspaceTab",
     "outlineTab",
@@ -376,7 +377,7 @@ mod tests {
     #[test]
     fn an_empty_window_keeps_only_the_whitelisted_commands() {
         // 没有文档时:文件菜单里只有新建、打开、恢复这几样还能用。
-        for command in ["new", "newPlainText", "newWindow", "open", "openReadOnly", "openInNewWindow", "openFolder", "recoverUnsavedFiles", "showPreferences", "showAbout", "toggleSidebar", "toggleStatusBar"] {
+        for command in ["new", "newPlainText", "newWindow", "open", "openReadOnly", "openInNewWindow", "openFolder", "recoverUnsavedFiles", "showPreferences", "showAbout", "toggleSidebar", "toggleStatusBar", "toggleMenuBar"] {
             assert!(is_empty_window_command_enabled(command, false, false), "{command} 在空窗口里应可用");
         }
         // 需要文档的命令全部置灰。
@@ -569,7 +570,7 @@ mod tests {
         // ……也不能有哪一端都不认识的命令 id(拼错的 id 会让菜单项永远点不动)。
         // 样例文档与帮助类命令是 macOS 的 id,Linux 的帮助菜单在 M4 按同一套 id 接上;
         // 这里只钉住现在已经在宿主路由表里的那些。
-        for command in ["recoverUnsavedFiles", "showPreferences", "showAbout", "new", "newPlainText", "open", "openReadOnly", "openInNewWindow", "openFolder", "toggleSidebar", "toggleStatusBar"] {
+        for command in ["recoverUnsavedFiles", "showPreferences", "showAbout", "new", "newPlainText", "open", "openReadOnly", "openInNewWindow", "openFolder", "toggleSidebar", "toggleStatusBar", "toggleMenuBar"] {
             assert_eq!(crate::bridge::command_router::route(command), crate::bridge::command_router::CommandRoute::Host(command), "{command} 应是宿主命令");
         }
     }

@@ -11,6 +11,8 @@ use super::menu_policy::{self, MenuState};
 pub struct HostToggles {
     pub sidebar_visible: bool,
     pub status_bar_visible: bool,
+    /// 主菜单显示成菜单栏(「显示菜单栏」的勾选);关着时是汉堡按钮。
+    pub menu_bar_visible: bool,
     /// 最简模式(「最简模式」命令)。
     pub minimal_mode: bool,
     pub editor_focus_mode: bool,
@@ -62,6 +64,8 @@ pub const TOGGLE_COMMANDS: &[&str] = &[
     "formatPainter",
     "toggleSidebar",
     "toggleStatusBar",
+    // 主菜单的形态:菜单栏还是汉堡按钮(视图菜单里勾选)。
+    "toggleMenuBar",
     "toggleReadOnlyMode",
     "toggleEditorFocusMode",
     "toggleTypewriterMode",
@@ -123,6 +127,7 @@ pub fn checked(command: &str, context: &MenuContext<'_>) -> bool {
     match command {
         "toggleSidebar" => context.host.sidebar_visible,
         "toggleStatusBar" => context.host.status_bar_visible,
+        "toggleMenuBar" => context.host.menu_bar_visible,
         "toggleFocusMode" => context.host.minimal_mode,
         "toggleEditorFocusMode" => context.host.editor_focus_mode,
         "toggleTypewriterMode" => context.host.typewriter_mode,
@@ -425,7 +430,7 @@ mod tests {
         // 白名单里的照常可用。
         for enabled in [
             "new", "newPlainText", "newWindow", "open", "openReadOnly", "openInNewWindow", "openFolder",
-            "recoverUnsavedFiles", "showPreferences", "showAbout", "toggleSidebar", "toggleStatusBar", "toggleFocusMode",
+            "recoverUnsavedFiles", "showPreferences", "showAbout", "toggleSidebar", "toggleStatusBar", "toggleFocusMode", "toggleMenuBar",
         ] {
             assert!(availability(enabled, &context), "{enabled} 在空窗口里应可用");
         }
@@ -495,13 +500,15 @@ mod tests {
         assert!(!availability("alignTableLeft", &marked));
         assert!(checked("formatPainter", &marked));
         // 宿主开关取宿主记住的现状:默认都关着。
-        for command in ["toggleSidebar", "toggleStatusBar", "toggleFocusMode", "toggleEditorFocusMode", "toggleTypewriterMode"] {
+        for command in ["toggleSidebar", "toggleStatusBar", "toggleFocusMode", "toggleEditorFocusMode", "toggleTypewriterMode", "toggleMenuBar"] {
             assert!(!checked(command, &context), "{command} 默认不勾选");
         }
         context.host.sidebar_visible = true;
         assert!(checked("toggleSidebar", &context));
         context.host.status_bar_visible = true;
         assert!(checked("toggleStatusBar", &context));
+        context.host.menu_bar_visible = true;
+        assert!(checked("toggleMenuBar", &context));
         context.host.minimal_mode = true;
         assert!(checked("toggleFocusMode", &context));
         context.host.editor_focus_mode = true;
@@ -547,6 +554,7 @@ mod tests {
                 || matches!(
                     command,
                     "toggleSidebar" | "toggleStatusBar" | "toggleFocusMode" | "toggleEditorFocusMode" | "toggleTypewriterMode" | "toggleReadOnlyMode"
+                        | "toggleMenuBar"
                         | "toggleFullScreen" | "workspaceTab" | "outlineTab" | "sourceMode"
                 );
             assert!(known, "{command} 既不在内核表里,也没有宿主分支");

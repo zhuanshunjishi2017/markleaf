@@ -124,6 +124,9 @@ pub struct AppSettings {
     /// 上次打开的工作区与文件(对齐 macOS lastFolder / lastFile):启动选项据此决定打开什么。
     pub last_folder: Option<String>,
     pub last_file: Option<String>,
+    /// 主菜单显示成菜单栏(标题栏中间一排顶层菜单);关着时是标题栏右端的汉堡按钮。默认汉堡。
+    /// Linux 专有:macOS 的菜单栏由系统画,Windows 的 appearance.menuBarStyle 多一种「跟随系统」。
+    pub menu_bar_visible: bool,
 }
 
 impl AppSettings {
@@ -241,6 +244,7 @@ impl Default for AppSettings {
             startup_action: crate::data::session::StartupAction::RestoreSession,
             last_folder: None,
             last_file: None,
+            menu_bar_visible: false,
         }
     }
 }

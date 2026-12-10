@@ -30,7 +30,7 @@ const HOST_COMMANDS: &[&str] = &[
     "paste", "pastePlainText", "copyLinkAddress",
     // 视图/窗口状态
     "find", "toggleSidebar", "workspaceTab", "outlineTab", "toggleDetachedOutline",
-    "treeView", "listView", "toggleStatusBar", "sourceMode", "toggleReadOnlyMode",
+    "treeView", "listView", "toggleStatusBar", "toggleMenuBar", "sourceMode", "toggleReadOnlyMode",
     "zoomIn", "zoomOut", "resetZoom", "toggleFocusMode", "toggleFullScreen",
     "toggleFollowSystemTheme", "toggleCodeHighlight", "toggleEditorFocusMode",
     "toggleTypewriterMode",
@@ -89,7 +89,7 @@ mod tests {
             "insertLink", "insertFootnote", "insertTable", "declareCodeLanguage", "setMathNumber",
             "insertImage", "changeImage", "saveImageAs", "goToFootnoteReference", "copyCodeBlock", "editMath", "editMermaid",
             "resizeImage50", "resizeImage75", "resizeImage90", "resizeImage100",
-            "tabNext", "tabPrevious", "closeOtherTabs", "closeRightTabs", "switchToTab1", "switchToTab9",
+            "tabNext", "tabPrevious", "closeOtherTabs", "closeRightTabs", "switchToTab1", "switchToTab9", "toggleMenuBar",
             "setZoom50", "setZoom100", "setZoom200", "restartEditor",
         ] {
             assert!(HOST_COMMANDS.contains(&host_id), "{host_id} 应由宿主处理");

@@ -48,6 +48,41 @@ use crate::ui::menu_policy;
 use crate::ui::menus;
 use crate::ui::tab_menu;
 
+/// 菜单栏每个顶层菜单各自的浮层,按顶层菜单的次序。浮层是 GTK 在设模型时建好的,直接挂在
+/// 各自的顶层项底下;子菜单的浮层在更深一层,不在其列。
+fn menu_bar_submenus(bar: &gtk::PopoverMenuBar) -> Vec<gtk::PopoverMenu> {
+    let mut found = Vec::new();
+    let mut item = bar.first_child();
+    while let Some(entry) = item {
+        let mut child = entry.first_child();
+        while let Some(widget) = child {
+            if let Some(popover) = widget.downcast_ref::<gtk::PopoverMenu>() {
+                found.push(popover.clone());
+            }
+            child = widget.next_sibling();
+        }
+        item = entry.next_sibling();
+    }
+    found
+}
+
+/// `popover` 是菜单栏里第几个顶层菜单的浮层:它挂在那个顶层项底下,数一数顶层项前面
+/// 还有几个兄弟。顶层菜单与模型的条目一一对应,这个序号就是模型里的那一段。
+fn menu_bar_position(popover: &gtk::PopoverMenu) -> Option<usize> {
+    let item = popover.parent()?;
+    let bar = item.parent()?;
+    if !bar.is::<gtk::PopoverMenuBar>() {
+        return None;
+    }
+    let mut index = 0;
+    let mut sibling = item.prev_sibling();
+    while let Some(previous) = sibling {
+        index += 1;
+        sibling = previous.prev_sibling();
+    }
+    Some(index)
+}
+
 fn install_tab_bar_actions(tab_bar: &adw::TabBar, view: &adw::TabView, lang: &str) {
     let new_tab_label = tr_text(lang, "新建标签");
     let new_tab = gtk::Button::from_icon_name("list-add-symbolic");
@@ -345,6 +380,19 @@ pub struct AppWindow {
     close_queue: RefCell<Vec<adw::TabPage>>,
     /// 正开着的标签右键菜单:弹新的之前先把它收掉。
     tab_menu_popover: RefCell<Option<gtk::Popover>>,
+    /// 标题栏:主菜单显示成菜单栏时,它的标题控件换成菜单栏(见 apply_menu_bar_form)。
+    header: gtk::HeaderBar,
+    /// 主菜单的汉堡按钮;显示成菜单栏时隐藏。
+    hamburger: gtk::MenuButton,
+    /// 菜单栏形态的主菜单(见 install_menu_bar):顶层菜单只建一次,每个顶层菜单弹出时把它
+    /// 那一层换成按此刻的现状新建的模型。第一次用到时才建(见 menu_bar_loaded)。
+    menu_bar: gtk::PopoverMenuBar,
+    menu_bar_loaded: std::cell::Cell<bool>,
+    /// 菜单栏里正开着的那个顶层菜单的选区看护。浮层是长命的,上一次的看护对着当时的活动标签,
+    /// 所以每次弹出都重新挂;记下它是哪个浮层的,别的浮层收起时不收走新的。
+    menu_bar_guard: RefCell<Option<(glib::WeakRef<gtk::PopoverMenu>, SelectionGuard)>>,
+    /// 指针进了菜单栏时布的选区看护(GTK 一见指针就把焦点交给顶层菜单,编辑器会失焦)。
+    menu_bar_hover_guard: RefCell<Option<SelectionGuard>>,
     /// 标签状态按 TabPage 指针索引。
     tab_states: RefCell<Vec<Rc<TabState>>>,
     status_text: RefCell<gtk::Label>,
@@ -849,6 +897,12 @@ impl AppWindow {
             tab_bar,
             close_queue: RefCell::new(Vec::new()),
             tab_menu_popover: RefCell::new(None),
+            header,
+            hamburger: menu_button.clone(),
+            menu_bar: gtk::PopoverMenuBar::from_model(None::<&gio::MenuModel>),
+            menu_bar_loaded: std::cell::Cell::new(false),
+            menu_bar_guard: RefCell::new(None),
+            menu_bar_hover_guard: RefCell::new(None),
             tab_states: RefCell::new(Vec::new()),
             status_text: RefCell::new(status_label),
             status_timeout: RefCell::new(None),
@@ -1017,6 +1071,8 @@ impl AppWindow {
         this.install_command_action();
         this.guard_main_menu(menu_button);
         this.install_tab_menu();
+        // 按设置决定主菜单的形态:汉堡按钮,还是菜单栏。
+        this.apply_menu_bar_form();
         this.apply_shortcuts(app);
         this.follow_dark_mode();
         // 文档目录的动静每 500ms 看一次。它自成一条:工作区的那个轮询只在打开了工作区时才有。
@@ -3227,6 +3283,7 @@ impl AppWindow {
         let host = menu_model::HostToggles {
             sidebar_visible: self.paned.position() > 0,
             status_bar_visible: self.status_bar.is_visible(),
+            menu_bar_visible: self.settings.borrow().menu_bar_visible,
             fullscreen: self.window.is_fullscreen(),
             sidebar_page: self.sidebar.current_page(),
             minimal_mode: self.minimal_mode.get(),
@@ -4102,8 +4159,9 @@ impl AppWindow {
         });
     }
 
-    /// 弹出前的那次重建:见 [`guard_main_menu`](Self::guard_main_menu)。
-    fn rebuild_main_menu(self: &Rc<Self>, menu_button: &gtk::MenuButton) {
+    /// 按此刻的现状新建主菜单的模型。汉堡按钮(每次弹出前)与菜单栏(每个顶层菜单弹出前)
+    /// 共用这一份:条目(最近项目、快捷键提示)、条目所指的动作、动作的可点与勾选都是新的。
+    fn fresh_main_menu(self: &Rc<Self>) -> gio::Menu {
         // 模型里用到的每个命令都要先有动作:条目指向的动作不存在时,GTK 不显示该条目。
         let (recent_files, recent_folders, workspace_open) = {
             let settings = self.settings.borrow();
@@ -4122,6 +4180,12 @@ impl AppWindow {
             self.menu_action(&command);
         }
         self.refresh_menu_actions();
+        model
+    }
+
+    /// 弹出前的那次重建:见 [`guard_main_menu`](Self::guard_main_menu)。
+    fn rebuild_main_menu(self: &Rc<Self>, menu_button: &gtk::MenuButton) {
+        let model = self.fresh_main_menu();
         // 弹出层用 PopoverMenu(它是 gtk::Popover,能挂 show/closed 的看护);条目仍然是
         // GtkModelButton。PopoverMenuBar 是菜单栏形态的独立控件,不挂在按钮上。
         //
@@ -4137,23 +4201,137 @@ impl AppWindow {
         let popover = gtk::PopoverMenu::from_model_full(&model, gtk::PopoverMenuFlags::NESTED);
         menu_button.set_popover(Some(&popover));
 
+        // 看护与对话框、标签右键菜单是同一个(selection_guard):对着弹出那一刻的活动标签,
+        // 关闭时把焦点真正交还给编辑器(只把 GTK 焦点给 WebView 是不够的,见 native-shim.js)。
+        guard_popover(popover.upcast_ref::<gtk::Popover>(), &self.selection_guard());
+    }
+
+    /// 主菜单的形态(视图菜单里「显示菜单栏」的勾选,设置键 menuBarVisible):菜单栏占着标题栏的
+    /// 中间,汉堡按钮收起;关掉时回到汉堡按钮,标题栏显示窗口标题。
+    fn apply_menu_bar_form(self: &Rc<Self>) {
+        let shown = self.settings.borrow().menu_bar_visible;
+        self.hamburger.set_visible(!shown);
+        if shown {
+            // 顶层菜单只在第一次用到时建:默认的汉堡形态下不花这份启动时间。
+            if !self.menu_bar_loaded.get() {
+                self.install_menu_bar();
+                self.menu_bar_loaded.set(true);
+            }
+            self.header.set_title_widget(Some(&self.menu_bar));
+        } else {
+            self.header.set_title_widget(None::<&gtk::Widget>);
+        }
+    }
+
+    /// 建菜单栏:顶层的几个菜单(文件、编辑……)建一次。它们底下各自的浮层是 GTK 在设模型时
+    /// 就建好的,这里只挂两样东西——弹出时把那一层换成新建的模型,关闭时收防。
+    ///
+    /// PopoverMenuBar 没有「弹出之前」的回调;整条换一次模型要几十毫秒,浮层对象也会全部
+    /// 重建。所以现状不在这里重建,只在每个顶层菜单弹出时换它自己那一层(十几毫秒,
+    /// 发生在第一帧画出来之前)。
+    fn install_menu_bar(self: &Rc<Self>) {
+        let model = self.fresh_main_menu();
+        self.menu_bar.set_menu_model(Some(&model));
+        for popover in menu_bar_submenus(&self.menu_bar) {
+            let weak = Rc::downgrade(self);
+            popover.connect_show(move |popover| {
+                if let Some(window) = weak.upgrade() {
+                    window.menu_bar_submenu_opens(popover);
+                }
+            });
+            let weak = Rc::downgrade(self);
+            popover.connect_closed(move |popover| {
+                if let Some(window) = weak.upgrade() {
+                    window.menu_bar_submenu_closes(popover);
+                }
+            });
+        }
+        // 指针一进菜单栏,GTK 就把键盘焦点交给指针底下的顶层菜单(方向键由此可用),编辑器
+        // 随之失焦——鼠标只是扫过标题栏也会这样。进来时先布防选区看护,出去时收防并把焦点
+        // 还给编辑器。放在捕获阶段:要赶在顶层菜单抢焦点之前布防。
+        let motion = gtk::EventControllerMotion::new();
+        motion.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(self);
+        motion.connect_enter(move |_, _, _| {
+            if let Some(window) = weak.upgrade() {
+                window.menu_bar_hovered();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        motion.connect_leave(move |_| {
+            if let Some(window) = weak.upgrade() {
+                window.menu_bar_left();
+            }
+        });
+        self.menu_bar.add_controller(motion);
+    }
+
+    /// 菜单栏的一个顶层菜单要弹出了:先布防选区看护(浮层是长命的,上一次的看护对着当时的
+    /// 活动标签),再把这个浮层的模型换成按此刻的现状新建的、它自己那一层的。换模型发生在
+    /// 第一帧画出来之前,用户看不到旧内容。
+    fn menu_bar_submenu_opens(self: &Rc<Self>, popover: &gtk::PopoverMenu) {
+        let guard = self.selection_guard();
+        (guard.arm)();
+        *self.menu_bar_guard.borrow_mut() = Some((popover.downgrade(), guard));
+        let Some(index) = menu_bar_position(popover) else { return };
+        let model = self.fresh_main_menu();
+        let section = model.item_link(index as i32, "submenu");
+        popover.set_menu_model(section.as_ref());
+    }
+
+    /// 菜单栏的一个顶层菜单收起了:收防,之后把焦点交还编辑器。关着的若不是看护所属的那个浮层
+    /// (用户从一个顶层菜单直接移到了另一个,新的看护已经接手),不动新的。
+    fn menu_bar_submenu_closes(self: &Rc<Self>, popover: &gtk::PopoverMenu) {
+        let armed = self.menu_bar_guard.borrow_mut().take();
+        let Some((owner, guard)) = armed else { return };
+        if owner.upgrade().is_some_and(|owner| owner == *popover) {
+            (guard.release)();
+            // 指针进来时布的那个防已被这一个接手(页面上只留后来者),不必再收。
+            self.menu_bar_hover_guard.borrow_mut().take();
+            self.settle_menu_bar(guard.refocus.clone());
+        }
+    }
+
+    /// 指针进了菜单栏:布防选区看护(见 [`install_menu_bar`](Self::install_menu_bar))。
+    fn menu_bar_hovered(self: &Rc<Self>) {
+        if self.menu_bar_hover_guard.borrow().is_some() {
+            return;
+        }
+        let guard = self.selection_guard();
+        (guard.arm)();
+        *self.menu_bar_hover_guard.borrow_mut() = Some(guard);
+    }
+
+    /// 指针离开了菜单栏:收防;没有顶层菜单开着就把焦点还给编辑器。
+    fn menu_bar_left(self: &Rc<Self>) {
+        let Some(guard) = self.menu_bar_hover_guard.borrow_mut().take() else { return };
+        (guard.release)();
+        self.settle_menu_bar(guard.refocus.clone());
+    }
+
+    /// 菜单栏的浮层收起、指针离开之后:等界面安定下来再看一眼(关闭动画、GTK 还焦点都在这前后),
+    /// 没有顶层菜单开着、键盘焦点没有落在别处时把它交还给编辑器。从一个顶层菜单直接移到另一个
+    /// (旧的收起、新的弹出)时新的正开着,焦点留给它。
+    fn settle_menu_bar(self: &Rc<Self>, refocus: Rc<dyn Fn()>) {
         let this = self.clone();
-        let script_to = this.clone();
-        guard_popover(
-            popover.upcast_ref::<gtk::Popover>(),
-            &SelectionGuard::new(
-                move |script| {
-                    if let Some(state) = script_to.active_tab() {
-                        state.webview.run_script(script);
-                    }
-                },
-                move || {
-                    if let Some(state) = this.active_tab() {
-                        state.webview.widget().grab_focus();
-                    }
-                },
-            ),
-        );
+        gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(80), move || {
+            let open = menu_bar_submenus(&this.menu_bar).iter().any(|popover| popover.is_visible());
+            if !open && this.focus_should_return_to_editor() {
+                refocus();
+            }
+        });
+    }
+
+    /// 键盘焦点该不该交还给编辑器:停在标题栏上(菜单栏的顶层菜单、汉堡按钮)、停在 WebView 上
+    /// (页面里却没有元素被聚焦)、或者哪儿都没有时该还;在侧栏、别的对话框上时不动。
+    fn focus_should_return_to_editor(self: &Rc<Self>) -> bool {
+        match RootExt::focus(&self.window) {
+            None => true,
+            Some(focused) => {
+                focused.ancestor(gtk::HeaderBar::static_type()).is_some()
+                    || self.active_tab().is_some_and(|state| state.webview.widget() == &focused)
+            }
+        }
     }
 
     /// 发一条带 text 的内核命令到指定标签。
@@ -5827,6 +6005,20 @@ impl AppWindow {
         self.set_status(&self.tr_text(if visible { "已显示状态栏" } else { "已隐藏状态栏" }));
     }
 
+    /// 「显示菜单栏」:主菜单在汉堡按钮与菜单栏两种形态之间切换(见 apply_menu_bar_form)。
+    /// 状态栏开关只管当前窗口;这一个跨启动记住(立刻存盘),开着好几个窗口时每个窗口都跟着换。
+    fn toggle_menu_bar(self: &Rc<Self>) {
+        let shown = !self.settings.borrow().menu_bar_visible;
+        self.settings.borrow_mut().menu_bar_visible = shown;
+        // 设置是所有窗口共用的那一份:每个窗口都跟着换形态,「显示菜单栏」的勾选才对得上。
+        for window in self.windows.borrow().iter() {
+            window.apply_menu_bar_form();
+            window.refresh_menu_actions();
+        }
+        self.set_status(&self.tr_text(if shown { "已显示菜单栏" } else { "已隐藏菜单栏" }));
+        crate::app::persist_settings(&self.settings.borrow());
+    }
+
     /// 最简模式(对齐 macOS toggleFocusMode):隐藏侧栏与状态栏,退出时恢复进入前的状态。
     fn toggle_minimal_mode(self: &Rc<Self>) {
         if self.minimal_mode.get() {
@@ -5992,6 +6184,7 @@ impl AppWindow {
                 self.set_status(&self.tr_text(if next { "打字机模式已开启" } else { "打字机模式已关闭" }));
             }
             "toggleStatusBar" => self.toggle_status_bar(),
+            "toggleMenuBar" => self.toggle_menu_bar(),
             "toggleFocusMode" => self.toggle_minimal_mode(),
             "restoreClosedTab" => self.reopen_closed_tab(),
             // 切换到标签页 N(Alt+N,取自 Windows):序号从 1 起,第 N 个标签存在才切过去。

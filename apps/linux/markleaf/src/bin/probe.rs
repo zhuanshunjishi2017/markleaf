@@ -144,6 +144,10 @@ mod session_restore;
 // (一次只问一个,取消即停)、不是标签的地方不弹、标签溢出时也认得出。
 #[path = "probe/tab_menu.rs"]
 mod tab_menu;
+// 主菜单的两种形态:汉堡按钮与菜单栏(视图 › 显示菜单栏)。菜单栏每次弹出按现状重建,
+// 选区看护、直接收起后的焦点与选区、对所有窗口生效。
+#[path = "probe/menu_bar.rs"]
+mod menu_bar;
 
 const DEADLINE_SECONDS: u64 = 120;
 
@@ -178,6 +182,7 @@ fn main() {
         ("restart_editor", restart_editor::run),
         ("session_restore", session_restore::run),
         ("tab_menu", tab_menu::run),
+        ("menu_bar", menu_bar::run),
         ("state", state::run),
     ];
     let args: Vec<String> = std::env::args().skip(1).collect();
