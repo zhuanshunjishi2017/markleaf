@@ -124,6 +124,13 @@ fn numbered_tab_enabled(position: usize, state: &MenuState) -> bool {
     tab_at_position(position, state.tab_count).is_some()
 }
 
+/// 「关闭右侧标签」的前提:针对的那个标签右边还有标签。它是标签右键菜单里的命令
+/// (两端都不在主菜单里),针对的是被右键的标签而不是活动标签,所以条件由 ui::tab_menu
+/// 按那个标签的序号来问,不进 [`TAB_COMMANDS`]。
+pub fn has_tabs_to_the_right(position: usize, tab_count: usize) -> bool {
+    position + 1 < tab_count
+}
+
 /// 标签命令的前提(与文档内容无关,只看标签数与路径)。不在 [`TAB_COMMANDS`] 里的命令恒可用。
 pub fn is_tab_command_enabled(command: &str, state: &MenuState) -> bool {
     match command {
@@ -298,6 +305,20 @@ mod tests {
         assert_eq!(tab_at_position(1, 0), None);
         // 没有第 0 个标签。
         assert_eq!(tab_at_position(0, 3), None);
+    }
+
+    #[test]
+    fn closing_tabs_to_the_right_needs_a_tab_on_the_right() {
+        // 三个标签:对前两个可用,对最后一个(右边没有了)置灰。与 macOS 的
+        // `index < tabs.count - 1` 是同一条。
+        assert!(has_tabs_to_the_right(0, 3));
+        assert!(has_tabs_to_the_right(1, 3));
+        assert!(!has_tabs_to_the_right(2, 3));
+        // 只有一个标签、或者没有标签:右边都不会有东西。
+        assert!(!has_tabs_to_the_right(0, 1));
+        assert!(!has_tabs_to_the_right(0, 0));
+        // 序号越界(标签刚被关掉)不算有。
+        assert!(!has_tabs_to_the_right(5, 3));
     }
 
     #[test]

@@ -118,9 +118,19 @@ impl Pointer {
 
     /// 按下(`press` 为真)或松开鼠标主键。
     pub fn main_button(&self, press: bool) {
+        self.fake_button(1, press);
+    }
+
+    /// 按下(`press` 为真)或松开鼠标右键。
+    pub fn secondary_button(&self, press: bool) {
+        self.fake_button(3, press);
+    }
+
+    /// 按下或松开 X11 的 `button` 号(1 是主键,3 是右键)。
+    fn fake_button(&self, button: u32, press: bool) {
         // SAFETY: 同上。
         unsafe {
-            (self.button)(self.display, 1, press as i32, 0);
+            (self.button)(self.display, button, press as i32, 0);
             (self.flush)(self.display);
         }
     }

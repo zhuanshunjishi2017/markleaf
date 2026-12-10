@@ -86,13 +86,15 @@ jobs:
       # 标签页命令(切换与绕回、Alt+N、关闭其他、重新打开、取消的关闭不进记录)。
       # 会话恢复(窗口几何、工作区、每文档的阅读位置与选区、只读、未命名序号、已关闭标签;
       # 改完立刻关窗时快照先落盘;等待快照期间连点两次关闭只记一份;旧版清单照样恢复)。
+      # 标签的右键菜单(合成指针的右键:不切换标签、菜单对着被右键的标签、快捷键提示、
+      # 菜单收起后焦点与选区回来、批量关闭一次只问一个、取消即停、溢出时的命中)。
       # state 场景只打印不断言,是取内核载荷的诊断,不在这里跑。
-      - name: Headless probe (document images; context menu lifecycle and loop; command dialogs; image commands; code, footnotes, find; clipboard; drag and drop; read-only mode; save conflicts; encoding changes; external changes; diagram export; main menu enablement and check marks; tab commands; the View menu; restarting the editor; session restore)
+      - name: Headless probe (document images; context menu lifecycle and loop; command dialogs; image commands; code, footnotes, find; clipboard; drag and drop; read-only mode; save conflicts; encoding changes; external changes; diagram export; main menu enablement and check marks; tab commands; the View menu; restarting the editor; session restore; the tab context menu)
         working-directory: apps/linux
         env:
           WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: '1'
           GDK_BACKEND: x11
         run: |
-          for scenario in images lifecycle menu dialogs insert_image objects clipboard drop readonly save_conflict encoding external_change mermaid_save menu_state tabs view_menu restart_editor session_restore; do
+          for scenario in images lifecycle menu dialogs insert_image objects clipboard drop readonly save_conflict encoding external_change mermaid_save menu_state tabs view_menu restart_editor session_restore tab_menu; do
             xvfb-run -a -s "-screen 0 1024x768x24" cargo run --bin probe -- "$scenario"
           done

@@ -50,10 +50,10 @@ macro_rules! expect {
 
 fn entries() -> Vec<Entry> {
     vec![
-        Entry::Item { label: "甲".to_string(), command: "a".to_string(), enabled: true },
+        Entry::Item { label: "甲".to_string(), command: "a".to_string(), enabled: true, shortcut: None },
         Entry::Submenu {
             label: "子".to_string(),
-            children: vec![Entry::Item { label: "乙".to_string(), command: "b".to_string(), enabled: true }],
+            children: vec![Entry::Item { label: "乙".to_string(), command: "b".to_string(), enabled: true, shortcut: None }],
         },
     ]
 }

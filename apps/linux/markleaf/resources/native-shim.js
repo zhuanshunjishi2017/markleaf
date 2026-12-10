@@ -84,13 +84,53 @@
     keepAfterRefocus(view);
   }
 
-  // 宿主经 evaluateJavaScript 调用这两个入口。
+  // 把键盘焦点还给编辑器。宿主在菜单、对话框关闭后把 GTK 焦点交还 WebView 之后调用。
+  //
+  // WebView 拿回 GTK 焦点并不等于编辑器拿回焦点:焦点是从别的控件(标题栏的菜单按钮、标签条)
+  // 回到 WebView 的,WebKitGTK 这时只让文档有焦点,页面里没有任何元素被聚焦(活动元素是 body),
+  // 也不派发 focus 事件——内核以为编辑器还是失焦的,看护恢复的选区显示不出来,接着打字没有反应。
+  //
+  // 用编辑器自己的 focus():它先聚焦,再把内核的选区画到页面上。看护是在文档没有焦点的时候
+  // 恢复选区的,那时只改得了内核的状态,页面上画的还是光标;只 focus() 不重画,选中的文字出不来。
+  // 只读的文档它不聚焦(与只读的编辑器不接受焦点一致)。
+  function focusEditorNow(view) {
+    if (!view) return;
+    view.focus();
+  }
+
+  // 文档拿到焦点后补做一次(调用时 WebView 可能还没拿回 GTK 焦点,那时 focus() 没有用)。
+  // 等的法子是轮询,不是事件:焦点从别的控件回到 WebView 时,文档有了焦点却不派发任何 focus
+  // 事件(实测只见 blur / focusout),等事件等不来。最多等一小会儿,期间用户又有操作就作罢——
+  // 那些操作自己会放焦点。
+  function refocusEditor() {
+    var view = editorView();
+    if (!view) return;
+    if (document.hasFocus()) {
+      focusEditorNow(view);
+      return;
+    }
+    // 这次交还焦点之后用户又有操作(鼠标、键盘)就作罢。
+    var notedAt = Date.now();
+    var tries = 0;
+    var poll = function () {
+      if (lastGesture > notedAt) return;
+      if (document.hasFocus()) {
+        focusEditorNow(editorView());
+        return;
+      }
+      if (++tries < 30) setTimeout(poll, 50);
+    };
+    setTimeout(poll, 0);
+  }
+
+  // 宿主经 evaluateJavaScript 调用这些入口。
   window.__markleafLinux = {
     armSelection: armSelection,
     releaseSelection: function (id) {
       // 不是自己的看护(已被别家接手):什么都不做。
       if (selectionGuard && selectionGuard.id === id) restoreGuardedSelection();
     },
+    refocusEditor: refocusEditor,
   };
 
   // ---- 焦点回到编辑器时保住选区 ----

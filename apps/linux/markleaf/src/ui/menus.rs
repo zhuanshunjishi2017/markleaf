@@ -129,6 +129,8 @@ pub fn main_menu_model(
     command_item(&file_workspace, lang, "在工作区定位", "revealActiveTabInWorkspace", accel);
     command_item(&file_workspace, lang, "复制文件路径", "copyActiveTabPath", accel);
     command_item(&file_workspace, lang, "复制文件内容", "copyActiveFileContents", accel);
+    // 「在 Finder 中显示」在 Linux 上是文件管理器;命令 id 沿用 macOS 的。
+    command_item(&file_workspace, lang, "在文件管理器中显示", "revealActiveTabInFinder", accel);
     command_item(&file_workspace, lang, "重命名", "renameActiveTab", accel);
     file_workspace.append(Some(&label(lang, "分享")), Some("win.share"));
 
@@ -476,6 +478,19 @@ mod tests {
         for kept in ["win.export", "win.print"] {
             assert!(all.iter().any(|(_, action)| action == kept), "文件菜单里应有 {kept}");
         }
+    }
+
+    #[test]
+    fn the_file_menu_reveals_the_document_in_the_file_manager() {
+        // macOS 的「文件」菜单在「复制文件内容」与「重命名」之间有「在 Finder 中显示」。Linux 上
+        // 是文件管理器,说法是 Linux 专有的;命令 id 沿用 macOS 的。
+        let english = main_entries("en-US");
+        let position = |title: &str| {
+            english.iter().position(|(path, _)| path == title).unwrap_or_else(|| panic!("文件菜单里应有 {title}:{english:?}"))
+        };
+        let reveal = position("File › Reveal in File Manager");
+        assert!(position("File › Copy File Contents") < reveal && reveal < position("File › Rename"), "{english:?}");
+        assert!(english[reveal].1.ends_with("revealActiveTabInFinder"), "{:?}", english[reveal]);
     }
 
     #[test]

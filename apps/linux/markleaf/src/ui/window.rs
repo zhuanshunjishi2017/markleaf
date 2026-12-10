@@ -46,6 +46,7 @@ use webkit::prelude::WebViewExt;
 use crate::ui::menu_model;
 use crate::ui::menu_policy;
 use crate::ui::menus;
+use crate::ui::tab_menu;
 
 fn install_tab_bar_actions(tab_bar: &adw::TabBar, view: &adw::TabView, lang: &str) {
     let new_tab_label = tr_text(lang, "新建标签");
@@ -108,6 +109,10 @@ fn install_tab_bar_actions(tab_bar: &adw::TabBar, view: &adw::TabView, lang: &st
     });
     button.set_popover(Some(&popover));
     tab_bar.bind_property("is-overflowing", &button, "visible").sync_create().build();
+    // 这两个按钮挂在标签条上:右键它们不是右键标签(见 ui::tab_menu 的 tab_at)。只剩一个标签时
+    // 标签撑满整行、按钮摆在它上面,不记下来的话右键「新建标签」会弹出标签的菜单。
+    tab_menu::mark_tab_bar_button(&new_tab);
+    tab_menu::mark_tab_bar_button(&button);
     let actions = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     actions.append(&new_tab);
     actions.append(&button);
@@ -333,6 +338,13 @@ pub struct AppWindow {
     window: adw::ApplicationWindow,
     context: WebContext,
     tabs: RefCell<adw::TabView>,
+    /// 标签条:标签的右键菜单挂在它上面(见 ui::tab_menu)。
+    tab_bar: adw::TabBar,
+    /// 排着队等关闭的页面:一次只问一个,前一个真关掉了才轮到下一个;用户选「取消」就到此为止,
+    /// 后面的留着(见 close_tabs)。
+    close_queue: RefCell<Vec<adw::TabPage>>,
+    /// 正开着的标签右键菜单:弹新的之前先把它收掉。
+    tab_menu_popover: RefCell<Option<gtk::Popover>>,
     /// 标签状态按 TabPage 指针索引。
     tab_states: RefCell<Vec<Rc<TabState>>>,
     status_text: RefCell<gtk::Label>,
@@ -834,6 +846,9 @@ impl AppWindow {
             window,
             context: context.clone(),
             tabs: RefCell::new(tab_view),
+            tab_bar,
+            close_queue: RefCell::new(Vec::new()),
+            tab_menu_popover: RefCell::new(None),
             tab_states: RefCell::new(Vec::new()),
             status_text: RefCell::new(status_label),
             status_timeout: RefCell::new(None),
@@ -1001,6 +1016,7 @@ impl AppWindow {
         this.wire_status_bar();
         this.install_command_action();
         this.guard_main_menu(menu_button);
+        this.install_tab_menu();
         this.apply_shortcuts(app);
         this.follow_dark_mode();
         // 文档目录的动静每 500ms 看一次。它自成一条:工作区的那个轮询只在打开了工作区时才有。
@@ -2586,7 +2602,13 @@ impl AppWindow {
         dialog.set_initial_name(Some(&initial_name));
         let this = self.clone();
         let state = state.clone();
+        // 保存框会抢编辑器的键盘焦点:先布防选区看护,关闭时收防并把焦点交还给编辑器。
+        // 看护落在弹出的那一刻的活动标签上,不一定是要另存为的那个(标签的右键菜单可以
+        // 对别的标签另存为),这正是该护着的选区所在。
+        let guard = this.selection_guard();
+        (guard.arm)();
         dialog.save(Some(&self.window), None::<&gio::Cancellable>, move |result| {
+            guard.close(&this.window);
             let Some(path) = result.ok().and_then(|file| file.path()) else {
                 if state.close_after_save.replace(false) {
                     state.webview.widget().set_sensitive(true);
@@ -2932,7 +2954,12 @@ impl AppWindow {
             let Some(state) = matched else {
                 return glib::Propagation::Proceed;
             };
+            // 关一组标签时轮到队首了(见 close_tabs):干净的直接放行,页一移除就接着关下一个。
+            let at_queue_head = this.close_queue.borrow().first().is_some_and(|head| head == page);
             if !state.document.borrow().dirty {
+                if at_queue_head {
+                    this.close_queue.borrow_mut().remove(0);
+                }
                 return glib::Propagation::Proceed;
             }
             // 脏文档关闭需确认(对齐桌面):保存并关闭 / 不保存 / 取消。
@@ -2954,6 +2981,8 @@ impl AppWindow {
                 match response {
                     "save" => {
                         // 保存成功后再关闭。先解除原请求，保存期间仍可重试关闭。
+                        // 排在关闭队列里时它留在队首:保存成功后会再次请求关闭,那时文档已经
+                        // 干净,走的是上面直接放行的那条,页移除后接着关下一个。
                         view.close_page_finish(&state.page, false);
                         state.close_after_save.set(true);
                         state.webview.widget().set_sensitive(false);
@@ -2969,6 +2998,9 @@ impl AppWindow {
                         };
                         let (_config, state_dir) = crate::app::storage_dirs();
                         discard_recovery(&state_dir.join("recovery"), &document_id);
+                        if at_queue_head {
+                            this.close_queue.borrow_mut().remove(0);
+                        }
                         view.close_page_finish(&state.page, true);
                     }
                     _ => {
@@ -2976,6 +3008,10 @@ impl AppWindow {
                             state.webview.widget().set_sensitive(true);
                         }
                         view.close_page_finish(&state.page, false);
+                        // 取消:这一批到此为止,排在前面的已经关了,后面的留着。
+                        if at_queue_head {
+                            this.close_queue.borrow_mut().clear();
+                        }
                     }
                 }
             });
@@ -3031,6 +3067,8 @@ impl AppWindow {
                         .retain(|candidate| !Rc::ptr_eq(candidate, &state));
                     this.refresh_document_watcher();
                 }
+                // 这一页移除了:关一组标签时轮到下一个。
+                this.close_next();
             });
         }
     }
@@ -3129,6 +3167,35 @@ impl AppWindow {
         }
     }
 
+    /// 某个标签的菜单现状,把它当作活动标签:主菜单对活动标签采,标签的右键菜单对被右键的
+    /// 那个采,两边用同一组规则(ui::menu_policy)。
+    fn menu_state_for(&self, state: &Rc<TabState>) -> menu_policy::MenuState {
+        let document = state.document.borrow();
+        // 文档有没有内容:内核报的字数(含未保存的修改)。状态还没到时按「有」处理,
+        // 宁可让「复制文件内容」可点,也不要在刚打开时置灰。
+        let has_content = state
+            .last_editor_status
+            .borrow()
+            .as_ref()
+            .and_then(|status| status.get("characterCount"))
+            .and_then(serde_json::Value::as_i64)
+            .is_none_or(|count| count > 0);
+        menu_policy::MenuState {
+            has_document: true,
+            tab_count: self.tabs.borrow().n_pages() as usize,
+            has_closed_tabs: !self.closed_tabs.borrow().is_empty(),
+            has_workspace: self.workspace_root.borrow().is_some(),
+            active_path: document.path.clone(),
+            is_dirty: document.dirty,
+            is_read_only: document.read_only.read_only,
+            has_content,
+            // 只看这一个标签;窗口范围的「保存全部」由调用方换上。
+            has_savable_target: menu_policy::tab_is_savable(document.dirty, document.read_only.read_only),
+            workspace_root: self.workspace_root.borrow().clone(),
+            zoom_percent: menu_policy::zoom_percent_of(state.zoom.get()),
+        }
+    }
+
     /// 此刻窗口与活动标签的现状,重建主菜单时判定每个命令可不可点、勾不勾选的依据
     /// (见 ui::menu_model)。返回自有数据:调用方先接住它,再借给 MenuContext。
     fn collect_menu_snapshot(self: &Rc<Self>) -> (menu_policy::MenuState, Option<crate::bridge::command_state::CommandState>, menu_model::HostToggles) {
@@ -3140,31 +3207,9 @@ impl AppWindow {
             menu_policy::tab_is_savable(document.dirty, document.read_only.read_only)
         });
         let (document, kernel) = match &active {
+            // 「保存全部」看的是整个窗口:这里换成窗口范围的那个判断。
             Some(state) => {
-                let document = state.document.borrow();
-                // 文档有没有内容:内核报的字数(含未保存的修改)。状态还没到时按「有」处理,
-                // 宁可让「复制文件内容」可点,也不要在刚打开时置灰。
-                let has_content = state
-                    .last_editor_status
-                    .borrow()
-                    .as_ref()
-                    .and_then(|status| status.get("characterCount"))
-                    .and_then(serde_json::Value::as_i64)
-                    .is_none_or(|count| count > 0);
-                let snapshot = menu_policy::MenuState {
-                    has_document: true,
-                    tab_count,
-                    has_closed_tabs: !self.closed_tabs.borrow().is_empty(),
-                    has_workspace: self.workspace_root.borrow().is_some(),
-                    active_path: document.path.clone(),
-                    is_dirty: document.dirty,
-                    is_read_only: document.read_only.read_only,
-                    has_content,
-                    has_savable_target,
-                    workspace_root: self.workspace_root.borrow().clone(),
-                    zoom_percent: menu_policy::zoom_percent_of(state.zoom.get()),
-                };
-                drop(document);
+                let snapshot = menu_policy::MenuState { has_savable_target, ..self.menu_state_for(state) };
                 (snapshot, Some(state.command_state.borrow().clone()))
             }
             None => (
@@ -4020,6 +4065,10 @@ impl AppWindow {
 
     /// 对话框的选区看护(见 ui::dialogs::SelectionGuard):布防/收防都发给弹出那一刻的活动标签,
     /// 对话框开着期间用户切了标签也不会发错。
+    ///
+    /// 交还焦点分两步:先把 GTK 焦点给 WebView,再让页面把焦点落到编辑器上(见 native-shim.js 的
+    /// refocusEditor)。只做第一步时 WebView 有焦点、页面里却没有元素被聚焦——内核以为编辑器
+    /// 还是失焦的,接着打字没有反应,看护恢复的选区也显示不出来。
     fn selection_guard(self: &Rc<Self>) -> SelectionGuard {
         let webview = Rc::new(self.active_tab().map(|state| state.webview.clone()));
         let for_scripts = webview.clone();
@@ -4032,6 +4081,7 @@ impl AppWindow {
             move || {
                 if let Some(webview) = webview.as_ref() {
                     webview.widget().grab_focus();
+                    webview.run_script("window.__markleafLinux && window.__markleafLinux.refocusEditor()");
                 }
             },
         )
@@ -5444,6 +5494,11 @@ impl AppWindow {
             self.set_status(&self.tr_text("没有打开的文档"));
             return;
         };
+        self.reveal_in_workspace(&state);
+    }
+
+    /// 在工作区定位 `state` 那个标签的文档(菜单入口对活动标签,标签右键菜单对被右键的标签)。
+    fn reveal_in_workspace(self: &Rc<Self>, state: &Rc<TabState>) {
         let path_for_reveal = state.document.borrow().path.clone();
         let Some(path) = path_for_reveal.as_deref() else {
             self.set_status(&self.tr_text("未命名文档无法在工作区定位"));
@@ -5455,6 +5510,11 @@ impl AppWindow {
     /// 复制当前标签文件路径到剪贴板。
     fn copy_active_tab_path(self: &Rc<Self>) {
         let Some(state) = self.active_tab() else { return };
+        self.copy_tab_path(&state);
+    }
+
+    /// 复制 `state` 那个标签的文件路径到剪贴板。
+    fn copy_tab_path(self: &Rc<Self>, state: &Rc<TabState>) {
         let Some(path) = state.document.borrow().path.clone() else {
             self.set_status(&self.tr_text("未命名文档没有路径"));
             return;
@@ -5463,6 +5523,28 @@ impl AppWindow {
             .clipboard()
             .set_text(&path.to_string_lossy());
         self.set_status(&self.tr_text("路径已复制"));
+    }
+
+    /// 在文件管理器中显示(对齐 macOS 的「在 Finder 中显示」;命令 id 沿用它):打开文档所在的
+    /// 文件夹。打不开(没有装文件管理器、Flatpak 沙箱里没放行)时在状态栏说明。
+    fn reveal_active_tab_in_file_manager(self: &Rc<Self>) {
+        let Some(state) = self.active_tab() else { return };
+        self.reveal_in_file_manager(&state);
+    }
+
+    fn reveal_in_file_manager(self: &Rc<Self>, state: &Rc<TabState>) {
+        let Some(path) = state.document.borrow().path.clone() else {
+            self.set_status(&self.tr_text("未命名文档没有路径"));
+            return;
+        };
+        let launcher = gtk::FileLauncher::new(Some(&gio::File::for_path(path)));
+        let this = self.clone();
+        launcher.open_containing_folder(Some(&self.window), None::<&gio::Cancellable>, move |result| {
+            if let Err(err) = result {
+                log::warn!("[reveal] cannot open the containing folder: {}", err.message());
+                this.set_status(&this.tr_fmt("无法打开文件管理器：%@", &[&err.message().to_string()]));
+            }
+        });
     }
 
     /// 复制当前标签文件内容到剪贴板(请求内核快照,requestId=copy-contents)。
@@ -5515,16 +5597,112 @@ impl AppWindow {
         self.tabs.borrow().close_page(&state.page);
     }
 
-    /// 关闭其他标签页(对齐 macOS closeOtherActiveTabs):活动标签留着,其余的各自走
-    /// close_page——有未保存修改的会逐个问「保存 / 不保存 / 取消」,取消的那一个就留着。
+    /// 关闭其他标签页(对齐 macOS closeOtherActiveTabs):活动标签留着,其余的走 close_tabs。
     fn close_other_tabs(self: &Rc<Self>) {
         let Some(active) = self.active_tab() else { return };
-        // 先把要关的页面收集出来:close_page 会触发 close-page 回调,回调里还要读
-        // tab_states,不能在借着的遍历里关。
-        let others: Vec<adw::TabPage> =
-            self.tab_states.borrow().iter().filter(|state| state.page != active.page).map(|state| state.page.clone()).collect();
-        for page in others {
+        self.close_other_tabs_keeping(&active.page);
+    }
+
+    /// 「关闭其他标签」:留下 `keep`,标签条里其余的都关掉。
+    fn close_other_tabs_keeping(self: &Rc<Self>, keep: &adw::TabPage) {
+        let view = self.tabs.borrow();
+        let others: Vec<adw::TabPage> = (0..view.n_pages()).map(|index| view.nth_page(index)).filter(|page| page != keep).collect();
+        self.close_tabs(others);
+    }
+
+    /// 「关闭右侧标签」(标签右键菜单):标签条里排在 `page` 右边的全部关掉。
+    fn close_tabs_to_the_right(self: &Rc<Self>, page: &adw::TabPage) {
+        let view = self.tabs.borrow();
+        let first = (view.page_position(page) + 1).max(0);
+        let on_the_right: Vec<adw::TabPage> = (first..view.n_pages()).map(|index| view.nth_page(index)).collect();
+        self.close_tabs(on_the_right);
+    }
+
+    /// 关一组标签:一次只关一个——前一个真关掉了才轮到下一个,有未保存修改的会逐个问
+    /// 「保存 / 不保存 / 取消」;用户选「取消」这一批就到此为止,后面的留着,已经关掉的不恢复
+    /// (对齐 macOS 的 SaveAllPolicy 与 Windows 的 DocumentBatchPolicy)。一次全发出去的话,
+    /// 几个未保存的标签会同时叠出几个确认框。
+    ///
+    /// 新的一批顶掉还在排队的旧批次:上一批走到「保存并关闭」后又没有保存成(取消了另存为、
+    /// 保存失败)时,队首会一直留在那里。
+    fn close_tabs(self: &Rc<Self>, pages: impl IntoIterator<Item = adw::TabPage>) {
+        *self.close_queue.borrow_mut() = pages.into_iter().collect();
+        self.close_next();
+    }
+
+    /// 关队首的标签。它已经被别的途径关掉了就跳过去看下一个。
+    fn close_next(self: &Rc<Self>) {
+        let Some(page) = self.close_queue.borrow().first().cloned() else { return };
+        if self.page_is_open(&page) {
             self.tabs.borrow().close_page(&page);
+        } else {
+            self.close_queue.borrow_mut().remove(0);
+            self.close_next();
+        }
+    }
+
+    fn page_is_open(&self, page: &adw::TabPage) -> bool {
+        let view = self.tabs.borrow();
+        (0..view.n_pages()).any(|index| view.nth_page(index) == *page)
+    }
+
+    /// 标签页对应的标签状态(那个标签还开着才有)。
+    fn tab_state_of(&self, page: &adw::TabPage) -> Option<Rc<TabState>> {
+        self.tab_states.borrow().iter().find(|state| state.page == *page).cloned()
+    }
+
+    /// 标签的右键菜单(见 ui::tab_menu):右键落在某个标签上就弹出来,命令作用于那个标签,
+    /// 活动的标签不动。
+    fn install_tab_menu(self: &Rc<Self>) {
+        let this = self.clone();
+        tab_menu::attach(&self.tab_bar, move |page, rect| this.show_tab_menu(&page, &rect));
+    }
+
+    /// 弹出标签 `page` 的右键菜单,指向它在标签条里占的那一块(`rect` 是标签条的本地坐标)。
+    fn show_tab_menu(self: &Rc<Self>, page: &adw::TabPage, rect: &gdk::Rectangle) {
+        // 右键与弹出之间标签不会被关掉;找不到只是兜底。
+        let Some(state) = self.tab_state_of(page) else { return };
+        let position = self.tabs.borrow().page_position(page).max(0) as usize;
+        let menu_state = self.menu_state_for(&state);
+        // 条目旁的快捷键提示与主菜单同源:取此刻的快捷键表(默认表经用户自定义覆盖之后的),
+        // 写成给人看的 `Ctrl+S`,而不是表里的 `<Control>s`。
+        let shortcuts = crate::app::shortcuts(&self.settings.borrow());
+        let entries = tab_menu::build(&menu_state, position, &self.lang, &|command| {
+            shortcuts.accel_for(command).as_deref().map(tab_menu::shortcut_text)
+        });
+        // 浮层开着的时候又右键了另一个标签:先把上一次的收掉,只留一个。
+        if let Some(previous) = self.tab_menu_popover.take() {
+            previous.popdown();
+        }
+        let weak = Rc::downgrade(self);
+        let target = state;
+        let on_command: Rc<dyn Fn(&str)> = Rc::new(move |command| {
+            if let Some(window) = weak.upgrade() {
+                window.run_tab_menu_command(&target, command);
+            }
+        });
+        let popover = tab_menu::present(&self.tab_bar, &entries, rect, &self.selection_guard(), on_command);
+        *self.tab_menu_popover.borrow_mut() = Some(popover);
+    }
+
+    /// 标签右键菜单里点了一项:作用于右键的那个标签。保存直接对那个标签的编辑器发起
+    /// (每个标签有自己的编辑器,不必像 macOS、Windows 那样先切过去、保存完再切回)。
+    /// 那个标签已经不在了(菜单开着的时候被别的途径关掉)就什么都不做。
+    fn run_tab_menu_command(self: &Rc<Self>, state: &Rc<TabState>, command: &str) {
+        if self.tab_state_of(&state.page).is_none() {
+            return;
+        }
+        match command {
+            "save" => self.save_tab(state),
+            "saveAs" => self.run_save_as_dialog(state),
+            "closeCurrentTab" => self.close_tabs([state.page.clone()]),
+            "closeOtherTabs" => self.close_other_tabs_keeping(&state.page),
+            "closeRightTabs" => self.close_tabs_to_the_right(&state.page),
+            "restoreClosedTab" => self.reopen_closed_tab(),
+            "revealActiveTabInWorkspace" => self.reveal_in_workspace(state),
+            "copyActiveTabPath" => self.copy_tab_path(state),
+            "revealActiveTabInFinder" => self.reveal_in_file_manager(state),
+            _ => {}
         }
     }
 
@@ -5738,6 +5916,13 @@ impl AppWindow {
             "renameActiveTab" => self.prompt_rename_active_tab(),
             "closeCurrentTab" => self.close_current_tab(),
             "closeOtherTabs" => self.close_other_tabs(),
+            "closeRightTabs" => {
+                // 作为命令发给活动标签(标签右键菜单走 run_tab_menu_command,针对被右键的标签)。
+                if let Some(state) = self.active_tab() {
+                    self.close_tabs_to_the_right(&state.page);
+                }
+            }
+            "revealActiveTabInFinder" => self.reveal_active_tab_in_file_manager(),
             "toggleFullScreen" => self.toggle_fullscreen(),
             "restartEditor" => self.restart_editor(),
             "workspaceTab" => self.show_sidebar_page(super::sidebar::SidebarPage::Workspace),

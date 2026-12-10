@@ -140,6 +140,10 @@ mod restart_editor;
 // 选区、只读、已关闭的标签;旧版清单;文件没了的标签)。
 #[path = "probe/session_restore.rs"]
 mod session_restore;
+// 标签的右键菜单:右键不切换标签,菜单对着被右键的标签;保存、另存为、拷贝路径、批量关闭
+// (一次只问一个,取消即停)、不是标签的地方不弹、标签溢出时也认得出。
+#[path = "probe/tab_menu.rs"]
+mod tab_menu;
 
 const DEADLINE_SECONDS: u64 = 120;
 
@@ -173,6 +177,7 @@ fn main() {
         ("view_menu", view_menu::run),
         ("restart_editor", restart_editor::run),
         ("session_restore", session_restore::run),
+        ("tab_menu", tab_menu::run),
         ("state", state::run),
     ];
     let args: Vec<String> = std::env::args().skip(1).collect();

@@ -19,6 +19,8 @@ const HOST_COMMANDS: &[&str] = &[
     "new", "newPlainText", "open", "openReadOnly", "save", "saveAll", "saveAs",
     // 窗口/标签
     "newWindow", "openInNewWindow", "closeCurrentTab", "closeOtherTabs",
+    // 关闭某个标签右边的全部标签(标签右键菜单;内核不认识这个 id)。
+    "closeRightTabs",
     "renameActiveTab", "restoreClosedTab", "tabNext", "tabPrevious",
     // 切换到第 N 个标签(Alt+N,取自 Windows):id 带着从 1 起的序号,内核不认识它。
     "switchToTab1", "switchToTab2", "switchToTab3", "switchToTab4", "switchToTab5",
@@ -87,7 +89,7 @@ mod tests {
             "insertLink", "insertFootnote", "insertTable", "declareCodeLanguage", "setMathNumber",
             "insertImage", "changeImage", "saveImageAs", "goToFootnoteReference", "copyCodeBlock", "editMath", "editMermaid",
             "resizeImage50", "resizeImage75", "resizeImage90", "resizeImage100",
-            "tabNext", "tabPrevious", "closeOtherTabs", "switchToTab1", "switchToTab9",
+            "tabNext", "tabPrevious", "closeOtherTabs", "closeRightTabs", "switchToTab1", "switchToTab9",
             "setZoom50", "setZoom100", "setZoom200", "restartEditor",
         ] {
             assert!(HOST_COMMANDS.contains(&host_id), "{host_id} 应由宿主处理");

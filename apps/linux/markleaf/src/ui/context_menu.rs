@@ -6,7 +6,8 @@ use crate::bridge::command_state::{CommandState, SemanticContext};
 /// 菜单里的一项。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Entry {
-    Item { label: String, command: String, enabled: bool },
+    /// `shortcut` 是条目右侧的快捷键提示;命令此刻没有绑定快捷键时为 None,条目只有标题。
+    Item { label: String, command: String, enabled: bool, shortcut: Option<String> },
     Separator,
     Submenu { label: String, children: Vec<Entry> },
 }
@@ -247,7 +248,7 @@ impl<'a> Menu<'a> {
     /// 文案不经翻译的条目(百分比、已翻译好的标题级别)。
     fn raw(&mut self, label: &str, command: &str) {
         let enabled = self.enabled(command);
-        self.entries.push(Entry::Item { label: label.to_string(), command: command.to_string(), enabled });
+        self.entries.push(Entry::Item { label: label.to_string(), command: command.to_string(), enabled, shortcut: None });
     }
 
     fn separator(&mut self) {
@@ -315,8 +316,7 @@ pub fn present(
             on_command(command);
         }) as std::rc::Rc<dyn Fn(&str)>
     };
-    let menu_box = new_menu_box();
-    fill(&menu_box, entries, &on_command);
+    let menu_box = menu_box(entries, &on_command);
     popover.set_has_arrow(false);
     popover.set_pointing_to(Some(pointing_to));
     popover.set_child(Some(&menu_box));
@@ -345,6 +345,14 @@ pub fn present(
     OpenMenu { popover }
 }
 
+/// 把 `entries` 画成一个竖排的盒子(给浮层当内容)。点一个条目就把它的命令名交给 `on_command`。
+/// 右键菜单与标签的右键菜单(ui::tab_menu)共用:两者的条目长得一样。
+pub(crate) fn menu_box(entries: &[Entry], on_command: &std::rc::Rc<dyn Fn(&str)>) -> gtk::Box {
+    let menu_box = new_menu_box();
+    fill(&menu_box, entries, on_command);
+    menu_box
+}
+
 /// 条目容器的统一内边距(顶层与各层子菜单一致)。
 fn new_menu_box() -> gtk::Box {
     let menu_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -359,13 +367,23 @@ fn fill(menu_box: &gtk::Box, entries: &[Entry], on_command: &std::rc::Rc<dyn Fn(
     for entry in entries {
         match entry {
             Entry::Separator => menu_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal)),
-            Entry::Item { label, command, enabled } => {
-                let button = gtk::Button::builder()
-                    .label(label)
-                    .has_frame(false)
-                    .halign(gtk::Align::Fill)
-                    .sensitive(*enabled)
-                    .build();
+            Entry::Item { label, command, enabled, shortcut } => {
+                let builder = gtk::Button::builder().has_frame(false).halign(gtk::Align::Fill).sensitive(*enabled);
+                let button = match shortcut {
+                    None => builder.label(label).build(),
+                    Some(shortcut) => {
+                        // 标题在左、快捷键提示在右,与主菜单的条目同一个布局。
+                        let button = builder.build();
+                        let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+                        let text = gtk::Label::builder().label(label).hexpand(true).halign(gtk::Align::Start).build();
+                        let hint = gtk::Label::new(Some(shortcut));
+                        hint.add_css_class("dim-label");
+                        row.append(&text);
+                        row.append(&hint);
+                        button.set_child(Some(&row));
+                        button
+                    }
+                };
                 let on_command = on_command.clone();
                 let command = command.clone();
                 button.connect_clicked(move |_| on_command(&command));

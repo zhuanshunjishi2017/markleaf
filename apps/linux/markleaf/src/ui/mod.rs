@@ -10,4 +10,5 @@ pub mod recovery_dialog;
 pub mod session_viewport;
 pub mod sidebar;
 pub mod shortcuts;
+pub mod tab_menu;
 pub mod window;
