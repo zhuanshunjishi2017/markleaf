@@ -57,6 +57,7 @@ const VIEW_TREE: &[&str] = &[
     "重置为100%",
     "主题设置…",
     "重新渲染所有 Mermaid 图表",
+    "重启编辑器",
     "偏好设置…",
 ];
 
@@ -75,36 +76,14 @@ macro_rules! expect {
     };
 }
 
-/// 主菜单按钮(图标是 open-menu-symbolic 的那个)。
-fn menu_button(session: &Rc<Session>, window: &AppWindow) -> Option<gtk::MenuButton> {
-    let found = super::widgets::find_all_of_type(window.gtk_window(), gtk::MenuButton::static_type())
-        .into_iter()
-        .filter_map(|widget| widget.downcast::<gtk::MenuButton>().ok())
-        .find(|button| button.icon_name().as_deref() == Some("open-menu-symbolic"));
-    if found.is_none() {
-        session.fail("标题栏里找不到主菜单按钮");
-    }
-    found
-}
-
 /// 打开主菜单并进到「视图」,稍等后交给 `next`(条目此时都已映射,可以找、可以点)。
 fn open_view_menu(session: &Rc<Session>, window: Rc<AppWindow>, next: impl FnOnce(&Rc<Session>) + 'static) {
-    let Some(button) = menu_button(session, &window) else { return };
-    button.popup();
-    step(session, 500, move |session| {
-        expect!(session, click_menu_item(window.gtk_window(), "视图"), "主菜单里没有「视图」");
-        step(session, 400, next);
-    });
+    // 这个场景不摆选区,收起之后不用管菜单的选区看护。
+    super::widgets::open_view_menu(session, window, next);
 }
 
-/// 收起主菜单,等界面安定下来再继续:这个场景不摆选区,不用管选区看护,留一段让浮层
-/// 收起、焦点回到窗口就够了。
 fn close_menu(session: &Rc<Session>, window: Rc<AppWindow>, _webview: Rc<webkit::WebView>, next: impl FnOnce(&Rc<Session>) + 'static) {
-    let Some(button) = menu_button(session, &window) else { return };
-    if let Some(popover) = button.popover() {
-        popover.popdown();
-    }
-    step(session, 700, next);
+    super::widgets::close_main_menu(session, window, next);
 }
 
 /// 「视图」菜单在控件树上的全貌:先序遍历「视图」条目的子树,每到一条目记下它的文字,
@@ -129,7 +108,7 @@ fn view_tree(session: &Rc<Session>, window: &AppWindow) -> Option<Vec<String>> {
         }
     }
     walk(&root, &mut items);
-    if items.len() < 20 {
+    if items.len() < 35 {
         session.fail(format!("「视图」的子树里条目太少:{items:?}"));
         return None;
     }
@@ -172,27 +151,14 @@ fn sidebar_is_open(window: &AppWindow) -> Option<bool> {
     Some(position > 0)
 }
 
-/// 状态栏缩放按钮上的百分比(比如 150%)。
 fn zoom_label(window: &AppWindow) -> Option<String> {
-    super::widgets::find_all_matching(window.gtk_window(), &|widget| {
-        widget.type_() == gtk::MenuButton::static_type()
-            && widget.downcast_ref::<gtk::MenuButton>().is_some_and(|button| button.label().is_some_and(|label| label.ends_with('%')))
-    })
-    .into_iter()
-    .filter_map(|widget| widget.downcast::<gtk::MenuButton>().ok())
-    .find_map(|button| button.label().map(|label| label.to_string()))
+    super::widgets::zoom_label(window)
 }
 
-/// 一个菜单条目此刻的样子:能不能点、有没有打勾。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Look {
-    sensitive: bool,
-    checked: bool,
-}
+type Look = super::widgets::MenuLook;
 
 fn look(window: &AppWindow, text: &str) -> Option<Look> {
-    let item = super::widgets::find_menu_item(window.gtk_window(), text)?;
-    Some(Look { sensitive: item.property::<bool>("sensitive"), checked: item.property::<bool>("active") })
+    super::widgets::menu_look(window, text)
 }
 
 pub fn run(session: &Rc<Session>) {

@@ -88,7 +88,7 @@ mod tests {
             "insertImage", "changeImage", "saveImageAs", "goToFootnoteReference", "copyCodeBlock", "editMath", "editMermaid",
             "resizeImage50", "resizeImage75", "resizeImage90", "resizeImage100",
             "tabNext", "tabPrevious", "closeOtherTabs", "switchToTab1", "switchToTab9",
-            "setZoom50", "setZoom100", "setZoom200",
+            "setZoom50", "setZoom100", "setZoom200", "restartEditor",
         ] {
             assert!(HOST_COMMANDS.contains(&host_id), "{host_id} 应由宿主处理");
         }

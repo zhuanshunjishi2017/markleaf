@@ -250,10 +250,18 @@ struct TabState {
     noted_external_change: std::cell::Cell<Option<crate::documents::conflict::ExternalChange>>,
     /// 「只读模式」遇上有未保存的修改、用户选了保存:保存成功后转只读。
     read_only_after_save: std::cell::Cell<bool>,
+    /// 重启编辑器在等内核的快照回包时的看门狗(回包到了或超时了就撤掉)。
+    restart_watchdog: RefCell<Option<glib::SourceId>>,
+    /// 重启的回放已经发出、还在等 documentLoaded:载入完成后做收尾(清掉重启前那份
+    /// 恢复快照)。里面记的是重启前的 documentId——重载后页面会换一个新的。
+    restarting: std::cell::Cell<Option<String>>,
     /// 接下来这次载入完成要报的状态(重新加载、切换编码):载入完成的回报是异步的,
     /// 不留话给它,这里设的状态栏会被那句「已加载」盖掉。None 表示照常报「已加载」。
     status_after_load: std::cell::RefCell<Option<String>>,
 }
+
+/// 重启编辑器向内核要快照时用的 requestId(回包在 handle_snapshot 里按它分派)。
+const RESTART_SNAPSHOT_REQUEST: &str = "restart";
 
 struct TabDocument {
     path: Option<PathBuf>,
@@ -268,6 +276,9 @@ struct TabDocument {
     pending_save: bool,
     /// 恢复载入的内容(stylesApplied 后作为 loadDocument 正文,置脏)。
     recovered_markdown: Option<String>,
+    /// 重启编辑器进行中:页面重载后等 stylesApplied 到了,把这些内容与状态放回去
+    /// (见 ui::editor_restart)。None 表示没有在重启。
+    pending_restart: Option<super::editor_restart::RestartSnapshot>,
     /// 未命名文档的序号:标签显示「未命名 N」(对齐 macOS);文档有路径后不再使用。
     untitled_sequence: Option<u32>,
     /// 只读模式:载入文档的那一刻随 readOnly 下发给内核;权限只读的文档是锁定的
@@ -292,6 +303,7 @@ impl Default for TabDocument {
             dirty: false,
             pending_save: false,
             recovered_markdown: None,
+            pending_restart: None,
             untitled_sequence: None,
             read_only: Default::default(),
             saving_as: false,
@@ -487,6 +499,10 @@ impl ExportSource {
 
 /// 恢复快照防抖间隔(对齐 settings.snapshot_interval_seconds 的下限用法:脏即定时落)。
 const RECOVERY_DEBOUNCE_MS: u64 = 3_000;
+
+/// 重启编辑器时等内核快照回包的上限。页面不响应时拿不到当前内容,就不能重载——
+/// 重载了却放不回内容,未保存的修改就没了。等到这个上限就作罢并说明。
+const RESTART_SNAPSHOT_TIMEOUT_MS: u64 = 2_000;
 
 /// 侧栏宽度下限的保底值:侧栏内容的最小宽度通常更小,但比这更窄时文案已经开始挤。
 pub const SIDEBAR_MIN_WIDTH: i32 = 232;
@@ -1194,6 +1210,7 @@ impl AppWindow {
             dirty: recovered_markdown.is_some(),
             pending_save: false,
             recovered_markdown: recovered_markdown.clone(),
+            pending_restart: None,
             untitled_sequence,
             read_only,
             saving_as: false,
@@ -1223,6 +1240,8 @@ impl AppWindow {
             external_change_dialog: RefCell::new(None),
             noted_external_change: std::cell::Cell::new(None),
             read_only_after_save: std::cell::Cell::new(false),
+            restart_watchdog: RefCell::new(None),
+            restarting: std::cell::Cell::new(None),
             status_after_load: std::cell::RefCell::new(None),
         });
         self.tab_states.borrow_mut().push(state.clone());
@@ -1296,6 +1315,9 @@ impl AppWindow {
         }
     }
 
+    /// 编辑器页面的握手:ready → applyStyles → stylesApplied → loadDocument,外加查找栏的
+    /// 本地化标签。每次调用都新接一轮只触发一次的回调——打开标签时调一次,重启编辑器
+    /// (页面重载)时再调一次,握手就重走一遍;上一轮的回调都已触发过,不会重复。
     fn send_after_ready(self: &Rc<Self>, state: &Rc<TabState>) {
         // 与冒烟同构:ready → applyStyles → loadDocument。
         // ready 回调经 TabState 的共享 RefCell 通道注册(闭包捕获 state 克隆,无借用逃逸)。
@@ -1341,24 +1363,32 @@ impl AppWindow {
             }
             *flag = false;
             drop(flag);
-            let document = state_for_styles.document.borrow();
-            let markdown = document
-                .recovered_markdown
-                .clone()
-                .unwrap_or_else(|| detect(&document.disk.bytes).decoded);
-            let initial_dirty = document.recovered_markdown.is_some();
-            let document_type = document.document_type.clone();
-            let read_only = document.read_only.read_only;
-            let payload = serde_json::json!({
-                "markdown": markdown,
-                "documentType": document_type,
-                "readOnly": read_only,
-                "initialDirty": initial_dirty,
-                "scrollTop": 0,
-                "restoreViewState": true,
-            });
-            let load = HostMessage::load_document(&document.document_id, payload);
-            drop(document);
+            // 重启编辑器的回放:重启前记下的内容与状态原样放回去(脏的照旧脏,干净的照旧
+            // 干净)。取走之后清掉,只管这一次载入。
+            let restart = state_for_styles.document.borrow_mut().pending_restart.take();
+            let payload = match restart {
+                Some(snapshot) => super::editor_restart::replay_payload(&snapshot),
+                None => {
+                    let document = state_for_styles.document.borrow();
+                    let markdown = document
+                        .recovered_markdown
+                        .clone()
+                        .unwrap_or_else(|| detect(&document.disk.bytes).decoded);
+                    let initial_dirty = document.recovered_markdown.is_some();
+                    let document_type = document.document_type.clone();
+                    let read_only = document.read_only.read_only;
+                    serde_json::json!({
+                        "markdown": markdown,
+                        "documentType": document_type,
+                        "readOnly": read_only,
+                        "initialDirty": initial_dirty,
+                        "scrollTop": 0,
+                        "restoreViewState": true,
+                    })
+                }
+            };
+            let document_id = state_for_styles.document.borrow().document_id.clone();
+            let load = HostMessage::load_document(&document_id, payload);
             webview.post_to_editor(&load);
         });
         let _ = pending_styles;
@@ -1447,6 +1477,13 @@ impl AppWindow {
                 let document_id = message.document_id.clone();
                 if document_id == state.document.borrow().document_id {
                     state.startup_cover.set_visible(false);
+                    // 重启的回放载入完成:重启前那份恢复快照(以旧的 documentId 命名)用不上了。
+                    // 放到这里才清,重载之后、载入完成之前它还是这份内容唯一的备份。文档
+                    // 还是脏的话,dirtyChanged 已经排了一次新的恢复快照(新的 id)。
+                    if let Some(previous_id) = state.restarting.take() {
+                        let (_config, state_dir) = crate::app::storage_dirs();
+                        crate::data::recovery::discard_recovery(&state_dir.join("recovery"), &previous_id);
+                    }
                     // 重新加载、切换编码这类载入有自己的话要说:由发起载入的地方留在这里。
                     // 打开标签时状态栏已经报过路径(「已打开 %@」);载入完成只报一声,
                     // 与 macOS 的 statusText = "已加载" 一致。
@@ -1715,6 +1752,33 @@ impl AppWindow {
             return;
         }
 
+        if request_id == RESTART_SNAPSHOT_REQUEST {
+            // 重启编辑器的快照:取当前内容与状态,然后重载页面。已经不在等这次回包了
+            // (看门狗到过头)就什么都不做——迟到的回包不能重载一个用户以为没重启的编辑器。
+            if state.restart_watchdog.borrow().is_none() {
+                return;
+            }
+            let (dirty, document_type, read_only) = {
+                let document = state.document.borrow();
+                (document.dirty, document.document_type.clone(), document.read_only.read_only)
+            };
+            match super::editor_restart::RestartSnapshot::from_reply(
+                message.payload.as_ref(),
+                dirty,
+                &document_type,
+                read_only,
+            ) {
+                Some(snapshot) => self.begin_editor_restart(state, snapshot),
+                None => {
+                    // 回包里没有内容:不重载(重载了却放不回内容,修改就丢了)。
+                    if let Some(watchdog) = state.restart_watchdog.borrow_mut().take() {
+                        watchdog.remove();
+                    }
+                    self.set_status(&self.tr_text("编辑器重启失败"));
+                }
+            }
+            return;
+        }
         if !pending_save || request_id != "save" {
             return;
         }
@@ -2520,6 +2584,10 @@ impl AppWindow {
                     }
                     if let Some(source) = state.recovery_source.borrow_mut().take() {
                         source.remove();
+                    }
+                    // 还在等重启的快照:标签都要没了,别让看门狗到期时报一句没人看的「重启失败」。
+                    if let Some(watchdog) = state.restart_watchdog.borrow_mut().take() {
+                        watchdog.remove();
                     }
                     // 真的关掉了才记路径,供「重新打开关闭的标签」(最多留 20 个)。记在这里而不是
                     // 发起关闭的地方:关闭被取消的标签不会走到这一步,不会留下打不开的记录。
@@ -5048,6 +5116,74 @@ impl AppWindow {
         self.select_tab(index);
     }
 
+    /// 重启编辑器(对齐 macOS restartEditor):重新载入编辑器页面,把当前内容原样放回去。
+    /// 页面渲染出错、交互失灵时用它换一个干净的编辑器;未保存的修改、路径、只读、编码、
+    /// 文档类型、源码模式都留着,阅读位置回到顶部。
+    ///
+    /// 分两步:先向内核要一份快照(当前内容与状态),回包到了才重载页面——重载了却拿不到
+    /// 内容,未保存的修改就没了。页面重载后握手重走一遍,stylesApplied 到了的时候把快照放回去
+    /// (见 send_after_ready)。
+    fn restart_editor(self: &Rc<Self>) {
+        let Some(state) = self.active_tab() else { return };
+        {
+            let document = state.document.borrow();
+            // 保存正等着内核的快照回包:这时重载页面,那次回包就不会来了,保存悄悄落空。
+            if document.pending_save {
+                self.set_status(&self.tr_text("编辑器重启失败"));
+                return;
+            }
+            // 已经在等上一次重启的快照了。
+            if state.restart_watchdog.borrow().is_some() {
+                return;
+            }
+        }
+        let document_id = state.document.borrow().document_id.clone();
+        state
+            .webview
+            .post_to_editor(&HostMessage::request_snapshot(
+                &document_id,
+                0,
+                RESTART_SNAPSHOT_REQUEST,
+            ));
+        // 页面不响应时回包不会来。等到头就作罢并说明:不动编辑器,内容还在。
+        // 标签关掉时这个定时器会被撤掉(connect_page_detached),走不到这里。
+        let window = Rc::downgrade(self);
+        let state_for_watchdog = state.clone();
+        let watchdog = glib::timeout_add_local(std::time::Duration::from_millis(RESTART_SNAPSHOT_TIMEOUT_MS), move || {
+            *state_for_watchdog.restart_watchdog.borrow_mut() = None;
+            if let Some(window) = window.upgrade() {
+                // 与 macOS 拿不到快照时同一句。
+                window.set_status(&window.tr_text("编辑器重启失败"));
+            }
+            glib::ControlFlow::Break
+        });
+        *state.restart_watchdog.borrow_mut() = Some(watchdog);
+    }
+
+    /// 快照回包到了:记下内容与状态,重载页面。之后的事在 send_after_ready 的
+    /// stylesApplied 回调里(回放)和 documentLoaded 里(收尾)。
+    fn begin_editor_restart(self: &Rc<Self>, state: &Rc<TabState>, snapshot: super::editor_restart::RestartSnapshot) {
+        // 回放完成之前不再写恢复快照:页面马上要重载,这时候要的快照没有意义。
+        // 回放之后文档还是脏的,dirtyChanged 会重新排一次。
+        if let Some(source) = state.recovery_source.borrow_mut().take() {
+            source.remove();
+        }
+        // 回包到了:看门狗撤掉,免得它在重载途中报「重启失败」。
+        if let Some(watchdog) = state.restart_watchdog.borrow_mut().take() {
+            watchdog.remove();
+        }
+        // 这句要等回放完成的回报到了再说,否则会被「已加载」盖掉。
+        *state.status_after_load.borrow_mut() = Some(self.tr_text("编辑器已重启"));
+        let previous_id = state.document.borrow().document_id.clone();
+        state.document.borrow_mut().pending_restart = Some(snapshot);
+        state.restarting.set(Some(previous_id));
+        // 盖上启动封面:重载到回放完成之间页面是空的,别让一闪而过的空白露出来
+        // (documentLoaded 到了再揭开)。
+        state.startup_cover.set_visible(true);
+        self.send_after_ready(state);
+        state.webview.reload_editor_page();
+    }
+
     /// 全屏幕模式(对齐 macOS toggleFullScreen):进出全屏。
     fn toggle_fullscreen(self: &Rc<Self>) {
         if self.window.is_fullscreen() {
@@ -5172,6 +5308,7 @@ impl AppWindow {
             "closeCurrentTab" => self.close_current_tab(),
             "closeOtherTabs" => self.close_other_tabs(),
             "toggleFullScreen" => self.toggle_fullscreen(),
+            "restartEditor" => self.restart_editor(),
             "workspaceTab" => self.show_sidebar_page(super::sidebar::SidebarPage::Workspace),
             "outlineTab" => self.show_sidebar_page(super::sidebar::SidebarPage::Outline),
             "setZoom50" => self.set_active_tab_zoom(50),

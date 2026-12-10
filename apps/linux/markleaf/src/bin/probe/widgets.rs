@@ -771,6 +771,68 @@ pub fn click_menu_item(root: &impl IsA<gtk::Widget>, text: &str) -> bool {
     true
 }
 
+/// 标题栏的主菜单按钮(图标是 open-menu-symbolic 的那个);找不到时让场景失败。
+pub fn main_menu_button(session: &Rc<Session>, window: &AppWindow) -> Option<gtk::MenuButton> {
+    let found = find_all_of_type(window.gtk_window(), gtk::MenuButton::static_type())
+        .into_iter()
+        .filter_map(|widget| widget.downcast::<gtk::MenuButton>().ok())
+        .find(|button| button.icon_name().as_deref() == Some("open-menu-symbolic"));
+    if found.is_none() {
+        session.fail("标题栏里找不到主菜单按钮");
+    }
+    found
+}
+
+/// 打开主菜单并进到「视图」,稍等后交给 `next`。
+///
+/// 菜单的条目与它们的动作(win.menu-<id>)是菜单每次弹出时按此刻的现状重建的:
+/// 没打开过菜单就没有这些动作。要看「某条目此刻可不可点」,得先打开菜单。
+pub fn open_view_menu(session: &Rc<Session>, window: Rc<AppWindow>, next: impl FnOnce(&Rc<Session>) + 'static) {
+    let Some(button) = main_menu_button(session, &window) else { return };
+    button.popup();
+    step(session, 500, move |session| {
+        if !click_menu_item(window.gtk_window(), "视图") {
+            session.fail("主菜单里没有「视图」");
+            return;
+        }
+        step(session, 400, next);
+    });
+}
+
+/// 收起主菜单,等界面安定下来再继续。场景摆过选区的话另需处理菜单的选区看护
+/// (见 menu_state 场景的 close_menu);没摆过选区的场景用这个就够。
+pub fn close_main_menu(session: &Rc<Session>, window: Rc<AppWindow>, next: impl FnOnce(&Rc<Session>) + 'static) {
+    let Some(button) = main_menu_button(session, &window) else { return };
+    if let Some(popover) = button.popover() {
+        popover.popdown();
+    }
+    step(session, 700, next);
+}
+
+/// 菜单里一个条目此刻的样子:能不能点、有没有打勾。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MenuLook {
+    pub sensitive: bool,
+    pub checked: bool,
+}
+
+/// 文字是 `text` 的菜单条目此刻的样子(菜单没打开、或没有这个条目时为 None)。
+pub fn menu_look(window: &AppWindow, text: &str) -> Option<MenuLook> {
+    let item = find_menu_item(window.gtk_window(), text)?;
+    Some(MenuLook { sensitive: item.property::<bool>("sensitive"), checked: item.property::<bool>("active") })
+}
+
+/// 状态栏缩放按钮上的百分比(比如 150%);没有活动文档时为 None。
+pub fn zoom_label(window: &AppWindow) -> Option<String> {
+    find_all_matching(window.gtk_window(), &|widget| {
+        widget.type_() == gtk::MenuButton::static_type()
+            && widget.downcast_ref::<gtk::MenuButton>().is_some_and(|button| button.label().is_some_and(|label| label.ends_with('%')))
+    })
+    .into_iter()
+    .filter_map(|widget| widget.downcast::<gtk::MenuButton>().ok())
+    .find_map(|button| button.label().map(|label| label.to_string()))
+}
+
 /// 窗口里的编辑器 WebView(递归找第一个)。
 pub fn find_editor(root: &adw::ApplicationWindow) -> Option<webkit::WebView> {
     find_widget(root.upcast_ref::<gtk::Widget>(), &|widget| widget.type_() == webkit::WebView::static_type())

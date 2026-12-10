@@ -133,6 +133,9 @@ mod tabs;
 // 视图菜单:结构、侧栏设置、设置缩放、全屏幕模式(视图菜单对齐 macOS)。
 #[path = "probe/view_menu.rs"]
 mod view_menu;
+// 重启编辑器:未保存的修改、只读、源码模式、缩放都留着;空窗口里置灰。
+#[path = "probe/restart_editor.rs"]
+mod restart_editor;
 
 const DEADLINE_SECONDS: u64 = 120;
 
@@ -164,6 +167,7 @@ fn main() {
         ("menu_state", menu_state::run),
         ("tabs", tabs::run),
         ("view_menu", view_menu::run),
+        ("restart_editor", restart_editor::run),
         ("state", state::run),
     ];
     let args: Vec<String> = std::env::args().skip(1).collect();

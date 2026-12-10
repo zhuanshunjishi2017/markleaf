@@ -122,6 +122,13 @@ impl EditorWebView {
         self.webview.load_uri(Self::PAGE_URI);
     }
 
+    /// 重新载入编辑器页面(重启编辑器用)。页面脚本从头再跑一遍,ready、stylesApplied
+    /// 这些握手消息会再来一轮;之前按消息类型接的一次性回调都已经触发过,不会重复,
+    /// 要再走一遍握手得重新接(见 ui::window 的 send_after_ready)。
+    pub fn reload_editor_page(&self) {
+        self.webview.reload();
+    }
+
     pub fn set_zoom_level(&self, level: f64) {
         self.webview.set_zoom_level(level);
     }

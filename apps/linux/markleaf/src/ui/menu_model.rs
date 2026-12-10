@@ -639,6 +639,18 @@ mod tests {
     }
 
     #[test]
+    fn restarting_the_editor_needs_a_document() {
+        // 重启的是活动标签的编辑器:没有文档就没有可重启的东西(与 macOS 相同,那边要有
+        // 文档会话才可点)。有文档就可点——页面卡住、渲染出错时正是要用它。
+        assert!(!availability("restartEditor", &menu_context(&MenuState::default(), None)));
+        let state = open_document();
+        assert!(availability("restartEditor", &menu_context(&state, None)));
+        // 只读文档照样能重启。
+        let state = MenuState { is_read_only: true, ..open_document() };
+        assert!(availability("restartEditor", &menu_context(&state, None)));
+    }
+
+    #[test]
     fn the_sidebar_settings_submenu_is_always_available() {
         // 「侧栏设置」与文档无关:空窗口里也能切侧栏的页(与 macOS 相同,那边的父项不要求有文档)。
         // 它不跟代表命令,有专门的规则,所以要登记在 RULED_SUBMENU_PARENTS 里。

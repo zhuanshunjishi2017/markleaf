@@ -310,6 +310,8 @@ pub fn main_menu_model(
 
     let view_tools = section(&view);
     command_item(&view_tools, lang, "重新渲染所有 Mermaid 图表", "rerenderAllMermaid", accel);
+    // 重启编辑器:重新载入页面并把当前内容放回去,未保存的修改不丢(与 macOS 同一分组)。
+    command_item(&view_tools, lang, "重启编辑器", "restartEditor", accel);
 
     // 偏好设置…:macOS 在应用菜单里,Linux 按 GNOME 惯例放在视图菜单末尾。
     let view_prefs = section(&view);
@@ -733,7 +735,7 @@ mod tests {
     #[test]
     fn view_menu_matches_the_desktop_tree() {
         // 对齐 macOS viewMenu 的分组与次序。没做的两项不在此列:「显示代码高亮」「与操作系统同步」
-        // 要等设置下发给内核,「重启编辑器」单独一批。
+        // 要等设置下发给内核。
         // 末尾的「偏好设置…」不来自 macOS 的视图菜单(那边在应用菜单里):Linux 按 GNOME 惯例
         // 放在视图菜单末尾,是 Linux 自己加的一项。
         let found = listed_under("视图");
@@ -770,6 +772,7 @@ mod tests {
                 ("视图 › 重置为100%", "win.menu-resetZoom"),
                 ("视图 › 主题设置…", "win.menu-showThemeSettings"),
                 ("视图 › 重新渲染所有 Mermaid 图表", "win.menu-rerenderAllMermaid"),
+                ("视图 › 重启编辑器", "win.menu-restartEditor"),
                 ("视图 › 偏好设置…", "win.showPreferences"),
             ]
         );
