@@ -7,6 +7,8 @@
 // 只限定图片扩展名,不做目录白名单(文档引用工作区之外的图片是正常用法)。
 use std::path::{Path, PathBuf};
 
+use gtk::gio::prelude::FileExt;
+
 /// 文档图片允许的扩展名(小写,不含点;对齐 macOS AssetSchemeHandler)。
 const IMAGE_EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "bmp"];
 
@@ -286,6 +288,18 @@ fn respond(request: &URISchemeRequest, status: u32, reason: &str, mime: &str, bo
 
 fn serve_page(request: &URISchemeRequest, editor_root: &Path) {
     let uri = request.uri().unwrap_or_default();
+    if crate::fonts::is_font_request(&uri) {
+        let font = crate::fonts::installed_font_path(&uri).and_then(|path| {
+            let stream = gio::File::for_path(&path).read(None::<&gio::Cancellable>).ok()?;
+            Some((stream, guess_mime(&path)))
+        });
+        if let Some((stream, mime)) = font {
+            request.finish(&stream, -1, Some(mime));
+        } else {
+            respond(request, 404, "Not Found", "text/plain", b"");
+        }
+        return;
+    }
     match resolve_page_uri(&uri, editor_root) {
         // 内核懒加载按文档根请求 katex.min.css,而装配产物在 kernel/ 下;
         // macOS 端同样缺省(样式内嵌,404 无害),此处回退映射消掉错误日志。

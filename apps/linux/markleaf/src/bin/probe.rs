@@ -169,6 +169,8 @@ mod shortcuts;
 mod theme_settings;
 #[path = "probe/help_documents.rs"]
 mod help_documents;
+#[path = "probe/optional_fonts.rs"]
+mod optional_fonts;
 
 const DEADLINE_SECONDS: u64 = 120;
 
@@ -211,6 +213,7 @@ fn main() {
         ("shortcuts", shortcuts::run),
         ("theme_settings", theme_settings::run),
         ("help_documents", help_documents::run),
+        ("optional_fonts", optional_fonts::run),
         ("state", state::run),
     ];
     let args: Vec<String> = std::env::args().skip(1).collect();

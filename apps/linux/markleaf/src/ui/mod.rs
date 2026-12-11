@@ -9,6 +9,7 @@ pub mod find;
 pub mod menu_model;
 pub mod menu_policy;
 pub mod menus;
+mod optional_fonts;
 pub mod preferences;
 pub mod recovery_dialog;
 pub mod session_viewport;

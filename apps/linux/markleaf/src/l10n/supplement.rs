@@ -6,6 +6,12 @@
 
 /// Linux 专有词条。
 pub const ENTRIES: &[(&str, &str, &str, &str)] = &[
+    ("已安装", "已安裝", "Installed", "インストール済み"),
+    ("字体操作正在进行，请稍后重试。", "字型作業正在進行，請稍後重試。", "A font operation is in progress. Try again later.", "フォントを処理中です。後でもう一度お試しください。"),
+    ("字体包校验失败，未安装任何字体。", "字型套件驗證失敗，未安裝任何字型。", "Font pack verification failed. No fonts were installed.", "フォントパックの検証に失敗しました。フォントはインストールされていません。"),
+    ("字体包下载失败，请稍后重试。", "字型套件下載失敗，請稍後重試。", "Unable to download the font pack. Try again later.", "フォントパックをダウンロードできませんでした。後でもう一度お試しください。"),
+    ("字体操作失败。", "字型作業失敗。", "The font operation failed.", "フォントの処理に失敗しました。"),
+    ("“%@”将安装到 MarkLeaf，仅供本应用使用。继续即表示你同意相应字体许可证。", "「%@」將安裝至 MarkLeaf，僅供此應用程式使用。繼續即表示你同意相關字型授權條款。", "“%@” will be installed for use in MarkLeaf. By continuing, you agree to the applicable font license.", "「%@」を MarkLeaf 専用にインストールします。続行すると、該当するフォントのライセンスに同意したものとみなされます。"),
     ("%d 个文档均无更改", "%d 個文件均無變更", "No changes in %d documents", "%d 件のドキュメントに変更はありません"),
     ("%d 个新文档请逐个选择保存位置", "%d 個新文件請逐一選擇儲存位置", "Choose a location for each of %d new documents", "新規ドキュメント %d 件の保存先を順に選択してください"),
     ("PDF 导出超时", "PDF 匯出逾時", "PDF export timed out", "PDF の書き出しがタイムアウトしました"),

@@ -1,6 +1,5 @@
 // 主题设置(对齐 macOS 的 ThemeSettingsWindowController):颜色主题与排版样式两页,
 // 点选即生效;与操作系统同步时按默认浅色 / 深色主题跟随外观;配色可以导入用户主题。
-// 可选字体包的安装(「安装可选字体…」)在 M4 接入,这里只按已装字体标出缺字体。
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -264,7 +263,10 @@ fn fill_styles(owner: &Rc<AppWindow>, container: &gtk::Box) {
     let lang = owner.language();
     let catalog = styles::global();
     let settings = owner.settings().borrow().clone();
-    let installed = installed_font_families(container);
+    let mut installed = installed_font_families(container);
+    for pack in crate::fonts::PACKS.iter().filter(|pack| crate::fonts::status(pack) == crate::fonts::Status::Installed) {
+        installed.extend(pack.families().into_iter().map(str::to_lowercase));
+    }
     let installed_check = |family: &str| installed.contains(&family.to_lowercase());
 
     let group = adw::PreferencesGroup::builder().title(tr(&lang, "排版样式")).build();
@@ -309,6 +311,23 @@ fn fill_styles(owner: &Rc<AppWindow>, container: &gtk::Box) {
         label.set_text(&owner.tr_fmt("当前排版缺少 %d 个字体包。", &[&missing_current.len()]));
     }
     container.append(&label);
+
+    let manage = adw::PreferencesGroup::new();
+    let owner = owner.clone();
+    let container_ref = container.downgrade();
+    manage.add(&action_row(&tr(&lang, "安装可选字体…"), move || {
+        let Some(container) = container_ref.upgrade() else { return };
+        let parent = container.root().and_downcast::<gtk::Window>();
+        let parent = parent.as_ref().unwrap_or(owner.gtk_window().upcast_ref());
+        let container = container.downgrade();
+        let callback_owner = owner.clone();
+        super::optional_fonts::show(&owner, parent, move || {
+            if let Some(container) = container.upgrade() {
+                fill_styles(&callback_owner, &container);
+            }
+        });
+    }));
+    container.append(&manage);
 }
 
 /// 已安装字体家族(小写);缺字体判定按 Pango 的字体现状来。

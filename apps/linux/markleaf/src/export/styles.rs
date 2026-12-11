@@ -286,27 +286,13 @@ fn parse_hex_color(value: &str) -> Option<(f64, f64, f64)> {
     Some((f64::from(pairs[0]) / 255.0, f64::from(pairs[1]) / 255.0, f64::from(pairs[2]) / 255.0))
 }
 
-/// 需要可选字体包的排版样式:镜像 `packages/optional-fonts/catalog.json` 的
-/// styleId 与字体家族(字体包的安装器在 M4 接入;这里先用来标「缺字体」)。
-pub const OPTIONAL_STYLE_FONTS: &[(&str, &[&str])] = &[
-    (
-        "latex",
-        &["Latin Modern Roman", "Computer Modern", "CMU Serif", "Latin Modern Mono", "CMU Typewriter Text", "Computer Modern Typewriter"],
-    ),
-    ("notebook", &["LXGW WenKai", "LXGW WenKai Mono"]),
-    (
-        "retro-print",
-        &["Huiwen-Fangsong", "Huiwen-HKHei", "Huiwen-ZhengKai", "Huiwen-mincho", "KingHwaOldSong", "ZhaohuaMinA"],
-    ),
-];
-
-/// 该排版样式依赖、但一个字体家族都没装的可选字体包:返回各包缺的字体家族。
-/// `installed` 按字体家族名判断是否可用。
-pub fn missing_optional_fonts(style_id: &str, installed: &dyn Fn(&str) -> bool) -> Vec<&'static [&'static str]> {
-    OPTIONAL_STYLE_FONTS
+/// 返回当前排版所需、且系统和 MarkLeaf 都未安装的字体包家族。
+pub fn missing_optional_fonts(style_id: &str, installed: &dyn Fn(&str) -> bool) -> Vec<Vec<&'static str>> {
+    crate::fonts::PACKS
         .iter()
-        .filter(|(id, families)| *id == style_id && !families.iter().any(|family| installed(family)))
-        .map(|(_, families)| *families)
+        .filter(|pack| pack.style_id == style_id)
+        .map(crate::fonts::Pack::families)
+        .filter(|families| !families.iter().any(|family| installed(family)))
         .collect()
 }
 

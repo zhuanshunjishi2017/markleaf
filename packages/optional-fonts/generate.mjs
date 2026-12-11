@@ -233,6 +233,57 @@ function renderCSharp() {
   return out.join('\n');
 }
 
+// ---- Linux ----
+
+function renderRust() {
+  const option = (value) => value == null ? 'None' : `Some(${literal(value)})`;
+  const out = [
+    ...generatedNotice('//', 'catalog_generated.rs'),
+    '',
+    'use crate::fonts::{Face, FontFile, License, Pack};',
+    '',
+    `pub const RELEASE_TAG: &str = ${literal(catalog.releaseTag)};`,
+    '',
+    'pub const PACKS: &[Pack] = &[',
+  ];
+  for (const pack of catalog.packs) {
+    out.push('    Pack {');
+    for (const [key, value] of [
+      ['id', pack.id], ['style_id', pack.styleId], ['display_name', pack.displayName],
+      ['asset_name', pack.assetName], ['sha256', pack.sha256],
+    ]) {
+      out.push(`        ${key}: ${literal(value)},`);
+    }
+    const license = pack.license;
+    out.push(license ? '        license: Some(License {' : '        license: None,');
+    if (license) {
+      out.push(`            name: ${literal(license.name)},`);
+      out.push(`            url: ${literal(license.url)},`);
+      out.push(`            file_name: ${option(license.fileName)},`);
+      out.push('        }),');
+    }
+    out.push(`        unavailable_reason: ${option(pack.unavailableReason)},`);
+    out.push('        files: &[');
+    for (const file of pack.files) {
+      out.push('            FontFile {');
+      out.push(`                name: ${literal(file.fileName)},`);
+      out.push(`                postscript: ${literal(file.postScriptNames[0])},`);
+      const css = file.css;
+      out.push(css ? '                face: Some(Face {' : '                face: None,');
+      if (css) {
+        out.push(`                    families: &[${css.families.map(literal).join(', ')}],`);
+        out.push(`                    weight: ${literal(css.weight ?? 'normal')},`);
+        out.push(`                    style: ${literal(css.style ?? 'normal')},`);
+        out.push('                }),');
+      }
+      out.push('            },');
+    }
+    out.push('        ],', '    },');
+  }
+  out.push('];', '');
+  return out.join('\n');
+}
+
 function generatedNotice(prefix, fileName) {
   return [
     `${prefix} 由 packages/optional-fonts/generate.mjs 生成，请勿手改（${fileName}）。`,
@@ -242,6 +293,7 @@ function generatedNotice(prefix, fileName) {
 }
 
 const targets = [
+  ['apps/linux/markleaf/src/fonts/catalog_generated.rs', renderRust],
   ['apps/macos/Sources/MarkLeaf/Services/OptionalFontCatalog+Generated.swift', renderSwift],
   ['apps/android/app/src/main/java/com/markleaf/app/fonts/OptionalFontCatalogGenerated.kt', renderKotlin],
   ['apps/windows/MarkLeaf/Services/OptionalFonts/OptionalFontCatalog.Generated.cs', renderCSharp],

@@ -4,6 +4,8 @@ on:
   push:
     paths:
       - 'apps/linux/**'
+      - 'packages/optional-fonts/**'
+      - 'tests/fixtures/optional-fonts/**'
       # Linux 的界面文案表由 macOS 的 L10n.swift 生成:那边改了文案,这边要能发现不同步。
       - 'apps/macos/Sources/MarkLeaf/Services/L10n.swift'
       - 'packages/editor-web/**'
@@ -12,6 +14,8 @@ on:
   pull_request:
     paths:
       - 'apps/linux/**'
+      - 'packages/optional-fonts/**'
+      - 'tests/fixtures/optional-fonts/**'
 
 jobs:
   build:
@@ -31,6 +35,9 @@ jobs:
       - name: Linux UI strings are in sync with the macOS tables
         run: corepack pnpm check:linux-l10n
 
+      - name: Optional font catalogs are in sync
+        run: corepack pnpm check:optional-fonts
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -41,7 +48,7 @@ jobs:
           # libxtst6:拖放探针用它合成指针事件(Xvfb 自带 XTEST 扩展,这边只缺客户端库)。
           sudo apt-get install -y --no-install-recommends \
             libgtk-4-dev libadwaita-1-dev libwebkitgtk-6.0-dev \
-            build-essential pkg-config xvfb libxtst6
+            build-essential pkg-config xvfb libxtst6 fonts-dejavu-core
 
       - name: Build editor web bundle
         run: |
@@ -101,6 +108,6 @@ jobs:
           WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: '1'
           GDK_BACKEND: x11
         run: |
-          for scenario in images lifecycle menu dialogs insert_image objects clipboard drop readonly save_conflict encoding external_change mermaid_save menu_state tabs view_menu restart_editor session_restore tab_menu menu_bar close_confirm editor_settings preferences find_replace shortcuts theme_settings help_documents; do
+          for scenario in images lifecycle menu dialogs insert_image objects clipboard drop readonly save_conflict encoding external_change mermaid_save menu_state tabs view_menu restart_editor session_restore tab_menu menu_bar close_confirm editor_settings preferences find_replace shortcuts theme_settings help_documents optional_fonts; do
             xvfb-run -a -s "-screen 0 1024x768x24" cargo run --bin probe -- "$scenario"
           done

@@ -543,12 +543,11 @@ pub fn library_sources(lib_rs: &Path) -> Vec<(String, String)> {
 pub fn cjk_literals(sources: &[(String, String)]) -> Vec<CjkLiteral> {
     let mut out = Vec::new();
     for (file, source) in sources {
-        let tokens = tokenize(source);
-        // l10n 模块自身就是表,不参与检查。
-        if file.starts_with("l10n/") {
+        // 字体目录保留发布清单中的字体家族名、文件名和许可证名称。
+        if file.starts_with("l10n/") || file == "fonts/catalog_generated.rs" {
             continue;
         }
-        out.extend(classify(&tokens, file));
+        out.extend(classify(&tokenize(source), file));
     }
     out
 }

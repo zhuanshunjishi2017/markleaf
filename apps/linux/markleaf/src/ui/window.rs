@@ -6922,6 +6922,7 @@ impl AppWindow {
             "openChangelog" => {
                 self.open_help_document(crate::data::help_documents::HelpDocument::Changelog, false);
             }
+            "installOptionalFonts" => super::optional_fonts::show(self, self.gtk_window(), || {}),
             "learnMarkdown" => open_uri("https://markdown.com.cn/basic-syntax/index.html"),
             "openHelp" => open_uri("https://github.com/zhuanshunjishi2017/markleaf/blob/main/README.md"),
             "openLink" => {
@@ -7206,7 +7207,16 @@ impl AppWindow {
         let active_style = self.settings.borrow().markdown_style.clone();
         let mut payload = catalog.apply_styles_payload(&active_style, theme_css, false);
         super::editor_settings::apply_host_style_overrides(&mut payload);
+        if let Some(serde_json::Value::String(css)) = payload.get_mut("baseCss") {
+            css.push_str(&crate::fonts::css());
+        }
         payload
+    }
+
+    pub(crate) fn refresh_optional_fonts(&self) {
+        for window in self.windows.borrow().iter() {
+            window.reapply_styles();
+        }
     }
 
     /// 把当前样式目录与主题重新下发给所有标签(深浅切换时)。
