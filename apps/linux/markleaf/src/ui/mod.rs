@@ -5,6 +5,7 @@ pub mod disposition;
 pub mod editor_restart;
 pub mod editor_settings;
 pub mod export_dialog;
+pub mod find;
 pub mod menu_model;
 pub mod menu_policy;
 pub mod menus;

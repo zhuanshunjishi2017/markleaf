@@ -110,6 +110,8 @@ pub const ENTRIES: &[(&str, &str, &str, &str)] = &[
     ("星号", "星號", "Asterisk", "アスタリスク"),
     ("短横线", "短橫線", "Dash", "ハイフン"),
     ("加号", "加號", "Plus", "プラス"),
+    ("全字匹配", "全字符合", "Whole Word", "単語単位"),
+    ("已替换 %d 处", "已替換 %d 處", "Replaced %d occurrences", "%d 件置換しました"),
     ("Markdown 语法", "Markdown 語法", "Markdown Syntax", "Markdown 構文"),
     ("转义 Markdown 字面符号", "轉義 Markdown 字面符號", "Escape Markdown Literal Symbols", "Markdown リテラル記号をエスケープ"),
     ("使用 Ctrl + 滚轮进行缩放", "使用 Ctrl + 滾輪進行縮放", "Zoom with Ctrl + scroll wheel", "Ctrl + ホイールでズーム"),

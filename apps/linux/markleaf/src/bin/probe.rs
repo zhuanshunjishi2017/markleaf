@@ -158,6 +158,9 @@ mod editor_settings;
 // 五页偏好设置:开关即时生效、恢复默认、切标签保存、定时自动保存、语言切换。
 #[path = "probe/preferences.rs"]
 mod preferences;
+// 查找替换:边输入边查、计数、下一个/上一个、选项、替换一处/全部、只读置灰、收起。
+#[path = "probe/find_replace.rs"]
+mod find_replace;
 
 const DEADLINE_SECONDS: u64 = 120;
 
@@ -196,6 +199,7 @@ fn main() {
         ("close_confirm", close_confirm::run),
         ("editor_settings", editor_settings::run),
         ("preferences", preferences::run),
+        ("find_replace", find_replace::run),
         ("state", state::run),
     ];
     let args: Vec<String> = std::env::args().skip(1).collect();

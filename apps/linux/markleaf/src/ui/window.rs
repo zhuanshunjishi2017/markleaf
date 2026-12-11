@@ -478,8 +478,19 @@ pub struct AppWindow {
     documents_changed: std::sync::Arc<std::sync::atomic::AtomicBool>,
     find_bar: gtk::SearchBar,
     find_entry: gtk::SearchEntry,
+    /// 替换输入框与两个替换按钮(替换面板收起时整行隐藏)。
+    find_replace_row: gtk::Box,
+    find_replace_entry: gtk::SearchEntry,
+    find_replace_one: gtk::Button,
+    find_replace_all: gtk::Button,
+    /// 区分大小写 / 全字匹配 / 展开替换面板三个开关。
+    find_case: gtk::ToggleButton,
+    find_whole: gtk::ToggleButton,
+    find_replace_toggle: gtk::ToggleButton,
     /// 查找栏的「当前 / 总数」(内核 findResult 报来;没有结果时为空)。
     find_count: gtk::Label,
+    /// 边输入边查的防抖定时器。
+    find_debounce: RefCell<Option<glib::SourceId>>,
     windows: Rc<RefCell<Vec<Rc<AppWindow>>>>,
     /// 未命名文档计数(每个窗口独立、单调递增;对齐 macOS TabStore.untitledCounter)。
     untitled_counter: std::cell::Cell<u32>,
@@ -856,6 +867,7 @@ impl AppWindow {
         // 查找面板:宿主侧输入,向内核发 findText/findNext/findPrev/findClose。
         let find_search_bar = gtk::SearchBar::builder().show_close_button(true).build();
         let find_entry = gtk::SearchEntry::new();
+        find_entry.set_placeholder_text(Some(&tr_text(&lang, "查找")));
         let find_next = gtk::Button::from_icon_name("go-down-symbolic");
         let find_prev = gtk::Button::from_icon_name("go-up-symbolic");
         let find_close = gtk::Button::from_icon_name("window-close-symbolic");
@@ -866,7 +878,34 @@ impl AppWindow {
         let find_count = gtk::Label::builder().name("find-count").width_chars(9).build();
         find_box.append(&find_count);
         find_box.append(&find_close);
-        find_search_bar.set_child(Some(&find_box));
+        // 选项与替换行:第一行是大小写 / 全字 / 展开替换;第二行是替换输入与两个按钮。
+        let find_case = gtk::ToggleButton::builder().label(tr_text(&lang, "Aa")).tooltip_text(tr_text(&lang, "区分大小写")).build();
+        let find_whole = gtk::ToggleButton::builder().label(tr_text(&lang, "W")).tooltip_text(tr_text(&lang, "全字匹配")).build();
+        let find_replace_toggle = gtk::ToggleButton::builder().label(tr_text(&lang, "替换")).build();
+        find_case.add_css_class("flat");
+        find_whole.add_css_class("flat");
+        find_replace_toggle.add_css_class("flat");
+        let options_row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        options_row.append(&find_box);
+        options_row.append(&find_case);
+        options_row.append(&find_whole);
+        options_row.append(&find_replace_toggle);
+        let find_replace_entry = gtk::SearchEntry::new();
+        find_replace_entry.set_placeholder_text(Some(&tr_text(&lang, "替换为")));
+        find_replace_entry.set_hexpand(true);
+        let find_replace_one = gtk::Button::with_label(&tr_text(&lang, "替换"));
+        find_replace_one.set_widget_name("find-replace-one");
+        let find_replace_all = gtk::Button::with_label(&tr_text(&lang, "全部替换"));
+        find_replace_all.set_widget_name("find-replace-all");
+        let replace_box = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        replace_box.append(&find_replace_entry);
+        replace_box.append(&find_replace_one);
+        replace_box.append(&find_replace_all);
+        replace_box.set_visible(false);
+        let find_shell = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        find_shell.append(&options_row);
+        find_shell.append(&replace_box);
+        find_search_bar.set_child(Some(&find_shell));
 
         // HeaderBar:打开/保存/菜单/源码切换/缩放。
         let header = gtk::HeaderBar::new();
@@ -977,7 +1016,15 @@ impl AppWindow {
             documents_changed: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             find_bar: find_search_bar.clone(),
             find_entry: find_entry.clone(),
+            find_replace_row: replace_box.clone(),
+            find_replace_entry: find_replace_entry.clone(),
+            find_replace_one: find_replace_one.clone(),
+            find_replace_all: find_replace_all.clone(),
+            find_case: find_case.clone(),
+            find_whole: find_whole.clone(),
+            find_replace_toggle: find_replace_toggle.clone(),
             find_count,
+            find_debounce: RefCell::new(None),
             windows: windows.clone(),
             untitled_counter: std::cell::Cell::new(0),
             recovery_dialog: RefCell::new(None),
@@ -2511,10 +2558,7 @@ impl AppWindow {
             }
             // 查找结果:「当前 / 总数」。没有匹配时内核报 total = 0。
             EditorMessageType::FindResult => {
-                let payload = message.payload.as_ref();
-                let current = payload.and_then(|payload| payload.get("current")).and_then(|v| v.as_u64());
-                let total = payload.and_then(|payload| payload.get("total")).and_then(|v| v.as_u64());
-                self.show_find_count(current, total);
+                self.show_find_count(message.payload.as_ref());
             }
             // 内核自己找不到脚注的另一半时报这两条(经文档链接跳转、引用被改坏时)。
             EditorMessageType::FootnoteDefinitionMissing => {
@@ -3349,12 +3393,47 @@ impl AppWindow {
 
     fn send_find_command(self: &Rc<Self>, command: &str) {
         let query = self.find_entry.text().to_string();
-        let payload = serde_json::json!({ "command": command, "text": format!("{query}\t0\t0") });
-        if let Some(state) = self.active_tab() {
-            let document_id = state.document.borrow().document_id.clone();
-            state
-                .webview
-                .post_to_editor(&HostMessage::command_with_request(&document_id, 0, payload, None));
+        let Some(state) = self.active_tab() else { return };
+        let document_id = state.document.borrow().document_id.clone();
+        let text = match command {
+            "findClose" => {
+                self.find_count.set_text("");
+                String::new()
+            }
+            "replaceOne" | "replaceAll" => crate::ui::find::replace_text(
+                &query,
+                &self.find_replace_entry.text(),
+                self.find_case.is_active(),
+                self.find_whole.is_active(),
+            ),
+            _ => crate::ui::find::find_text(&query, self.find_case.is_active(), self.find_whole.is_active()),
+        };
+        if query.is_empty() && command != "findClose" {
+            return;
+        }
+        state.webview.post_to_editor(&HostMessage::command_with_request(
+            &document_id,
+            0,
+            serde_json::json!({ "command": command, "text": text }),
+            None,
+        ));
+    }
+
+    /// 重新按当前的选项查一次(边输入边查、切标签、改选项都走这里)。
+    fn refind(self: &Rc<Self>) {
+        self.refresh_replace_sensitivity();
+        if self.find_entry.text().is_empty() {
+            return;
+        }
+        self.send_find_command("findText");
+    }
+
+    /// 替换按钮能不能点:要非只读,还要有查询词。查词变化与切换标签时都要刷新。
+    fn refresh_replace_sensitivity(self: &Rc<Self>) {
+        let read_only = self.active_tab().is_some_and(|state| state.document.borrow().read_only.read_only);
+        let enabled = crate::ui::find::replace_enabled(read_only, &self.find_entry.text());
+        for button in [&self.find_replace_one, &self.find_replace_all] {
+            button.set_sensitive(enabled);
         }
     }
 
@@ -3367,7 +3446,51 @@ impl AppWindow {
     ) {
         {
             let this = self.clone();
-            find_entry.connect_activate(move |_entry| this.send_find_command("findText"));
+            find_entry.connect_search_changed(move |_entry| {
+                this.refresh_replace_sensitivity();
+                if let Some(old) = this.find_debounce.borrow_mut().take() {
+                    old.remove();
+                }
+                let this_for_search = this.clone();
+                let timeout = glib::timeout_add_local(std::time::Duration::from_millis(250), move || {
+                    *this_for_search.find_debounce.borrow_mut() = None;
+                    this_for_search.refind();
+                    glib::ControlFlow::Break
+                });
+                *this.find_debounce.borrow_mut() = Some(timeout);
+            });
+        }
+        {
+            let this = self.clone();
+            find_entry.connect_activate(move |_entry| this.send_find_command("findNext"));
+        }
+        // Shift+Enter 反向找一个。
+        {
+            let this = self.clone();
+            let keys = gtk::EventControllerKey::new();
+            keys.connect_key_pressed(move |_, key, _, modifiers| {
+                if key == gtk::gdk::Key::Return && modifiers.contains(gtk::gdk::ModifierType::SHIFT_MASK) {
+                    this.send_find_command("findPrev");
+                    glib::Propagation::Stop
+                } else {
+                    glib::Propagation::Proceed
+                }
+            });
+            find_entry.add_controller(keys);
+        }
+        // Esc 关闭查找栏并清掉内核的高亮。
+        {
+            let this = self.clone();
+            let keys = gtk::EventControllerKey::new();
+            keys.connect_key_pressed(move |_, key, _, _| {
+                if key == gtk::gdk::Key::Escape {
+                    this.close_find_bar();
+                    glib::Propagation::Stop
+                } else {
+                    glib::Propagation::Proceed
+                }
+            });
+            find_entry.add_controller(keys);
         }
         {
             let this = self.clone();
@@ -3379,20 +3502,51 @@ impl AppWindow {
         }
         {
             let this = self.clone();
-            find_close.connect_clicked(move |_| {
-                this.find_bar.set_search_mode(false);
-                if let Some(state) = this.active_tab() {
-                    let document_id = state.document.borrow().document_id.clone();
-                    state.webview.post_to_editor(&HostMessage::command_with_request(
-                        &document_id,
-                        0,
-                        serde_json::json!({ "command": "findClose" }),
-                        None,
-                    ));
+            find_close.connect_clicked(move |_| this.close_find_bar());
+        }
+        // 选项与替换。
+        for toggle in [&self.find_case, &self.find_whole] {
+            let this = self.clone();
+            toggle.connect_toggled(move |_| this.refind());
+        }
+        {
+            let this = self.clone();
+            let row = self.find_replace_row.clone();
+            self.find_replace_toggle.connect_toggled(move |toggle| {
+                row.set_visible(toggle.is_active());
+                if toggle.is_active() {
+                    this.find_replace_entry.grab_focus();
                 }
             });
         }
+        {
+            let this = self.clone();
+            self.find_replace_entry.connect_activate(move |_| this.send_find_command("replaceOne"));
+        }
+        {
+            let this = self.clone();
+            self.find_replace_one.connect_clicked(move |_| this.send_find_command("replaceOne"));
+        }
+        {
+            let this = self.clone();
+            self.find_replace_all.connect_clicked(move |_| this.send_find_command("replaceAll"));
+        }
         let _ = find_entry;
+    }
+
+    /// 收起查找栏:通知内核清高亮,计数与替换按钮一起复位。
+    fn close_find_bar(self: &Rc<Self>) {
+        self.find_bar.set_search_mode(false);
+        self.find_count.set_text("");
+        if let Some(state) = self.active_tab() {
+            let document_id = state.document.borrow().document_id.clone();
+            state.webview.post_to_editor(&HostMessage::command_with_request(
+                &document_id,
+                0,
+                serde_json::json!({ "command": "findClose" }),
+                None,
+            ));
+        }
     }
 
     /// 启动工作区 inotify 监视:防抖变更置位标志,主循环 500ms 轮询消费后重扫侧栏
@@ -3687,6 +3841,11 @@ impl AppWindow {
             }
                 window.dismiss_context_menu();
                 window.refresh_status_bar_selection();
+                window.refresh_replace_sensitivity();
+                if window.find_bar.is_search_mode() && !window.find_entry.text().is_empty() {
+                    let this = window.clone();
+                    gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(150), move || this.refind());
+                }
             }
         });
         self.refresh_status_bar_selection();
@@ -4151,6 +4310,10 @@ impl AppWindow {
             "可视化"
         }));
         self.mode_button.borrow().set_sensitive(document.document_type != "plainText");
+        let replace = crate::ui::find::replace_enabled(document.read_only.read_only, &self.find_entry.text());
+        for button in [&self.find_replace_one, &self.find_replace_all] {
+            button.set_sensitive(replace);
+        }
         self.zoom_button
             .borrow()
             .set_label(&format!("{}%", (state.zoom.get() * 100.0).round() as i32));
@@ -5032,13 +5195,16 @@ impl AppWindow {
     }
 
     /// 查找栏的「当前 / 总数」:`1 / 3`。没有匹配时空着;内核报来的总数是 0。
-    fn show_find_count(&self, current: Option<u64>, total: Option<u64>) {
-        let Some((current, total)) = current.zip(total).filter(|(_, total)| *total > 0) else {
-            self.find_count.set_text("");
+    fn show_find_count(&self, payload: Option<&serde_json::Value>) {
+        // 全部替换的回包是 { current, total, replaced }:报「已替换 N 处」。
+        if let Some(replaced) = payload.and_then(|payload| payload.get("replaced")).and_then(serde_json::Value::as_u64) {
+            self.find_count.set_text(&self.tr_fmt("已替换 %d 处", &[&replaced]));
             return;
-        };
-        // 内核从第一个匹配起算,没有匹配时总数是 0。
-        self.find_count.set_text(&format!("{current} / {total}"));
+        }
+        match crate::ui::find::find_result(payload) {
+            Some((current, total)) => self.find_count.set_text(&format!("{current} / {total}")),
+            None => self.find_count.set_text(""),
+        }
     }
 
     /// 转到脚注引用:光标在脚注定义上时,跳到文档里第一处引用它的地方。内核找不到时报失败。
