@@ -155,6 +155,9 @@ mod close_confirm;
 // 编辑器设置下发:首次握手、运行时重发、新标签与源码缩进。
 #[path = "probe/editor_settings.rs"]
 mod editor_settings;
+// 五页偏好设置:开关即时生效、恢复默认、切标签保存、定时自动保存、语言切换。
+#[path = "probe/preferences.rs"]
+mod preferences;
 
 const DEADLINE_SECONDS: u64 = 120;
 
@@ -192,6 +195,7 @@ fn main() {
         ("menu_bar", menu_bar::run),
         ("close_confirm", close_confirm::run),
         ("editor_settings", editor_settings::run),
+        ("preferences", preferences::run),
         ("state", state::run),
     ];
     let args: Vec<String> = std::env::args().skip(1).collect();

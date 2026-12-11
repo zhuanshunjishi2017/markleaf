@@ -252,7 +252,7 @@ fn perform_startup_plan(window: &Rc<AppWindow>, plan: &StartupPlan) {
     // 提示先留下、再建标签:建标签的时候把它领走,载入完成时说。
     if let Some(notice) = plan.notice {
         let key = crate::data::session::notice_text_key(notice);
-        window.show_after_next_load(crate::l10n::lookup(window.language(), key).unwrap_or(key).to_string());
+        window.show_after_next_load(crate::l10n::lookup(&window.language(), key).unwrap_or(key).to_string());
     }
     match &plan.operation {
         StartupOperation::NewDocument => window.create_tab_blank(),

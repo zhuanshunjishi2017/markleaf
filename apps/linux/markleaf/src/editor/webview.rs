@@ -63,6 +63,21 @@ impl EditorWebView {
             .web_context(context)
             .user_content_manager(&content_manager)
             .build();
+        // Ctrl+滚轮开关要能及时阻止内核的 wheel 监听器,否则关掉之后既不缩放,
+        // 也不能正常滚动。捕获阶段只吞掉这个组合,普通滚轮与捏合手势不受影响。
+        let wheel_preference = r#"
+window.__markleafLinuxCtrlWheelZoom = true;
+document.addEventListener('wheel', function (event) {
+  if (event.ctrlKey && window.__markleafLinuxCtrlWheelZoom === false) event.stopImmediatePropagation();
+}, true);
+"#;
+        content_manager.add_script(&webkit::UserScript::new(
+            wheel_preference,
+            webkit::UserContentInjectedFrames::AllFrames,
+            webkit::UserScriptInjectionTime::Start,
+            &[],
+            &[],
+        ));
         // The editor sends its context menu request to the GTK host. A second
         // popup from WebKit would compete for the Wayland input grab.
         webview.connect_context_menu(|_, _, _| true);
@@ -131,6 +146,15 @@ impl EditorWebView {
 
     pub fn set_zoom_level(&self, level: f64) {
         self.webview.set_zoom_level(level);
+    }
+
+    /// Ctrl+滚轮缩放(对齐桌面偏好设置);捏合缩放始终可用。
+    pub fn set_ctrl_wheel_zoom(&self, enabled: bool) {
+        self.run_script(if enabled {
+            "window.__markleafLinuxCtrlWheelZoom = true;"
+        } else {
+            "window.__markleafLinuxCtrlWheelZoom = false;"
+        });
     }
 
     /// 在页面里执行一段脚本(不关心结果)。协议之外的宿主级入口走这里,

@@ -237,9 +237,10 @@ fn path_or_ident(chars: &[char], at: usize) -> (String, usize) {
 /// command_item / dedicated_item / submenu、ui/sidebar.rs 的 add_item、ui/window.rs 的 make_check、
 /// ui/context_menu.rs 的 tr_item/tr_submenu):它们把标签原样传下去,在函数体里经助手翻译。
 /// 包装的名字要一看就是在取译文,免得同名的无关调用被误放行。
-const HELPERS: [&str; 16] = [
+const HELPERS: [&str; 24] = [
     "tr", "trf", "t", "tf", "tr_text", "tr_fmt", "label", "format_tr", "heading_label",
     "command_item", "dedicated_item", "submenu", "add_item", "make_check", "tr_item", "tr_submenu",
+    "tr_group", "tr_page", "tr_switch", "tr_combo", "tr_spin", "tr_entry", "tr_action", "tr_confirm",
 ];
 
 /// 一个含 CJK 的字符串字面量在源码里的角色。

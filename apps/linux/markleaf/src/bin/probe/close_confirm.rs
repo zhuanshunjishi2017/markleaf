@@ -208,7 +208,11 @@ pub fn run(session: &Rc<Session>) {
             .build(),
         web_context: build_context(&root),
         windows: Rc::new(RefCell::new(Vec::new())),
-        settings: Rc::new(RefCell::new(AppSettings::default())),
+        // 这个场景验的是关窗确认;切标签自动保存会提前把脏文档存掉。
+        settings: Rc::new(RefCell::new(AppSettings {
+            save_on_document_switch: false,
+            ..AppSettings::default()
+        })),
         archive: Rc::new(SessionArchive::new()),
         a: a.clone(),
         c,

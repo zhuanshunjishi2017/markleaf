@@ -16,6 +16,16 @@ fn tr(lang: &str, key: &str) -> String {
     crate::l10n::lookup(lang, key).unwrap_or(key).to_string()
 }
 
+/// 栈页的页签标题(工作区 / 大纲);其余页没有页签。
+fn stack_page_title(name: &str) -> Option<&'static str> {
+    let title = match name {
+        "workspace" => "工作区",
+        "outline" => "大纲",
+        _ => return None,
+    };
+    Some(title)
+}
+
 // TreeView/TreeStore 在 GTK4 已 deprecated(4.10 起)但仍完整可用;
 // M5 打磨迁 ColumnView/ListView(台账已记,当前优先功能闭环)。
 #[allow(deprecated)]
@@ -78,7 +88,13 @@ pub struct Sidebar {
     /// 当前打开的工作区右键 Popover(防手势重复触发叠加)。
     active_workspace_popover: RefCell<Option<gtk::Popover>>,
     /// 界面语言(创建时由窗口传入;右键菜单等延迟构建的文案用它)。
-    lang: String,
+    lang: RefCell<String>,
+    /// 语言切换时按原顺序重建的栈页(控件,页名,标题原文;None 表示只有页名、无页签)。
+    stack_pages: Vec<(gtk::Widget, &'static str)>,
+    outline_filter_entry: SearchEntry,
+    empty_text: gtk::Label,
+    open_folder: gtk::Button,
+    workspace_new: gtk::Button,
 }
 
 use std::cell::RefCell;
@@ -214,7 +230,17 @@ impl Sidebar {
             on_context_command: RefCell::new(Box::new(|_, _, _| {})),
             on_move_entry: RefCell::new(Box::new(|_, _| {})),
             active_workspace_popover: RefCell::new(None),
-            lang: lang.to_string(),
+            lang: RefCell::new(lang.to_string()),
+            stack_pages: vec![
+                (workspace_page.clone().upcast::<gtk::Widget>(), "workspace"),
+                (outline_page.clone().upcast::<gtk::Widget>(), "outline"),
+                (search_scroll.clone().upcast::<gtk::Widget>(), "search"),
+                (empty_state.clone().upcast::<gtk::Widget>(), "empty"),
+            ],
+            outline_filter_entry: outline_filter_entry.clone(),
+            empty_text: empty_label.clone(),
+            open_folder: open_folder_button.clone(),
+            workspace_new: new_file_button.clone(),
         });
 
         this.wire_outline_filter(&outline_filter_entry);
@@ -869,6 +895,31 @@ impl Sidebar {
     }
 
 
+    /// 运行时切换界面语言:页签标题、过滤提示、空态与按钮都按新语言重写。
+    /// 页签标题由 add_titled 保存,只有先摘掉再按原顺序加回去才换得掉字。
+    pub fn apply_language(self: &Rc<Self>, language: &str) {
+        *self.lang.borrow_mut() = language.to_string();
+        let current = self.stack.visible_child_name();
+        for (page, _) in &self.stack_pages {
+            self.stack.remove(page);
+        }
+        for (page, name) in &self.stack_pages {
+            match stack_page_title(name) {
+                Some(title) => self.stack.add_titled(page, Some(name), &tr(language, title)),
+                None => self.stack.add_named(page, Some(name)),
+            };
+        }
+        if let Some(name) = current {
+            self.stack.set_visible_child_name(&name);
+        }
+        self.outline_filter_entry.set_placeholder_text(Some(&tr(language, "过滤标题")));
+        self.empty_text.set_text(&tr(language, "暂未打开工作区"));
+        self.open_folder.set_label(&tr(language, "打开文件夹"));
+        let new_label = tr(language, "新建 Markdown 文件");
+        self.workspace_new.set_tooltip_text(Some(&new_label));
+        self.workspace_new.update_property(&[gtk::accessible::Property::Label(&new_label)]);
+    }
+
     /// 右键菜单(对齐桌面三类结构);视图/排序类命令 sidebar 自消化,
     /// 其余经 on_context_command 回调交窗口层(对话框/文件系统/剪贴板)。
     fn build_context_menu(self: &Rc<Self>, target: &ContextTarget) -> gtk::Box {
@@ -878,10 +929,10 @@ impl Sidebar {
         list.set_margin_start(4);
         list.set_margin_end(4);
         let root_dir = self.current_workspace_root.borrow().clone();
-        let lang = self.lang.as_str();
+        let lang = self.lang.borrow().clone();
 
         let add_item = |menu_box: &gtk::Box, label: &str, action: &str, context_relative: &str| {
-            let item = gtk::Button::builder().label(tr(lang, label)).has_frame(false).build();
+            let item = gtk::Button::builder().label(tr(&lang, label)).has_frame(false).build();
             item.set_halign(gtk::Align::Fill);
             let menu_box_weak = menu_box.downgrade();
             let sidebar = self.clone();

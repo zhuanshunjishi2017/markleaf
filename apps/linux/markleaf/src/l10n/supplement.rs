@@ -70,7 +70,6 @@ pub const ENTRIES: &[(&str, &str, &str, &str)] = &[
     ("移动失败：%@", "移動失敗：%@", "Failed to move: %@", "移動に失敗しました：%@"),
     ("读取失败：%@", "讀取失敗：%@", "Failed to read: %@", "読み込みに失敗しました：%@"),
     ("过滤标题", "篩選標題", "Filter Headings", "見出しを絞り込み"),
-    ("部分快捷键未被应用：%@", "部分快速鍵未套用：%@", "Some shortcuts were not applied: %@", "一部のショートカットは適用されませんでした：%@"),
     ("错误：%@", "錯誤：%@", "Error: %@", "エラー：%@"),
     ("预览失败（仍可导出）", "預覽失敗（仍可匯出）", "Preview unavailable. You can still export.", "プレビューを表示できません（書き出しは可能です）"),
     // 保存冲突(照 Windows 的措辞)。「比较」是 Windows 专属的对话框,Linux 不做。
@@ -87,6 +86,14 @@ pub const ENTRIES: &[(&str, &str, &str, &str)] = &[
     ("显示菜单栏", "顯示選單列", "Show Menu Bar", "メニューバーを表示"),
     ("已显示菜单栏", "已顯示選單列", "Menu bar shown", "メニューバーを表示しました"),
     ("已隐藏菜单栏", "已隱藏選單列", "Menu bar hidden", "メニューバーを隠しました"),
+    // 偏好设置(五页窗口):恢复默认、快捷键入口与 Ctrl+滚轮选项。
+    ("确定要恢复当前页面的默认设置吗？", "確定要恢復目前頁面的預設設定嗎？", "Restore the default settings for this page?", "このページの設定を既定値に戻しますか？"),
+    ("已恢复默认设置", "已恢復預設設定", "Default settings restored", "設定を既定値に戻しました"),
+    ("只恢复当前页面，不删除最近项目与会话。", "只會恢復目前頁面，不會刪除最近項目與工作階段。", "Only this page is reset. Recent items and the session are kept.", "このページだけを既定値に戻します。最近使った項目とセッションは保持されます。"),
+    ("跟随系统", "跟隨系統", "Follow System", "システムに従う"),
+    ("繁體中文", "繁體中文", "Traditional Chinese", "繁體中文"),
+    ("日本語", "日本語", "Japanese", "日本語"),
+    ("使用 Ctrl + 滚轮进行缩放", "使用 Ctrl + 滾輪進行縮放", "Zoom with Ctrl + scroll wheel", "Ctrl + ホイールでズーム"),
 ];
 
 /// 有意盖掉桌面表译文的键。

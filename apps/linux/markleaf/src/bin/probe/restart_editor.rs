@@ -116,8 +116,12 @@ pub fn run(session: &Rc<Session>) {
         session.fail(format!("应用注册失败:{error}"));
         return;
     }
-    let settings = Rc::new(RefCell::new(AppSettings::default()));
-    settings.borrow_mut().display_language = "zh-Hans".to_string();
+    let settings = Rc::new(RefCell::new(AppSettings {
+        display_language: "zh-Hans".to_string(),
+        // 这个场景验的是重启;打开新标签不算切标签自动保存,关标签才有确认框。
+        save_on_document_switch: false,
+        ..AppSettings::default()
+    }));
     let windows = Rc::new(RefCell::new(Vec::new()));
     let window = AppWindow::new(&app, &context, settings, windows.clone());
     window.open_document_in_tab(&document);

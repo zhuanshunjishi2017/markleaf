@@ -1,0 +1,505 @@
+// 场景 preferences:五页偏好设置窗口(文件 / 编辑器 / 外观 / 通用 / 图片)。
+//   窗口从「视图 › 偏好设置…」打开,五页齐全、停在「文件」;
+//   开关立即生效并存盘(自动保存文件 → settings.json 的 autoSaveEnabled);
+//   外观页关掉代码高亮,活动标签的页面里代码 token 跟着消失(设置发到所有标签);
+//   图片页的默认目录用输入行写入,存盘;
+//   「恢复默认设置」先确认,确认后本页回到默认(自动保存关掉),窗口在同一页重开;
+//   切标签保存:改脏第一个标签后切走,文件按设置写出去;
+//   自动保存:打开后按快照间隔把脏文档写盘;
+//   显示语言切到 English:偏好窗口按新语言重建,标题与页面名都是英文。
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use adw::prelude::*;
+use gtk::gio;
+
+use markleaf::data::settings::AppSettings;
+use markleaf::editor::webview::build_context;
+use markleaf::ui::window::AppWindow;
+
+use super::widgets::{activate_command, find_active_editor, js, step};
+use super::{Scratch, Session};
+
+macro_rules! expect_eq {
+    ($session:expr, $actual:expr, $expected:expr, $($arg:tt)+) => {
+        if $actual != $expected {
+            $session.fail(format!("{}:实际 {:?},应为 {:?}", format!($($arg)+), $actual, $expected));
+            return;
+        }
+    };
+}
+
+macro_rules! expect {
+    ($session:expr, $condition:expr, $($arg:tt)+) => {
+        if !($condition) {
+            $session.fail(format!($($arg)+));
+            return;
+        }
+    };
+}
+
+const DOCUMENT: &str = "# 偏好设置\n\n正文段落,用来加粗。\n\n```js\nconst answer = 42;\n```\n";
+
+/// 页面里能看到的状态:代码高亮 token 数。
+const STATE: &str = r#"(() => ({
+  codeTokens: document.querySelectorAll('.ProseMirror .ml-code-keyword, .ProseMirror .ml-code-string, .ProseMirror .ml-code-number').length,
+  text: document.querySelector('.ProseMirror')?.textContent ?? '',
+}))()"#;
+
+struct Context {
+    _scratch: Scratch,
+    window: Rc<AppWindow>,
+    document: PathBuf,
+    second: PathBuf,
+    pictures: PathBuf,
+    settings_path: PathBuf,
+}
+
+/// 偏好设置窗口(独立顶层,和主窗口并列)。
+fn preferences_window() -> Option<adw::PreferencesWindow> {
+    gtk::Window::list_toplevels().into_iter().find_map(|widget| {
+        widget
+            .downcast::<adw::PreferencesWindow>()
+            .ok()
+            .filter(|window| window.is_mapped())
+    })
+}
+
+fn find_switch(root: &impl IsA<gtk::Widget>, title: &str) -> Option<adw::SwitchRow> {
+    super::widgets::find_all_matching(root, &|widget| {
+        widget
+            .downcast_ref::<adw::SwitchRow>()
+            .is_some_and(|row| row.title() == title)
+    })
+    .into_iter()
+    .find_map(|widget| widget.downcast::<adw::SwitchRow>().ok())
+}
+
+fn find_action(root: &impl IsA<gtk::Widget>, title: &str) -> Option<adw::ActionRow> {
+    super::widgets::find_all_matching(root, &|widget| {
+        widget
+            .downcast_ref::<adw::ActionRow>()
+            .is_some_and(|row| row.title() == title)
+    })
+    .into_iter()
+    .find_map(|widget| widget.downcast::<adw::ActionRow>().ok())
+}
+
+fn find_combo(root: &impl IsA<gtk::Widget>, title: &str) -> Option<adw::ComboRow> {
+    super::widgets::find_all_matching(root, &|widget| {
+        widget
+            .downcast_ref::<adw::ComboRow>()
+            .is_some_and(|row| row.title() == title)
+    })
+    .into_iter()
+    .find_map(|widget| widget.downcast::<adw::ComboRow>().ok())
+}
+
+fn find_entry(root: &impl IsA<gtk::Widget>, title: &str) -> Option<adw::EntryRow> {
+    super::widgets::find_all_matching(root, &|widget| {
+        widget
+            .downcast_ref::<adw::EntryRow>()
+            .is_some_and(|row| row.title() == title)
+    })
+    .into_iter()
+    .find_map(|widget| widget.downcast::<adw::EntryRow>().ok())
+}
+
+fn find_spin(root: &impl IsA<gtk::Widget>, title: &str) -> Option<adw::SpinRow> {
+    super::widgets::find_all_matching(root, &|widget| {
+        widget
+            .downcast_ref::<adw::SpinRow>()
+            .is_some_and(|row| row.title() == title)
+    })
+    .into_iter()
+    .find_map(|widget| widget.downcast::<adw::SpinRow>().ok())
+}
+
+fn page_names(window: &adw::PreferencesWindow) -> Vec<String> {
+    super::widgets::find_all_matching(window, &|widget| widget.type_() == adw::PreferencesPage::static_type())
+        .into_iter()
+        .filter_map(|widget| widget.downcast::<adw::PreferencesPage>().ok())
+        .filter_map(|page| page.name().map(|name| name.to_string()))
+        .collect()
+}
+
+fn visible_page_name(window: &adw::PreferencesWindow) -> String {
+    window
+        .visible_page()
+        .and_then(|page| page.name().map(|name| name.to_string()))
+        .unwrap_or_default()
+}
+
+/// 等 `ready` 成立(每 120ms 一次)再继续。
+fn wait_for(
+    session: &Rc<Session>,
+    what: &'static str,
+    attempts: u32,
+    ready: impl Fn() -> bool + 'static,
+    next: impl FnOnce(&Rc<Session>) + 'static,
+) {
+    if attempts == 0 {
+        session.fail(format!("没有在限定时间内等到:{what}"));
+        return;
+    }
+    if ready() {
+        next(session);
+    } else {
+        step(session, 120, move |session| wait_for(session, what, attempts - 1, ready, next));
+    }
+}
+
+/// 读活动标签页面里的状态交给 `next`。
+fn read_state(session: &Rc<Session>, window: Rc<AppWindow>, next: impl FnOnce(&Rc<Session>, serde_json::Value) + 'static) {
+    let Some(webview) = find_active_editor(window.gtk_window()).map(Rc::new) else {
+        session.fail("窗口里找不到活动标签的编辑器");
+        return;
+    };
+    js(session, webview, STATE, next);
+}
+
+/// 在活动编辑器里执行一段脚本,把结果交给 `next`。
+fn edit_js(
+    session: &Rc<Session>,
+    window: Rc<AppWindow>,
+    script: &'static str,
+    next: impl FnOnce(&Rc<Session>, serde_json::Value) + 'static,
+) {
+    let Some(webview) = find_active_editor(window.gtk_window()).map(Rc::new) else {
+        session.fail("窗口里找不到活动标签的编辑器");
+        return;
+    };
+    js(session, webview, script, next);
+}
+
+/// 在文档开头插入一个字符(直接走内核的 ProseMirror 事务,不依赖键盘焦点)。
+const TYPE_MARK: &str = r#"(() => {
+  const element = document.querySelector('.ProseMirror');
+  const view = element && element.editor ? element.editor.view : null;
+  if (!view) return { edited: false };
+  view.dispatch(view.state.tr.insertText(__MARK__, 1));
+  return { edited: true };
+})()"#;
+
+/// 等页面里的布尔表达式为 true(每 150ms 一次)。
+fn wait_js(
+    session: &Rc<Session>,
+    window: Rc<AppWindow>,
+    script: &'static str,
+    what: &'static str,
+    attempts: u32,
+    next: impl FnOnce(&Rc<Session>) + 'static,
+) {
+    if attempts == 0 {
+        session.fail(format!("没有在限定时间内等到:{what}"));
+        return;
+    }
+    let Some(webview) = find_active_editor(window.gtk_window()).map(Rc::new) else {
+        session.fail("窗口里找不到活动标签的编辑器");
+        return;
+    };
+    js(session, webview, script, move |session, value| {
+        if value == true {
+            next(session);
+        } else {
+            step(session, 150, move |session| wait_js(session, window, script, what, attempts - 1, next));
+        }
+    });
+}
+
+/// 打开偏好窗口并检查五页。
+fn open_preferences(session: &Rc<Session>, context: Rc<Context>) {
+    println!("[probe] 偏好设置:打开");
+    activate_command(&context.window, "showPreferences");
+    wait_for(session, "偏好设置窗口", 60, || preferences_window().is_some(), move |session| {
+        let window = preferences_window().expect("偏好窗口已出现");
+        expect_eq!(session, window.title().map(|title| title.to_string()).unwrap_or_default(), "偏好设置…", "偏好窗口标题");
+        expect_eq!(session, visible_page_name(&window), "file", "默认停在文件页");
+        expect_eq!(session, page_names(&window), ["file", "editor", "appearance", "general", "images"], "五页齐全");
+        toggle_autosave(session, context);
+    });
+}
+
+/// 打开「自动保存文件」,设置立刻存盘。
+fn toggle_autosave(session: &Rc<Session>, context: Rc<Context>) {
+    println!("[probe] 偏好设置:自动保存开关");
+    let window = preferences_window().expect("偏好窗口");
+    let Some(switch) = find_switch(&window, "自动保存文件") else {
+        session.fail("文件页里找不到「自动保存文件」");
+        return;
+    };
+    expect!(session, !switch.is_active(), "自动保存默认应关着");
+    switch.set_active(true);
+    let settings_path = context.settings_path.clone();
+    wait_for(session, "自动保存写入设置文件", 40, move || {
+        std::fs::read_to_string(&settings_path).is_ok_and(|text| text.contains("\"autoSaveEnabled\": true"))
+    }, move |session| code_highlight(session, context));
+}
+
+/// 外观页关掉代码高亮:设置发到活动标签,代码 token 消失。
+fn code_highlight(session: &Rc<Session>, context: Rc<Context>) {
+    println!("[probe] 偏好设置:代码高亮");
+    let Some(window) = preferences_window() else {
+        session.fail("偏好窗口不见了");
+        return;
+    };
+    window.set_visible_page_name("appearance");
+    let Some(switch) = find_switch(&window, "显示代码高亮") else {
+        session.fail("外观页里找不到「显示代码高亮」");
+        return;
+    };
+    expect!(session, switch.is_active(), "代码高亮默认应开着");
+    read_state(session, context.window.clone(), move |session, state| {
+        expect!(session, state["codeTokens"].as_u64().unwrap_or(0) > 0, "前提:代码块应有高亮 token:{state}");
+        switch.set_active(false);
+        wait_js(
+            session,
+            context.window.clone(),
+            "document.querySelectorAll('.ProseMirror .ml-code-keyword, .ProseMirror .ml-code-string, .ProseMirror .ml-code-number').length === 0",
+            "代码 token 消失",
+            60,
+            move |session| images_directory(session, context),
+        );
+    });
+}
+
+/// 图片页写默认目录。
+fn images_directory(session: &Rc<Session>, context: Rc<Context>) {
+    println!("[probe] 偏好设置:图片默认目录");
+    let Some(window) = preferences_window() else {
+        session.fail("偏好窗口不见了");
+        return;
+    };
+    window.set_visible_page_name("images");
+    let Some(row) = find_entry(&window, "默认目录") else {
+        session.fail("图片页里找不到「默认目录」");
+        return;
+    };
+    let pictures = context.pictures.to_string_lossy().into_owned();
+    row.set_text(&pictures);
+    row.emit_by_name::<()>("apply", &[]);
+    let settings_path = context.settings_path.clone();
+    wait_for(session, "默认目录写入设置文件", 40, move || {
+        std::fs::read_to_string(&settings_path)
+            .is_ok_and(|text| text.contains(&format!("\"imageDefaultDirectory\": \"{}\"", pictures.replace('\\', "\\\\"))))
+    }, move |session| reset_defaults(session, context));
+}
+
+/// 「恢复默认设置」:确认后本页回到默认,窗口在同一页重开。
+fn reset_defaults(session: &Rc<Session>, context: Rc<Context>) {
+    println!("[probe] 偏好设置:恢复默认");
+    let Some(window) = preferences_window() else {
+        session.fail("偏好窗口不见了");
+        return;
+    };
+    window.set_visible_page_name("file");
+    let Some(row) = find_action(&window, "恢复默认设置") else {
+        session.fail("文件页里找不到「恢复默认设置」");
+        return;
+    };
+    adw::prelude::ActionRowExt::activate(&row);
+    wait_for(session, "恢复默认的确认框", 40, || {
+        gtk::Window::list_toplevels().into_iter().any(|widget| {
+            widget.downcast::<adw::MessageDialog>().ok().is_some_and(|dialog| dialog.is_mapped())
+        })
+    }, move |session| {
+        let dialog = gtk::Window::list_toplevels().into_iter().find_map(|widget| {
+            widget.downcast::<adw::MessageDialog>().ok().filter(|dialog| dialog.is_mapped())
+        });
+        let Some(dialog) = dialog else {
+            session.fail("恢复默认的确认框不见了");
+            return;
+        };
+        let confirm = super::widgets::find_all_matching(&dialog, &|widget| {
+            widget
+                .downcast_ref::<gtk::Button>()
+                .is_some_and(|button| button.label().as_deref() == Some("确定"))
+        });
+        let Some(confirm) = confirm.into_iter().find_map(|widget| widget.downcast::<gtk::Button>().ok()) else {
+            session.fail("确认框里找不到「确定」");
+            return;
+        };
+        confirm.emit_clicked();
+        let settings_path = context.settings_path.clone();
+        wait_for(session, "恢复默认写入设置文件", 60, move || {
+            std::fs::read_to_string(&settings_path).is_ok_and(|text| text.contains("\"autoSaveEnabled\": false"))
+        }, move |session| {
+            // 关闭旧窗口、在同一页重开。
+            wait_for(session, "偏好窗口在原页重开", 60, || {
+                preferences_window().is_some_and(|window| visible_page_name(&window) == "file")
+            }, move |session| {
+                let window = preferences_window().expect("偏好窗口");
+                let Some(switch) = find_switch(&window, "自动保存文件") else {
+                    session.fail("重开的文件页里找不到「自动保存文件」");
+                    return;
+                };
+                expect!(session, !switch.is_active(), "恢复默认后自动保存应关着");
+                save_on_switch(session, context);
+            });
+        });
+    });
+}
+
+/// 切标签保存:弄脏第一个标签再切走,文件写出去。
+fn save_on_switch(session: &Rc<Session>, context: Rc<Context>) {
+    println!("[probe] 偏好设置:切换标签保存");
+    // 关闭偏好窗口,免得它挡在主窗口前面。
+    if let Some(window) = preferences_window() {
+        window.close();
+    }
+    context.window.open_document_in_tab(&context.second);
+    wait_for(session, "第二个标签", 80, {
+        let window = context.window.clone();
+        move || super::widgets::tab_count(&window) == 2
+    }, move |session| {
+        let window = context.window.clone();
+        window.select_tab(0);
+        step(session, 300, move |session| {
+            let script = TYPE_MARK.replace("__MARK__", "'X'");
+            edit_js(session, window.clone(), Box::leak(script.into_boxed_str()), move |session, value| {
+                expect!(session, value["edited"] == true, "没能改到文档:{value}");
+                step(session, 400, move |session| {
+                    let document = context.document.clone();
+                    let text = std::fs::read_to_string(&document).unwrap_or_default();
+                    expect!(session, !text.contains("X偏好设置"), "前提:修改还没写盘:{text}");
+                    context.window.select_tab(1);
+                    let document = context.document.clone();
+                    wait_for(session, "切换标签时保存", 60, move || {
+                        std::fs::read_to_string(&document).is_ok_and(|text| text.contains("X偏好设置"))
+                    }, move |session| periodic_autosave(session, context));
+                });
+            });
+        });
+    });
+}
+
+/// 自动保存:打开开关、间隔调到 10 秒,把脏文档写盘。
+fn periodic_autosave(session: &Rc<Session>, context: Rc<Context>) {
+    println!("[probe] 偏好设置:定时自动保存");
+    activate_command(&context.window, "showPreferences");
+    wait_for(session, "偏好窗口", 60, || preferences_window().is_some(), move |session| {
+        let window = preferences_window().expect("偏好窗口");
+        window.set_visible_page_name("file");
+        let Some(switch) = find_switch(&window, "自动保存文件") else {
+            session.fail("文件页里找不到「自动保存文件」");
+            return;
+        };
+        switch.set_active(true);
+        if let Some(spin) = find_spin(&window, "快照保存间隔") {
+            spin.set_value(10.0);
+        }
+        if let Some(window) = preferences_window() {
+            window.close();
+        }
+        // 先切回第一个标签,再改一个字(变成脏),等自动保存写回。
+        context.window.select_tab(0);
+        let window = context.window.clone();
+        step(session, 300, move |session| {
+            let script = TYPE_MARK.replace("__MARK__", "'Y'");
+            edit_js(session, window.clone(), Box::leak(script.into_boxed_str()), move |session, value| {
+                expect!(session, value["edited"] == true, "没能改到文档:{value}");
+                let document = context.document.clone();
+                wait_for(session, "定时自动保存写回", 120, move || {
+                    std::fs::read_to_string(&document).is_ok_and(|text| text.contains("YX偏好设置"))
+                }, move |session| language_switch(session, context));
+            });
+        });
+    });
+}
+
+/// 显示语言切到 English:偏好窗口按新语言重建。
+fn language_switch(session: &Rc<Session>, context: Rc<Context>) {
+    println!("[probe] 偏好设置:切换语言");
+    activate_command(&context.window, "showPreferences");
+    wait_for(session, "偏好窗口", 60, || preferences_window().is_some(), move |session| {
+        let window = preferences_window().expect("偏好窗口");
+        window.set_visible_page_name("general");
+        let Some(combo) = find_combo(&window, "显示语言") else {
+            session.fail("通用页里找不到「显示语言」");
+            return;
+        };
+        combo.set_selected(3);
+        let settings_path = context.settings_path.clone();
+        wait_for(session, "语言写入设置文件", 60, move || {
+            std::fs::read_to_string(&settings_path).is_ok_and(|text| text.contains("\"displayLanguage\": \"en-US\""))
+        }, move |session| {
+            wait_for(session, "偏好窗口按英文重建", 80, || {
+                preferences_window().is_some_and(|window| window.title().is_some_and(|title| title == "Preferences…"))
+            }, move |session| {
+                let window = preferences_window().expect("偏好窗口");
+                expect_eq!(session, visible_page_name(&window), "general", "重建后仍停在通用页");
+                let page_title = window
+                    .visible_page()
+                    .map(|page| page.title().to_string())
+                    .unwrap_or_default();
+                expect_eq!(session, page_title, "General", "页面标题是英文");
+                println!("[probe] 偏好设置:全部通过");
+                session.finish(Ok(()));
+            });
+        });
+    });
+}
+
+pub fn run(session: &Rc<Session>) {
+    let _ = adw::init();
+    markleaf::export::styles::init(&[markleaf::app::styles_root()]);
+    markleaf::l10n::set_language("zh-Hans");
+    let root = markleaf::app::editor_resources_root();
+    if !root.join("index.html").is_file() {
+        session.fail(format!("缺 {}/index.html", root.display()));
+        return;
+    }
+    let scratch = Scratch::new("preferences");
+    let document = scratch.path().join("first.md");
+    let second = scratch.path().join("second.md");
+    let pictures = scratch.path().join("pictures");
+    if let Err(error) = std::fs::write(&document, DOCUMENT) {
+        session.fail(format!("写测试文档失败:{error}"));
+        return;
+    }
+    if let Err(error) = std::fs::write(&second, "# 第二个标签\n") {
+        session.fail(format!("写第二个测试文档失败:{error}"));
+        return;
+    }
+    let _ = std::fs::create_dir_all(&pictures);
+
+    let app = adw::Application::builder()
+        .application_id("com.markleaf.probe.preferences")
+        .flags(gio::ApplicationFlags::NON_UNIQUE)
+        .build();
+    if let Err(error) = app.register(None::<&gio::Cancellable>) {
+        session.fail(format!("应用注册失败:{error}"));
+        return;
+    }
+    let settings = Rc::new(RefCell::new(AppSettings {
+        display_language: "zh-Hans".into(),
+        ..AppSettings::default()
+    }));
+    let windows = Rc::new(RefCell::new(Vec::new()));
+    let web_context = build_context(&root);
+    let window = AppWindow::new(&app, &web_context, settings.clone(), windows.clone());
+    window.open_document_in_tab(&document);
+    window.present();
+    windows.borrow_mut().push(window.clone());
+
+    let context = Rc::new(Context {
+        _scratch: scratch,
+        window,
+        document,
+        second,
+        pictures,
+        settings_path: markleaf::app::settings_path(),
+    });
+    let started = context.clone();
+    step(session, 600, move |session| {
+        wait_js(
+            session,
+            started.window.clone(),
+            "document.querySelector('.ProseMirror')?.textContent?.includes('正文段落') ?? false",
+            "第一个文档载入",
+            80,
+            move |session| open_preferences(session, started.clone()),
+        );
+    });
+}

@@ -1,8 +1,8 @@
 // 未保存的修改怎么处置(对齐 macOS 的 DocumentDispositionPolicy)。关标签、转只读、关窗、
 // 退出都从这里拿「要不要问、问哪一种、按钮上写什么」,确认框与保存只有一份。
 //
-// Linux 的设置里没有自动保存(macOS 的 autoSaveEnabled / saveOnDocumentSwitch),所以有修改
-// 就一定问;等那两项设置进了偏好设置,在这里按设置分流,调用方不用改。
+// 关标签、关窗与退出默认逐个确认;开启自动保存后,已有文件且可写的脏文档直接保存。
+// 切换标签另走 TabSwitchSavePolicy:不弹确认框,未命名文档只补恢复快照。
 use crate::l10n::trf;
 
 /// 文案查表;zh-Hans 直返原文,缺键回退原文。
@@ -15,6 +15,8 @@ fn tr(lang: &str, key: &str) -> String {
 pub enum Decision {
     /// 文档是干净的:不必问,直接往下走。
     Proceed,
+    /// 有文件、有修改且可写,自动保存已开启:直接保存,不弹确认。
+    AutoSave,
     /// 有文件、有修改:问「保存 / 不保存 / 取消」。
     PromptSaved,
     /// 没有文件(未命名文档):问「保存… / 删除 / 取消」。
@@ -50,6 +52,36 @@ pub fn decision(dirty: bool, has_file: bool) -> Decision {
     }
 }
 
+/// 关标签、关窗、退出与转只读共用:自动保存只对已有文件且可写的脏文档生效。
+pub fn decision_for_close(dirty: bool, has_file: bool, writable: bool, auto_save: bool) -> Decision {
+    if dirty && has_file && writable && auto_save {
+        Decision::AutoSave
+    } else {
+        decision(dirty, has_file)
+    }
+}
+
+/// 切换标签不弹保存确认(对齐 macOS TabSwitchSavePolicy)。未命名文档不能自动保存,
+/// 但切换前补一份恢复快照;已有文件的脏文档按设置直接保存或先留着。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TabSwitchAction {
+    Nothing,
+    Save,
+    SnapshotOnly,
+}
+
+pub fn tab_switch_action(dirty: bool, has_file: bool, save_on_switch: bool) -> TabSwitchAction {
+    if !dirty {
+        TabSwitchAction::Nothing
+    } else if !has_file {
+        TabSwitchAction::SnapshotOnly
+    } else if save_on_switch {
+        TabSwitchAction::Save
+    } else {
+        TabSwitchAction::Nothing
+    }
+}
+
 /// 响应 id 对应的选择:取消(连关闭对话框、按 Esc 都算)、放弃、保存。
 pub fn choice_of(response: &str) -> Option<Choice> {
     match response {
@@ -75,7 +107,7 @@ pub fn heading(decision: Decision, name: &str, lang: &str) -> String {
     match decision {
         Decision::PromptSaved => trf(lang, "是否保存对“%@”的修改？", &[&name.to_string()]),
         Decision::PromptUntitled => tr(lang, "是否保存此文档？"),
-        Decision::Proceed => String::new(),
+        Decision::Proceed | Decision::AutoSave => String::new(),
     }
 }
 
@@ -92,10 +124,12 @@ pub fn buttons(decision: Decision) -> Buttons {
     Buttons {
         save: match decision {
             Decision::PromptUntitled => "保存…",
+            Decision::Proceed | Decision::AutoSave => "",
             _ => "保存",
         },
         discard: match decision {
             Decision::PromptUntitled => "删除",
+            Decision::Proceed | Decision::AutoSave => "",
             _ => "不保存",
         },
     }
@@ -105,6 +139,26 @@ pub fn buttons(decision: Decision) -> Buttons {
 mod tests {
     use super::*;
     use crate::l10n::{has_entry, TRANSLATED_LANGUAGES};
+
+    #[test]
+    fn closing_auto_saves_only_writable_saved_documents_when_enabled() {
+        use super::decision_for_close;
+        // 自动保存不能绕过未命名、只读/不可写或干净文档的既有规则。
+        assert_eq!(decision_for_close(false, true, true, true), Decision::Proceed);
+        assert_eq!(decision_for_close(true, false, true, true), Decision::PromptUntitled);
+        assert_eq!(decision_for_close(true, true, false, true), Decision::PromptSaved);
+        assert_eq!(decision_for_close(true, true, true, false), Decision::PromptSaved);
+        assert_eq!(decision_for_close(true, true, true, true), Decision::AutoSave);
+    }
+
+    #[test]
+    fn switching_tabs_saves_or_snapshots_without_a_prompt() {
+        use super::{tab_switch_action, TabSwitchAction};
+        assert_eq!(tab_switch_action(false, true, true), TabSwitchAction::Nothing);
+        assert_eq!(tab_switch_action(true, false, true), TabSwitchAction::SnapshotOnly);
+        assert_eq!(tab_switch_action(true, true, false), TabSwitchAction::Nothing);
+        assert_eq!(tab_switch_action(true, true, true), TabSwitchAction::Save);
+    }
 
     #[test]
     fn clean_documents_are_not_asked() {

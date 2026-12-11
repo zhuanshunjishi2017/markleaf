@@ -96,8 +96,8 @@ fn present_alert(parent: &impl IsA<gtk::Window>, lang: &str, heading: &str) {
 pub fn show_nothing_to_recover(window: &Rc<AppWindow>) {
     present_alert(
         window.gtk_window(),
-        window.language(),
-        &tr(window.language(), "未发现需要恢复的文件。"),
+        &window.language(),
+        &tr(&window.language(), "未发现需要恢复的文件。"),
     );
 }
 

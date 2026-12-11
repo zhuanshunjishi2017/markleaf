@@ -119,6 +119,10 @@ pub struct AppSettings {
     pub new_line_style: String,
     pub default_encoding: String,
     pub snapshot_interval_seconds: i32,
+    /// 定时保存已有文件的脏文档;未命名与只读文档不自动保存。
+    pub auto_save_enabled: bool,
+    /// 切换活动标签时保存旧标签;未命名文档只立即写恢复快照。
+    pub save_on_document_switch: bool,
     pub record_recent_files: bool,
     pub record_recent_folders: bool,
     /// 自定义快捷键:命令 id → GTK accel 字符串。
@@ -151,6 +155,10 @@ pub struct AppSettings {
     /// 主菜单显示成菜单栏(标题栏中间一排顶层菜单);关着时是标题栏右端的汉堡按钮。默认汉堡。
     /// Linux 专有:macOS 的菜单栏由系统画,Windows 的 appearance.menuBarStyle 多一种「跟随系统」。
     pub menu_bar_visible: bool,
+    /// 窗口置顶(对齐 macOS topMostWindow;Wayland 下由合成器决定)。
+    pub top_most_window: bool,
+    /// 右键菜单顶部内联常见格式操作(对齐 macOS / Windows)。
+    pub inline_common_actions: bool,
 }
 
 impl AppSettings {
@@ -310,6 +318,8 @@ impl Default for AppSettings {
             new_line_style: "lf".into(),
             default_encoding: "UTF-8".into(),
             snapshot_interval_seconds: 30,
+            auto_save_enabled: false,
+            save_on_document_switch: true,
             record_recent_files: true,
             record_recent_folders: true,
             shortcuts: Default::default(),
@@ -327,6 +337,8 @@ impl Default for AppSettings {
             last_folder: None,
             last_file: None,
             menu_bar_visible: false,
+            top_most_window: false,
+            inline_common_actions: true,
         }
     }
 }
@@ -499,6 +511,29 @@ mod tests {
 
         let text = serde_json::to_string(&settings).expect("serialize");
         for key in ["\"startupAction\"", "\"lastFolder\"", "\"lastFile\""] {
+            assert!(text.contains(key), "settings should use the desktop key {key}");
+        }
+    }
+
+    #[test]
+    fn save_preferences_default_and_round_trip_like_the_desktop_hosts() {
+        // 缺这三个键的旧设置必须得到与 macOS 相同的默认值。
+        let old: AppSettings = serde_json::from_str(r#"{"zoomPercent":110}"#).expect("parse");
+        assert!(!old.auto_save_enabled);
+        assert!(old.save_on_document_switch);
+        assert!(!old.top_most_window);
+        assert!(old.inline_common_actions);
+
+        let settings: AppSettings = serde_json::from_str(
+            r#"{"autoSaveEnabled":true,"saveOnDocumentSwitch":false,"topMostWindow":true,"inlineCommonActions":false}"#,
+        )
+        .expect("parse");
+        assert!(settings.auto_save_enabled);
+        assert!(!settings.save_on_document_switch);
+        assert!(settings.top_most_window);
+        assert!(!settings.inline_common_actions);
+        let text = serde_json::to_string(&settings).expect("serialize");
+        for key in ["\"autoSaveEnabled\"", "\"saveOnDocumentSwitch\"", "\"topMostWindow\"", "\"inlineCommonActions\""] {
             assert!(text.contains(key), "settings should use the desktop key {key}");
         }
     }

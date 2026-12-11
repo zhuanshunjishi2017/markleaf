@@ -1,0 +1,516 @@
+// 五页偏好设置:所有控件直接写共享 AppSettings,合法编辑结束时立即生效并存盘。
+// 依赖三个子窗口的条目在后续批次接入;这一批只放现在能完整生效的设置。
+use std::rc::Rc;
+
+use adw::prelude::*;
+use gtk::gio;
+
+use super::model::*;
+use crate::data::settings::AppSettings;
+use crate::documents::controller::ENCODING_CHOICES;
+use crate::ui::window::AppWindow;
+
+fn tr(lang: &str, key: &str) -> String {
+    crate::l10n::lookup(lang, key).unwrap_or(key).to_string()
+}
+
+fn tr_group(lang: &str, title: &str) -> adw::PreferencesGroup {
+    adw::PreferencesGroup::builder().title(tr(lang, title)).build()
+}
+
+fn tr_page(lang: &str, name: &str, title: &str, icon: &str) -> adw::PreferencesPage {
+    adw::PreferencesPage::builder().name(name).title(tr(lang, title)).icon_name(icon).build()
+}
+
+fn tr_switch(lang: &str, title: &str, on: bool, changed: impl Fn(bool) + 'static) -> adw::SwitchRow {
+    let row = adw::SwitchRow::builder().title(tr(lang, title)).active(on).build();
+    row.connect_active_notify(move |row| changed(row.is_active()));
+    row
+}
+
+fn tr_combo(
+    lang: &str,
+    title: &str,
+    labels: &[String],
+    selected: u32,
+    changed: impl Fn(u32) + 'static,
+) -> adw::ComboRow {
+    let labels = labels.iter().map(String::as_str).collect::<Vec<_>>();
+    let model = gtk::StringList::new(&labels);
+    let row = adw::ComboRow::builder().title(tr(lang, title)).model(&model).selected(selected).build();
+    row.connect_selected_notify(move |row| changed(row.selected()));
+    row
+}
+
+fn tr_spin(lang: &str, title: &str, value: f64, lower: f64, upper: f64, changed: impl Fn(i32) + 'static) -> adw::SpinRow {
+    let adjustment = gtk::Adjustment::new(value, lower, upper, 1.0, 5.0, 0.0);
+    let row = adw::SpinRow::builder().title(tr(lang, title)).adjustment(&adjustment).build();
+    let adjustment_for_change = adjustment.clone();
+    row.connect_output(move |_| false);
+    adjustment.connect_value_changed(move |adjustment| changed(adjustment.value().round() as i32));
+    let _ = adjustment_for_change;
+    row
+}
+
+fn tr_entry(lang: &str, title: &str, text: &str, changed: impl Fn(String) + 'static) -> adw::EntryRow {
+    let row = adw::EntryRow::builder().title(tr(lang, title)).text(text).build();
+    let commit = Rc::new(move |row: &adw::EntryRow| changed(row.text().to_string()));
+    let apply = commit.clone();
+    row.connect_apply(move |row| apply(row));
+    let enter = commit.clone();
+    row.connect_entry_activated(move |row| enter(row));
+    row
+}
+
+fn tr_action(lang: &str, title: &str, activated: impl Fn() + 'static) -> adw::ActionRow {
+    let row = adw::ActionRow::builder().title(tr(lang, title)).activatable(true).build();
+    row.connect_activated(move |_| activated());
+    row
+}
+
+fn directory_row(lang: &str, owner: &Rc<AppWindow>, path: String, changed: impl Fn(String) + 'static) -> adw::EntryRow {
+    let row = tr_entry(lang, "默认目录", &path, changed);
+    let browse = gtk::Button::builder().label(tr(lang, "浏览…")).has_frame(false).build();
+    let owner_for_browse = owner.clone();
+    let row_for_browse = row.clone();
+    browse.connect_clicked(move |_| {
+        let dialog = gtk::FileDialog::new();
+        dialog.set_title(&tr(&owner_for_browse.language(), "默认目录"));
+        let owner = owner_for_browse.clone();
+        let row = row_for_browse.clone();
+        dialog.select_folder(Some(owner.gtk_window()), None::<&gio::Cancellable>, move |result| {
+            if let Some(path) = result.ok().and_then(|file| file.path()) {
+                row.set_text(&path.to_string_lossy());
+                row.activate();
+            }
+        });
+    });
+    row.add_suffix(&browse);
+    row
+}
+
+fn tr_confirm(lang: &str, owner: &Rc<AppWindow>, heading: &str, on_accept: impl Fn() + 'static) {
+    let dialog = adw::MessageDialog::builder()
+        .heading(tr(lang, heading))
+        .transient_for(owner.gtk_window())
+        .modal(true)
+        .build();
+    dialog.add_response("cancel", &tr(lang, "取消"));
+    dialog.add_response("accept", &tr(lang, "确定"));
+    dialog.set_response_appearance("accept", adw::ResponseAppearance::Destructive);
+    let lang = lang.to_string();
+    dialog.connect_response(None, move |dialog, response| {
+        if response == "accept" {
+            on_accept();
+        }
+        let _ = lang;
+        dialog.close();
+    });
+    dialog.present();
+}
+
+/// 页面在窗口里的 index:按 PreferencesPage 的 name 找,找不到就用打开时的页。
+fn visible_page_index(window: &adw::PreferencesWindow, fallback: usize) -> usize {
+    let Some(name) = window.visible_page().and_then(|page| page.name().map(|name| name.to_string())) else {
+        return fallback;
+    };
+    ["file", "editor", "appearance", "general", "images"]
+        .iter()
+        .position(|candidate| *candidate == name)
+        .unwrap_or(fallback)
+}
+
+fn reset_row(lang: &str, owner: &Rc<AppWindow>, window: adw::PreferencesWindow, page_index: usize) -> adw::ActionRow {
+    let owner = owner.clone();
+    let row = tr_action(lang, "恢复默认设置", move || {
+        let owner = owner.clone();
+        let window = window.clone();
+        let language = owner.language();
+        let owner = owner.clone();
+        tr_confirm(&language, &owner.clone(), "确定要恢复当前页面的默认设置吗？", move || {
+            let index = visible_page_index(&window, page_index);
+            let target = PreferencesPage::from_index(index);
+            {
+                let handle = owner.settings();
+                let mut settings = handle.borrow_mut();
+                restore_page_defaults(&mut settings, target);
+            }
+            crate::app::persist_settings(&owner.settings().borrow());
+            owner.apply_preferences_to_all();
+            owner.set_status(&owner.tr_text("已恢复默认设置"));
+            owner.preferences_closed(&window);
+            window.close();
+            let owner = owner.clone();
+            gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(50), move || owner.show_preferences(index));
+        });
+    });
+    row.set_subtitle(&tr(lang, "只恢复当前页面，不删除最近项目与会话。"));
+    row
+}
+
+fn file_page(lang: &str, owner: &Rc<AppWindow>, settings: &AppSettings) -> adw::PreferencesPage {
+    let page = tr_page(lang, "file", "文件", "document-open-symbolic");
+    let startup = tr_group(lang, "启动");
+    let owner_for_startup = owner.clone();
+    startup.add(&tr_combo(
+        lang,
+        "启动操作",
+        &["新建空白文档", "恢复最后工作区", "恢复完整会话"].map(|key| tr(lang, key)),
+        startup_action_index(settings.startup_action),
+        move |index| {
+            owner_for_startup.settings().borrow_mut().startup_action = startup_action_at(index);
+            commit(&owner_for_startup);
+        },
+    ));
+    page.add(&startup);
+
+    let save = tr_group(lang, "保存选项");
+    let owner_for_save = owner.clone();
+    save.add(&tr_switch(lang, "自动保存文件", settings.auto_save_enabled, move |on| {
+        owner_for_save.settings().borrow_mut().auto_save_enabled = on;
+        commit(&owner_for_save);
+    }));
+    let owner_for_switch = owner.clone();
+    save.add(&tr_switch(lang, "切换文档时自动保存", settings.save_on_document_switch, move |on| {
+        owner_for_switch.settings().borrow_mut().save_on_document_switch = on;
+        commit(&owner_for_switch);
+    }));
+    let owner_for_interval = owner.clone();
+    save.add(&tr_spin(lang, "快照保存间隔", f64::from(settings.snapshot_interval_seconds), 10.0, 300.0, move |seconds| {
+        owner_for_interval.settings().borrow_mut().snapshot_interval_seconds = seconds;
+        commit(&owner_for_interval);
+    }));
+    let owner_for_recovery = owner.clone();
+    save.add(&tr_action(lang, "恢复未保存的文档…", move || crate::app::show_recovery_dialog(&owner_for_recovery)));
+    page.add(&save);
+
+    let format = tr_group(lang, "文本格式");
+    let owner_for_encoding = owner.clone();
+    format.add(&tr_combo(
+        lang,
+        "新建文件默认编码",
+        &ENCODING_CHOICES.iter().map(|choice| (*choice).to_string()).collect::<Vec<_>>(),
+        default_encoding_index(&settings.default_encoding),
+        move |index| {
+            owner_for_encoding.settings().borrow_mut().default_encoding = default_encoding_at(index).into();
+            commit(&owner_for_encoding);
+        },
+    ));
+    let owner_for_newline = owner.clone();
+    format.add(&tr_combo(
+        lang,
+        "新建文件默认换行符",
+        &["CRLF", "LF"].map(str::to_string),
+        new_line_index(&settings.new_line_style),
+        move |index| {
+            owner_for_newline.settings().borrow_mut().new_line_style = new_line_at(index).into();
+            commit(&owner_for_newline);
+        },
+    ));
+    page.add(&format);
+
+    let history = tr_group(lang, "历史记录");
+    let owner_for_files = owner.clone();
+    history.add(&tr_switch(lang, "记录最近文件", settings.record_recent_files, move |on| {
+        owner_for_files.settings().borrow_mut().record_recent_files = on;
+        commit(&owner_for_files);
+    }));
+    let owner_for_folders = owner.clone();
+    history.add(&tr_switch(lang, "记录最近文件夹", settings.record_recent_folders, move |on| {
+        owner_for_folders.settings().borrow_mut().record_recent_folders = on;
+        commit(&owner_for_folders);
+    }));
+    let owner_for_clear = owner.clone();
+    history.add(&tr_action(lang, "清除历史记录…", move || {
+        let owner = owner_for_clear.clone();
+        let language = owner.language();
+        let owner = owner.clone();
+        tr_confirm(&language, &owner.clone(), "确定要清除历史记录吗？", move || {
+            let handle = owner.settings();
+            let mut settings = handle.borrow_mut();
+            settings.recent_files.clear();
+            settings.recent_folders.clear();
+            settings.last_file = None;
+            settings.last_folder = None;
+            drop(settings);
+            commit(&owner);
+            owner.set_status(&owner.tr_text("历史记录已清除"));
+        });
+    }));
+    page.add(&history);
+    page
+}
+
+fn editor_page(lang: &str, owner: &Rc<AppWindow>, settings: &AppSettings) -> adw::PreferencesPage {
+    let page = tr_page(lang, "editor", "编辑器", "accessories-text-editor-symbolic");
+    let document = tr_group(lang, "文档与标签");
+    let owner_for_width = owner.clone();
+    document.add(&tr_switch(lang, "无视最大宽度限制", settings.visual_ignore_max_width, move |on| {
+        owner_for_width.settings().borrow_mut().visual_ignore_max_width = on;
+        commit(&owner_for_width);
+    }));
+    let owner_for_handle = owner.clone();
+    document.add(&tr_switch(lang, "显示段落块句柄", settings.show_paragraph_block_handle, move |on| {
+        owner_for_handle.settings().borrow_mut().show_paragraph_block_handle = on;
+        commit(&owner_for_handle);
+    }));
+    let owner_for_inline = owner.clone();
+    document.add(&tr_switch(lang, "内联常见操作", settings.inline_common_actions, move |on| {
+        owner_for_inline.settings().borrow_mut().inline_common_actions = on;
+        commit(&owner_for_inline);
+    }));
+    page.add(&document);
+
+    let source = tr_group(lang, "源码模式");
+    let owner_for_indent = owner.clone();
+    source.add(&tr_spin(lang, "默认缩进宽度", f64::from(settings.source_indent_width), 2.0, 8.0, move |width| {
+        owner_for_indent.settings().borrow_mut().source_indent_width = width;
+        commit(&owner_for_indent);
+    }));
+    page.add(&source);
+
+    let zoom = tr_group(lang, "缩放视图");
+    let owner_for_restore = owner.clone();
+    zoom.add(&tr_switch(lang, "打开时还原上次的缩放比例", settings.restore_zoom_on_open, move |on| {
+        owner_for_restore.settings().borrow_mut().restore_zoom_on_open = on;
+        commit(&owner_for_restore);
+    }));
+    let owner_for_wheel = owner.clone();
+    zoom.add(&tr_switch(lang, "使用 Ctrl + 滚轮进行缩放", settings.ctrl_wheel_zoom, move |on| {
+        owner_for_wheel.settings().borrow_mut().ctrl_wheel_zoom = on;
+        commit(&owner_for_wheel);
+    }));
+    page.add(&zoom);
+    page
+}
+
+fn appearance_page(lang: &str, owner: &Rc<AppWindow>, settings: &AppSettings) -> adw::PreferencesPage {
+    let page = tr_page(lang, "appearance", "外观", "applications-graphics-symbolic");
+    let catalog = crate::export::styles::global();
+    let document = tr_group(lang, "文档外观");
+    let styles: Vec<String> = catalog.styles.iter().map(|style| tr(lang, &style.display_name)).collect();
+    let style_ids: Vec<String> = catalog.styles.iter().map(|style| style.id.clone()).collect();
+    let selected_style = style_ids.iter().position(|id| id == &settings.markdown_style).unwrap_or(0) as u32;
+    let owner_for_style = owner.clone();
+    let style_ids = Rc::new(style_ids);
+    document.add(&tr_combo(lang, "排版样式", &styles, selected_style, move |index| {
+        if let Some(id) = style_ids.get(index as usize) {
+            owner_for_style.settings().borrow_mut().markdown_style = id.clone();
+            commit(&owner_for_style);
+        }
+    }));
+
+    let themes: Vec<String> = catalog.color_themes.iter().map(|theme| tr(lang, &theme.display_name)).collect();
+    let theme_ids = Rc::new(catalog.color_themes.iter().map(|theme| theme.id.clone()).collect::<Vec<_>>());
+    let selected_theme = catalog.color_themes.iter().position(|theme| theme.id == settings.color_theme).unwrap_or(0) as u32;
+    let owner_for_theme = owner.clone();
+    let theme_row = tr_combo(lang, "颜色主题", &themes, selected_theme, move |index| {
+        if let Some(id) = theme_ids.get(index as usize) {
+            let handle = owner_for_theme.settings();
+            let mut settings = handle.borrow_mut();
+            settings.color_theme = id.clone();
+            settings.follow_system_theme = false;
+            drop(settings);
+            commit(&owner_for_theme);
+        }
+    });
+    theme_row.set_sensitive(!settings.follow_system_theme);
+    document.add(&theme_row);
+
+    let light_ids = Rc::new(catalog.color_themes.iter().filter(|theme| !theme.is_dark).map(|theme| theme.id.clone()).collect::<Vec<_>>());
+    let dark_ids = Rc::new(catalog.color_themes.iter().filter(|theme| theme.is_dark).map(|theme| theme.id.clone()).collect::<Vec<_>>());
+    let light_labels: Vec<String> = catalog.color_themes.iter().filter(|theme| !theme.is_dark).map(|theme| tr(lang, &theme.display_name)).collect();
+    let dark_labels: Vec<String> = catalog.color_themes.iter().filter(|theme| theme.is_dark).map(|theme| tr(lang, &theme.display_name)).collect();
+    let owner_for_light = owner.clone();
+    let light = tr_combo(lang, "默认浅色主题", &light_labels, light_ids.iter().position(|id| id == &settings.default_light_theme_id).unwrap_or(0) as u32, move |index| {
+        if let Some(id) = light_ids.get(index as usize) {
+            owner_for_light.settings().borrow_mut().default_light_theme_id = id.clone();
+            commit(&owner_for_light);
+        }
+    });
+    let owner_for_dark = owner.clone();
+    let dark = tr_combo(lang, "默认深色主题", &dark_labels, dark_ids.iter().position(|id| id == &settings.default_dark_theme_id).unwrap_or(0) as u32, move |index| {
+        if let Some(id) = dark_ids.get(index as usize) {
+            owner_for_dark.settings().borrow_mut().default_dark_theme_id = id.clone();
+            commit(&owner_for_dark);
+        }
+    });
+    light.set_sensitive(settings.follow_system_theme);
+    dark.set_sensitive(settings.follow_system_theme);
+    document.add(&light);
+    document.add(&dark);
+
+    let owner_for_follow = owner.clone();
+    let follow = tr_switch(lang, "与操作系统同步", settings.follow_system_theme, move |on| {
+        owner_for_follow.settings().borrow_mut().follow_system_theme = on;
+        commit(&owner_for_follow);
+    });
+    document.add(&follow);
+    let owner_for_highlight = owner.clone();
+    document.add(&tr_switch(lang, "显示代码高亮", settings.show_code_highlight, move |on| {
+        owner_for_highlight.settings().borrow_mut().show_code_highlight = on;
+        commit(&owner_for_highlight);
+    }));
+    let owner_for_theme_settings = owner.clone();
+    document.add(&tr_action(lang, "主题设置…", move || owner_for_theme_settings.show_style_settings_dialog()));
+    page.add(&document);
+
+    let window = tr_group(lang, "窗口设置");
+    let owner_for_scrollbars = owner.clone();
+    window.add(&tr_switch(lang, "自动隐藏滚动条", settings.auto_hide_scrollbars, move |on| {
+        owner_for_scrollbars.settings().borrow_mut().auto_hide_scrollbars = on;
+        commit(&owner_for_scrollbars);
+    }));
+    let owner_for_menu = owner.clone();
+    window.add(&tr_switch(lang, "显示菜单栏", settings.menu_bar_visible, move |on| {
+        owner_for_menu.settings().borrow_mut().menu_bar_visible = on;
+        commit(&owner_for_menu);
+    }));
+    let owner_for_top = owner.clone();
+    window.add(&tr_switch(lang, "将窗口置于顶层", settings.top_most_window, move |on| {
+        owner_for_top.settings().borrow_mut().top_most_window = on;
+        commit(&owner_for_top);
+    }));
+    page.add(&window);
+
+    let status = tr_group(lang, "状态栏");
+    let owner_for_status = owner.clone();
+    status.add(&tr_action(lang, "自定义状态栏…", move || owner_for_status.show_status_bar_settings_dialog()));
+    page.add(&status);
+    page
+}
+
+fn general_page(lang: &str, owner: &Rc<AppWindow>, settings: &AppSettings) -> adw::PreferencesPage {
+    let page = tr_page(lang, "general", "通用", "preferences-system-symbolic");
+    let display = tr_group(lang, "显示");
+    let owner_for_language = owner.clone();
+    display.add(&tr_combo(
+        lang,
+        "显示语言",
+        &["跟随系统", "简体中文", "繁體中文", "English", "日本語"].map(|key| tr(lang, key)),
+        language_index(&settings.display_language),
+        move |index| {
+            owner_for_language.settings().borrow_mut().display_language = language_at(index).into();
+            commit(&owner_for_language);
+        },
+    ));
+    page.add(&display);
+
+    let storage = tr_group(lang, "储存管理");
+    storage.add(&tr_action(lang, "打开设置/缓存目录…", || open_directory(&crate::app::storage_dirs().0)));
+    page.add(&storage);
+
+    // 快捷键窗口在后续批次接入;先把配置文件入口放在这里。
+    let advanced = tr_group(lang, "高级");
+    let owner_for_json = owner.clone();
+    advanced.add(&tr_action(lang, "配置 JSON 文件…", move || reveal_file(&crate::app::settings_path(), &owner_for_json)));
+    page.add(&advanced);
+    page
+}
+
+fn images_page(lang: &str, owner: &Rc<AppWindow>, settings: &AppSettings) -> adw::PreferencesPage {
+    let page = tr_page(lang, "images", "图片", "image-x-generic-symbolic");
+    let clipboard = tr_group(lang, "剪贴板图片");
+    let owner_for_clipboard = owner.clone();
+    clipboard.add(&tr_combo(
+        lang,
+        "处理方式",
+        &["保存到默认目录", "复制到文档资源"].map(|key| tr(lang, key)),
+        image_handling_index(&settings.clipboard_image_handling, true),
+        move |index| {
+            owner_for_clipboard.settings().borrow_mut().clipboard_image_handling = image_handling_at(index, true).into();
+            commit(&owner_for_clipboard);
+        },
+    ));
+    page.add(&clipboard);
+
+    let files = tr_group(lang, "文件图片");
+    let owner_for_file = owner.clone();
+    files.add(&tr_combo(
+        lang,
+        "处理方式",
+        &["引用原位置", "复制到文档资源"].map(|key| tr(lang, key)),
+        image_handling_index(&settings.file_image_handling, false),
+        move |index| {
+            owner_for_file.settings().borrow_mut().file_image_handling = image_handling_at(index, false).into();
+            commit(&owner_for_file);
+        },
+    ));
+    page.add(&files);
+
+    let directory = tr_group(lang, "默认目录");
+    let owner_for_directory = owner.clone();
+    directory.add(&directory_row(lang, owner, settings.image_default_directory.clone(), move |path| {
+        owner_for_directory.settings().borrow_mut().image_default_directory = path.trim().to_string();
+        commit(&owner_for_directory);
+    }));
+    let owner_for_relative = owner.clone();
+    directory.add(&tr_switch(lang, "在可用时使用相对路径", settings.use_relative_paths, move |on| {
+        owner_for_relative.settings().borrow_mut().use_relative_paths = on;
+        commit(&owner_for_relative);
+    }));
+    let owner_for_dot = owner.clone();
+    directory.add(&tr_switch(lang, "相对路径前加 \"./\"", settings.prefix_relative_with_dot_slash, move |on| {
+        owner_for_dot.settings().borrow_mut().prefix_relative_with_dot_slash = on;
+        commit(&owner_for_dot);
+    }));
+    page.add(&directory);
+    page
+}
+
+fn commit(owner: &Rc<AppWindow>) {
+    owner.settings().borrow_mut().normalize();
+    crate::app::persist_settings(&owner.settings().borrow());
+    owner.apply_preferences_to_all();
+    owner.set_status(&owner.tr_text("已保存"));
+}
+
+fn open_directory(path: &std::path::Path) {
+    let uri = gio::File::for_path(path).uri().to_string();
+    let _ = gio::AppInfo::launch_default_for_uri(&uri, None::<&gio::AppLaunchContext>);
+}
+
+fn reveal_file(path: &std::path::Path, owner: &Rc<AppWindow>) {
+    if path.exists() {
+        let launcher = gtk::FileLauncher::new(Some(&gio::File::for_path(path)));
+        launcher.open_containing_folder(Some(owner.gtk_window()), None::<&gio::Cancellable>, |_| {});
+    } else if let Some(parent) = path.parent() {
+        open_directory(parent);
+    }
+}
+
+pub fn show(owner: Rc<AppWindow>, selected: usize) -> adw::PreferencesWindow {
+    let lang = owner.language().to_string();
+    let settings = owner.settings().borrow().clone();
+    let window = adw::PreferencesWindow::builder()
+        .title(tr(&lang, "偏好设置…"))
+        .transient_for(owner.gtk_window())
+        .modal(true)
+        .default_width(620)
+        .default_height(650)
+        .search_enabled(true)
+        .build();
+    let pages = [
+        file_page(&lang, &owner, &settings),
+        editor_page(&lang, &owner, &settings),
+        appearance_page(&lang, &owner, &settings),
+        general_page(&lang, &owner, &settings),
+        images_page(&lang, &owner, &settings),
+    ];
+    for (index, page) in pages.iter().enumerate() {
+        window.add(page);
+        // PreferencesPage 只收 PreferencesGroup;「恢复默认」单成一组放在页尾。
+        let reset = tr_group(&lang, "恢复默认");
+        reset.add(&reset_row(&lang, &owner, window.clone(), index));
+        page.add(&reset);
+    }
+    let index = selected.min(PreferencesPage::ALL.len() - 1);
+    owner.set_preferences_page(index);
+    window.set_visible_page(&pages[index]);
+    let owner_for_close = owner.clone();
+    window.connect_hide(move |window| owner_for_close.preferences_closed(window));
+    let owner_for_destroy = owner.clone();
+    window.connect_destroy(move |window| owner_for_destroy.preferences_closed(window));
+    window.present();
+    window
+}

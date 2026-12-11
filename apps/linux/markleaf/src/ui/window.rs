@@ -83,7 +83,7 @@ fn menu_bar_position(popover: &gtk::PopoverMenu) -> Option<usize> {
     Some(index)
 }
 
-fn install_tab_bar_actions(tab_bar: &adw::TabBar, view: &adw::TabView, lang: &str) {
+fn install_tab_bar_actions(tab_bar: &adw::TabBar, view: &adw::TabView, lang: &str) -> (gtk::Button, gtk::MenuButton) {
     let new_tab_label = tr_text(lang, "新建标签");
     let new_tab = gtk::Button::from_icon_name("list-add-symbolic");
     new_tab.add_css_class("flat");
@@ -152,6 +152,7 @@ fn install_tab_bar_actions(tab_bar: &adw::TabBar, view: &adw::TabView, lang: &st
     actions.append(&new_tab);
     actions.append(&button);
     tab_bar.set_end_action_widget(Some(&actions));
+    (new_tab, button)
 }
 
 /// 状态栏下拉菜单。`options` 是可选项(标签与取值相同);`reset` 是分隔线之后的
@@ -418,11 +419,14 @@ pub struct AppWindow {
 
     sidebar: Rc<super::sidebar::Sidebar>,
     paned: gtk::Paned,
+    /// 新建标签与「所有标签」按钮(语言切换时更新工具提示)。
+    new_tab_button: gtk::Button,
+    all_tabs_button: gtk::MenuButton,
     /// 侧栏显示时记忆的宽度(隐藏切换用)。
     sidebar_width_memory: std::cell::Cell<i32>,
     sidebar_animation: RefCell<Option<SidebarAnimation>>,
-    /// 界面语言(设置显式值或 glib locale 解析)。
-    lang: String,
+    /// 界面语言(设置显式值或 glib locale 解析)。语言可在偏好设置里运行时切换。
+    lang: RefCell<String>,
     /// 段落专注模式开关(内核 setEditorFocusMode 的状态,宿主负责记住)。
     focus_mode: std::cell::Cell<bool>,
     /// 打字机模式开关(内核 setEditorTypewriterMode 的状态)。
@@ -502,6 +506,14 @@ pub struct AppWindow {
     /// 主菜单每个命令各自的动作(`win.menu-<id>`),按命令 id 索引。菜单项的可点与勾选
     /// 都落在动作上:重建菜单模型时统一刷新它们的 enabled 与状态(见 refresh_menu_actions)。
     menu_actions: RefCell<std::collections::HashMap<String, gio::SimpleAction>>,
+    /// 已打开的偏好窗口(弱引用:窗口里的回调持有 AppWindow,不能在这里形成强引用环)。
+    preferences_window: RefCell<Option<glib::WeakRef<adw::PreferencesWindow>>>,
+    /// 偏好窗口下次打开时停在哪一页(语言切换或恢复默认后重建也保留这一页)。
+    preferences_page: std::cell::Cell<usize>,
+    /// 周期保存/恢复巡检;间隔由 settings.snapshot_interval_seconds 决定,改设置后重排。
+    maintenance_source: RefCell<Option<glib::SourceId>>,
+    /// 上一次活动标签:切换时按 TabSwitchSavePolicy 保存或补恢复快照。
+    last_active_page: RefCell<Option<adw::TabPage>>,
 }
 
 /// 「图片另存为」读原始数据的失败:本地读取的,或网络下载的。
@@ -705,13 +717,13 @@ fn tr_fmt(lang: &str, key: &str, args: &[&dyn std::fmt::Display]) -> String {
 
 impl AppWindow {
     /// 按窗口的界面语言查文案(缺键回退原文)。
-    fn tr_text(&self, key: &str) -> String {
-        tr_text(&self.lang, key)
+    pub(crate) fn tr_text(&self, key: &str) -> String {
+        tr_text(&self.lang(), key)
     }
 
     /// 按窗口的界面语言取带占位的文案(%@ / %d 依次取 args)。
-    fn tr_fmt(&self, key: &str, args: &[&dyn std::fmt::Display]) -> String {
-        tr_fmt(&self.lang, key, args)
+    pub(crate) fn tr_fmt(&self, key: &str, args: &[&dyn std::fmt::Display]) -> String {
+        tr_fmt(&self.lang(), key, args)
     }
 
 }
@@ -789,9 +801,9 @@ impl AppWindow {
         // space left below the tab bar.
         tab_view.set_vexpand(true);
         let tab_bar = adw::TabBar::builder().view(&tab_view).autohide(false).build();
-
         // 界面语言:设置显式值或 glib locale 解析(菜单/工具提示/状态文案用)。
         let lang = crate::l10n::resolve_language(&settings.borrow().display_language);
+        let (new_tab_button, all_tabs_button) = install_tab_bar_actions(&tab_bar, &tab_view, &lang);
 
         // 状态栏:左(侧栏按钮+命令状态文本)+弹性+右(字数/块类型/位置/编码/换行/模式/缩放)。
         let status_bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
@@ -855,8 +867,6 @@ impl AppWindow {
         find_box.append(&find_count);
         find_box.append(&find_close);
         find_search_bar.set_child(Some(&find_box));
-
-        install_tab_bar_actions(&tab_bar, &tab_view, &lang);
 
         // HeaderBar:打开/保存/菜单/源码切换/缩放。
         let header = gtk::HeaderBar::new();
@@ -937,9 +947,11 @@ impl AppWindow {
             active_context_menu: RefCell::new(None),
             sidebar,
             paned: paned.clone(),
+            new_tab_button,
+            all_tabs_button,
             sidebar_width_memory: std::cell::Cell::new(initial_sidebar_width),
             sidebar_animation: RefCell::new(None),
-            lang,
+            lang: RefCell::new(lang),
             focus_mode: std::cell::Cell::new(false),
             typewriter_mode: std::cell::Cell::new(false),
             status_bar: status_bar.clone(),
@@ -981,6 +993,10 @@ impl AppWindow {
             mermaid_export_seq: std::cell::Cell::new(0),
             menu_actions: RefCell::new(std::collections::HashMap::new()),
             paste_requests: RefCell::new(std::collections::HashMap::new()),
+            preferences_window: RefCell::new(None),
+            preferences_page: std::cell::Cell::new(0),
+            maintenance_source: RefCell::new(None),
+            last_active_page: RefCell::new(None),
         });
 
         {
@@ -1098,6 +1114,9 @@ impl AppWindow {
         this.apply_menu_bar_form();
         this.apply_shortcuts(app);
         this.follow_dark_mode();
+        super::topmost::set(&this.window, this.settings.borrow().top_most_window);
+        this.refresh_status_bar_visibility();
+        this.schedule_maintenance();
         // 文档目录的动静每 500ms 看一次。它自成一条:工作区的那个轮询只在打开了工作区时才有。
         let poller = this.clone();
         glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
@@ -1261,12 +1280,21 @@ impl AppWindow {
             self.close_after_prompts();
             return;
         };
-        let name = self.tab_display_name(&state.document.borrow());
-        let (dirty, has_file) = {
+        let (dirty, has_file, writable) = {
             let document = state.document.borrow();
-            (document.dirty, document.path.is_some())
+            (document.dirty, document.path.is_some(), !document.read_only.read_only)
         };
-        let decision = super::disposition::decision(dirty, has_file);
+        let decision = super::disposition::decision_for_close(dirty, has_file, writable, self.settings.borrow().auto_save_enabled);
+        if decision == super::disposition::Decision::AutoSave {
+            // 自动保存的文档不问:保存成功后把它记进 asked,继续下一个;失败则中止关窗。
+            let mut next_asked = asked.to_vec();
+            next_asked.push(state.clone());
+            let next_asked = Rc::new(next_asked);
+            *self.close_save_next.borrow_mut() = Some(next_asked);
+            self.save_tab(&state);
+            return;
+        }
+        let name = self.tab_display_name(&state.document.borrow());
         let state_for_prompt = state.clone();
         self.ask_disposition(decision, &name, move |this, response| {
             this.close_prompt_answered(&state_for_prompt, response, &asked);
@@ -1278,7 +1306,7 @@ impl AppWindow {
         use super::disposition::Choice;
         let Some(choice) = super::disposition::choice_of(response) else { return };
         // 这一个问过了。
-        let mut next_asked = (**asked).clone();
+        let mut next_asked = asked.to_vec();
         next_asked.push(state.clone());
         let next_asked = Rc::new(next_asked);
         match choice {
@@ -1497,8 +1525,173 @@ impl AppWindow {
     }
 
     /// 界面语言(对话框文案查表用)。
-    pub(crate) fn language(&self) -> &str {
-        &self.lang
+    pub(crate) fn language(&self) -> String {
+        self.lang.borrow().clone()
+    }
+
+    /// 界面语言的副本(内部各处构造文案用)。
+    fn lang(&self) -> String {
+        self.lang.borrow().clone()
+    }
+
+    /// 打开或聚焦五页偏好窗口。语言切换时旧窗口关闭,再从同一页重建。
+    pub fn show_preferences(self: &Rc<Self>, page: usize) {
+        let existing = self.preferences_window.borrow().as_ref().and_then(glib::WeakRef::upgrade);
+        if let Some(existing) = existing {
+            // 关掉的窗口对象可能还没回收:不可见就不再拿出来 present,直接新建。
+            if existing.is_visible() {
+                existing.present();
+                return;
+            }
+            *self.preferences_window.borrow_mut() = None;
+        }
+        let window = super::preferences::show(self.clone(), page);
+        *self.preferences_window.borrow_mut() = Some(window.downgrade());
+    }
+
+    /// 偏好窗口关闭后清掉弱引用;再次打开新建。
+    pub fn preferences_closed(&self, window: &adw::PreferencesWindow) {
+        let same = self.preferences_window.borrow().as_ref().and_then(glib::WeakRef::upgrade).is_some_and(|open| open == *window);
+        if same {
+            *self.preferences_window.borrow_mut() = None;
+        }
+    }
+
+    pub(crate) fn set_preferences_page(&self, index: usize) {
+        self.preferences_page.set(index);
+    }
+
+    /// 一份设置被所有窗口共享:任何一扇里的偏好变更都应用到每一扇。
+    /// 语言变化时重建菜单、侧栏、状态栏与偏好窗口;编辑器设置与主题直接重发。
+    pub fn apply_preferences_to_all(self: &Rc<Self>) {
+        let windows = self.windows.borrow().clone();
+        for window in &windows {
+            window.apply_preferences();
+        }
+    }
+
+    fn apply_preferences(self: &Rc<Self>) {
+        let old_language = self.lang();
+        let new_language = crate::l10n::resolve_language(&self.settings.borrow().display_language);
+        let language_changed = new_language != old_language;
+        if language_changed {
+            *self.lang.borrow_mut() = new_language;
+        }
+        // 语言切换要留在用户正看的那一页:以打开着的窗口为准,没开就用记住的页。
+        let page = self
+            .preferences_window
+            .borrow()
+            .as_ref()
+            .and_then(glib::WeakRef::upgrade)
+            .filter(gtk::prelude::WidgetExt::is_visible)
+            .and_then(|window| window.visible_page())
+            .and_then(|page| page.name().map(|name| name.to_string()))
+            .and_then(|name| ["file", "editor", "appearance", "general", "images"].iter().position(|candidate| *candidate == name))
+            .unwrap_or_else(|| self.preferences_page.get());
+        self.set_preferences_page(page);
+        let current_language = self.lang();
+        crate::l10n::set_language(&current_language);
+        if language_changed {
+            self.menu_bar_loaded.set(false);
+        }
+        self.apply_menu_bar_form();
+        self.refresh_menu_actions();
+        self.refresh_status_bar_visibility();
+        self.refresh_status_bar_selection();
+        super::topmost::set(&self.window, self.settings.borrow().top_most_window);
+        self.apply_editor_settings();
+        self.reapply_styles();
+        self.restart_maintenance();
+        for state in self.tab_states.borrow().iter() {
+            state.webview.set_ctrl_wheel_zoom(self.settings.borrow().ctrl_wheel_zoom);
+            self.update_tab_title(state);
+        }
+        if language_changed {
+            self.sidebar.apply_language(&current_language);
+            let new_tab_label = self.tr_text("新建标签");
+            self.new_tab_button.set_tooltip_text(Some(&new_tab_label));
+            self.new_tab_button.update_property(&[gtk::accessible::Property::Label(&new_tab_label)]);
+            let all_tabs_label = self.tr_text("所有标签");
+            self.all_tabs_button.set_tooltip_text(Some(&all_tabs_label));
+            self.all_tabs_button.update_property(&[gtk::accessible::Property::Label(&all_tabs_label)]);
+            self.rebuild_menu_bar();
+            if let Some(window) = self.preferences_window.borrow_mut().take().and_then(|weak| weak.upgrade()) {
+                window.close();
+            }
+            let this = self.clone();
+            gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(80), move || {
+                this.show_preferences(page);
+            });
+        }
+    }
+
+    /// 菜单栏只在加载时搭一次骨架;语言变化后重建一次,之后仍按弹出时换子菜单。
+    fn rebuild_menu_bar(self: &Rc<Self>) {
+        if self.settings.borrow().menu_bar_visible {
+            let model = self.fresh_main_menu();
+            self.menu_bar.set_menu_model(Some(&model));
+        }
+    }
+
+    fn restart_maintenance(self: &Rc<Self>) {
+        if let Some(source) = self.maintenance_source.borrow_mut().take() {
+            source.remove();
+        }
+        self.schedule_maintenance();
+    }
+
+    /// 按设置的间隔巡检所有脏标签。自动保存只针对已有文件、可写、非只读的文档;
+    /// 其余标签保留 3 秒崩溃恢复防抖,巡检时再补一份最新快照。
+    fn schedule_maintenance(self: &Rc<Self>) {
+        let this = self.clone();
+        let seconds = self.settings.borrow().snapshot_interval_seconds.max(1) as u64;
+        let source = glib::timeout_add_local(std::time::Duration::from_secs(seconds), move || {
+            let states = this.tab_states.borrow().iter().cloned().collect::<Vec<_>>();
+            for state in states {
+                this.maintain_tab(&state);
+            }
+            glib::ControlFlow::Continue
+        });
+        *self.maintenance_source.borrow_mut() = Some(source);
+    }
+
+    fn maintain_tab(self: &Rc<Self>, state: &Rc<TabState>) {
+        let (dirty, has_file, writable, pending) = {
+            let document = state.document.borrow();
+            (document.dirty, document.path.is_some(), !document.read_only.read_only, document.pending_save)
+        };
+        if !dirty || pending {
+            return;
+        }
+        if has_file && writable && self.settings.borrow().auto_save_enabled {
+            self.save_tab(state);
+        } else {
+            self.write_recovery_snapshot(state);
+        }
+    }
+
+    /// 切换活动标签:保存离开的脏文档(按设置),未命名文档先补快照。切换本身不阻塞,
+    /// 与 macOS 的 performTabSwitchSave 相同;保存失败由既有保存闭环报告。
+    fn save_before_tab_switch(self: &Rc<Self>, page: &adw::TabPage) {
+        let Some(previous) = self.last_active_page.borrow_mut().replace(page.clone()) else { return };
+        if previous == *page {
+            return;
+        }
+        let Some(state) = self.tab_states.borrow().iter().find(|state| state.page == previous).cloned() else { return };
+        let (dirty, has_file, pending) = {
+            let document = state.document.borrow();
+            (document.dirty, document.path.is_some(), document.pending_save)
+        };
+        if !dirty || pending {
+            return;
+        }
+        match super::disposition::tab_switch_action(dirty, has_file, self.settings.borrow().save_on_document_switch) {
+            super::disposition::TabSwitchAction::Save => self.save_tab(&state),
+            super::disposition::TabSwitchAction::SnapshotOnly => {
+                self.write_recovery_snapshot(&state);
+            }
+            super::disposition::TabSwitchAction::Nothing => {}
+        }
     }
 
     /// 恢复对话框槽位(ui::recovery_dialog 读写)。
@@ -1564,7 +1757,7 @@ impl AppWindow {
         done: ExportHtmlCallback,
     ) {
         let Some(source) = self.active_export_source() else {
-            return done(Err(tr_text(self.language(), "没有可导出的文档")));
+            return done(Err(tr_text(&self.language(), "没有可导出的文档")));
         };
         let request_id = format!("export-{}", self.export_request_seq.get() + 1);
         self.export_request_seq.set(self.export_request_seq.get() + 1);
@@ -1578,7 +1771,7 @@ impl AppWindow {
         let this = self.clone();
         glib::timeout_add_local_once(std::time::Duration::from_secs(30), move || {
             if let Some(done) = this.export_requests.borrow_mut().remove(&request_id) {
-                done(Err(tr_text(this.language(), "导出超时")));
+                done(Err(tr_text(&this.language(), "导出超时")));
             }
         });
     }
@@ -1790,6 +1983,7 @@ impl AppWindow {
         let document_id = glib::uuid_string_random().to_string();
 
         let webview = EditorWebView::new(&self.context);
+        webview.set_ctrl_wheel_zoom(self.settings.borrow().ctrl_wheel_zoom);
         // Keep an opaque native surface over the WebView until the editor has
         // loaded the document. The view still receives its viewport while loading.
         let content = gtk::Overlay::new();
@@ -1823,11 +2017,12 @@ impl AppWindow {
             open_read_only,
             path.as_deref().map(crate::bridge::read_only::file_is_writable),
         );
+        let (default_encoding, default_newline) = self.new_document_defaults();
         let document = TabDocument {
             path: path.clone(),
             disk: snapshot,
-            encoding: decision,
-            newline,
+            encoding: if path.is_none() { default_encoding } else { decision },
+            newline: if path.is_none() { default_newline } else { newline },
             document_id: document_id.clone(),
             document_type: document_type.to_string(),
             dirty: recovered_markdown.is_some(),
@@ -1846,14 +2041,20 @@ impl AppWindow {
         let session = Rc::new(RefCell::new(EditorSessionState::new()));
         session.borrow_mut().start_document(&document_id);
 
+        let zoom = if self.settings.borrow().restore_zoom_on_open {
+            (self.settings.borrow().zoom_percent.clamp(50, 300) as f64) / 100.0
+        } else {
+            1.0
+        };
+        webview.set_zoom_level(zoom);
         let state = Rc::new(TabState {
-            page,
+            page: page.clone(),
             webview: webview.clone(),
             startup_cover,
             session,
             document: RefCell::new(document),
             recovery_source: RefCell::new(None),
-            zoom: std::cell::Cell::new(1.0),
+            zoom: std::cell::Cell::new(zoom),
             pinch_start_zoom: std::cell::Cell::new(None),
             source_mode: std::cell::Cell::new(false),
             frontend_ready_id: RefCell::new(None),
@@ -1870,6 +2071,10 @@ impl AppWindow {
             viewport: RefCell::new(restore.viewport),
         });
         self.tab_states.borrow_mut().push(state.clone());
+        // 第一个标签由 TabView 自动选中:记下来,第一次切换时才知道离开的是哪一页。
+        if self.last_active_page.borrow().is_none() {
+            *self.last_active_page.borrow_mut() = Some(page.clone());
+        }
         log::debug!("[create_tab] document_id={document_id} path={path:?} title={tab_name}");
 
         {
@@ -2037,7 +2242,7 @@ impl AppWindow {
         // localizeFindBar:载荷键对齐 Windows EditorHostController.SendFindBarLocalization。
         {
             let webview = state.webview.clone();
-            let lang = self.lang.clone();
+            let lang = self.lang();
             let state_for_loc = state.clone();
             let pending_loc: Rc<RefCell<bool>> = Rc::new(RefCell::new(true));
             let pending_loc_cb = pending_loc.clone();
@@ -2243,6 +2448,9 @@ impl AppWindow {
                 }
             }
             EditorMessageType::ZoomWheel => {
+                if !self.settings.borrow().ctrl_wheel_zoom {
+                    return;
+                }
                 let delta = message
                     .payload
                     .as_ref()
@@ -2310,10 +2518,10 @@ impl AppWindow {
             }
             // 内核自己找不到脚注的另一半时报这两条(经文档链接跳转、引用被改坏时)。
             EditorMessageType::FootnoteDefinitionMissing => {
-                alert(&self.window, &self.tr_text("未找到该脚注的定义！"), self.language());
+                alert(&self.window, &self.tr_text("未找到该脚注的定义！"), &self.language());
             }
             EditorMessageType::FootnoteReferenceMissing => {
-                alert(&self.window, &self.tr_text("找不到引用！"), self.language());
+                alert(&self.window, &self.tr_text("找不到引用！"), &self.language());
             }
             _ => {}
         }
@@ -2510,8 +2718,8 @@ impl AppWindow {
         use super::disposition as dispo;
         let buttons = dispo::buttons(decision);
         let dialog = adw::MessageDialog::builder()
-            .heading(dispo::heading(decision, name, &self.lang))
-            .body(dispo::body(decision, &self.lang))
+            .heading(dispo::heading(decision, name, &self.lang()))
+            .body(dispo::body(decision, &self.lang()))
             .transient_for(&self.window)
             .modal(true)
             .build();
@@ -3002,7 +3210,7 @@ impl AppWindow {
 
         // 剪贴板里有能粘贴的东西(文件、图片、文本或 HTML)才算有内容。
         let clipboard_has_content = clipboard_kinds(&self.window.clipboard()).has_content();
-        let entries = context_menu::build(&state.command_state.borrow(), &self.lang, clipboard_has_content, read_only);
+        let entries = context_menu::build(&state.command_state.borrow(), &self.lang(), clipboard_has_content, read_only);
 
         // 消息多播会让本函数在一次右键里被调用多次:弹新前关旧,只留一个。
         // 先从字段里取走再关:旧菜单的关闭回调只认「窗口记着的那个菜单」,
@@ -3072,7 +3280,7 @@ impl AppWindow {
             .set_label(&self.tr_fmt("%d 字符", &[&character_count]));
         self.block_type_label
             .borrow()
-            .set_text(&block_type_display_name(&self.lang, block_type));
+            .set_text(&block_type_display_name(&self.lang(), block_type));
         self.position_label
             .borrow()
             .set_text(&self.tr_fmt("行 %d 列 %d", &[&line, &column]));
@@ -3304,8 +3512,16 @@ impl AppWindow {
                 let document = state.document.borrow();
                 (document.dirty, document.path.is_some())
             };
-            let decision = super::disposition::decision(dirty, has_file);
             let closing = state.clone();
+            let writable = !state.document.borrow().read_only.read_only;
+            let decision = super::disposition::decision_for_close(dirty, has_file, writable, this.settings.borrow().auto_save_enabled);
+            if decision == super::disposition::Decision::AutoSave {
+                // 关标签也沿用「自动保存文件」:写成功之后由保存闭环再次请求关闭。
+                closing.close_after_save.set(true);
+                closing.webview.widget().set_sensitive(false);
+                this.save_tab(&closing);
+                return glib::Propagation::Stop;
+            }
             this.ask_disposition(decision, &name, move |this, response| {
                 match response {
                     "save" => {
@@ -3452,7 +3668,7 @@ impl AppWindow {
             &self.zoom_button.borrow(),
             &["50%", "75%", "90%", "100%", "110%", "125%", "150%", "175%", "200%"],
             // 菜单只在创建时装配一次,标签按窗口当时的语言取。
-            Some((tr_text(&self.lang, "重置为100%"), "100%")),
+            Some((tr_text(&self.lang(), "重置为100%"), "100%")),
             true,
             move |value| {
                 if let (Some(window), Ok(percent)) =
@@ -3464,8 +3680,11 @@ impl AppWindow {
         );
 
         let window = Rc::downgrade(self);
-        self.tabs.borrow().connect_selected_page_notify(move |_| {
+        self.tabs.borrow().connect_selected_page_notify(move |view| {
             if let Some(window) = window.upgrade() {
+            if let Some(page) = view.selected_page() {
+                window.save_before_tab_switch(&page);
+            }
                 window.dismiss_context_menu();
                 window.refresh_status_bar_selection();
             }
@@ -4328,7 +4547,14 @@ impl AppWindow {
         };
         // 未命名文档问「保存…」:转只读之前先选位置存下来(macOS 相同)。
         let state_for_save = state.clone();
-        self.ask_disposition(super::disposition::decision(dirty, has_file), &name, move |this, response| {
+        let writable = !state.document.borrow().read_only.read_only;
+        let decision = super::disposition::decision_for_close(dirty, has_file, writable, self.settings.borrow().auto_save_enabled);
+        if decision == super::disposition::Decision::AutoSave {
+            state_for_save.read_only_after_save.set(true);
+            self.save_tab(&state_for_save);
+            return;
+        }
+        self.ask_disposition(decision, &name, move |this, response| {
             match response {
                 "save" => {
                     state_for_save.read_only_after_save.set(true);
@@ -4436,7 +4662,7 @@ impl AppWindow {
         // 条目旁的快捷键提示取自此刻的快捷键表(默认表经用户自定义覆盖之后的):菜单每次弹出
         // 都重建,改过快捷键之后再开菜单,提示就是新的。
         let shortcuts = crate::app::shortcuts(&self.settings.borrow());
-        let model = menus::main_menu_model(&self.lang, &recent_files, &recent_folders, workspace_open, &|command| {
+        let model = menus::main_menu_model(&self.lang(), &recent_files, &recent_folders, workspace_open, &|command| {
             shortcuts.accel_for(command)
         });
         for command in menus::model_commands(model.upcast_ref::<gio::MenuModel>()) {
@@ -4641,8 +4867,9 @@ impl AppWindow {
         let heading = self.tr_text("插入超链接");
         let body = self.tr_text("输入链接地址：");
         let initial = initial.unwrap_or_default();
+        let lang = self.lang();
         let prompt =
-            Prompt::new(&heading, &initial, &self.lang).body(&body).accept(crate::bridge::command_payload::is_allowed_link_address);
+            Prompt::new(&heading, &initial, &lang).body(&body).accept(crate::bridge::command_payload::is_allowed_link_address);
         let this = self.clone();
         prompt_text(&self.window, prompt, &self.selection_guard(), move |address| this.send_command(&state, "setLink", &address));
     }
@@ -4654,7 +4881,8 @@ impl AppWindow {
         let body = self.tr_text("输入标题：");
         let label = self.tr_text("标题");
         let caption = state.command_state.borrow().caption().unwrap_or_default().to_string();
-        let prompt = Prompt::new(&heading, &caption, &self.lang).body(&body).label(&label).accept(|_| true);
+        let lang = self.lang();
+        let prompt = Prompt::new(&heading, &caption, &lang).body(&body).label(&label).accept(|_| true);
         let this = self.clone();
         let status = self.tr_text("标题已更新");
         let guard = self.selection_guard();
@@ -4674,7 +4902,8 @@ impl AppWindow {
         }
         let heading = self.tr_text("公式编号");
         let initial = context.math_number().unwrap_or_default().to_string();
-        let prompt = Prompt::new(&heading, &initial, &self.lang).accept(crate::bridge::command_payload::is_valid_math_number);
+        let lang = self.lang();
+        let prompt = Prompt::new(&heading, &initial, &lang).accept(crate::bridge::command_payload::is_valid_math_number);
         let this = self.clone();
         let status = self.tr_text("公式编号已更新");
         let guard = self.selection_guard();
@@ -4692,7 +4921,8 @@ impl AppWindow {
         let heading = self.tr_text("重设脚注编号");
         let body = self.tr_text("新的脚注编号：");
         let initial = old_label.clone();
-        let prompt = Prompt::new(&heading, &initial, &self.lang).body(&body);
+        let lang = self.lang();
+        let prompt = Prompt::new(&heading, &initial, &lang).body(&body);
         let this = self.clone();
         let status = self.tr_text("已重设脚注编号");
         let failure = self.tr_text("脚注编号不能为空，且不能包含 ] 或换行符");
@@ -4711,7 +4941,7 @@ impl AppWindow {
                     if success {
                         on_result.set_status(&status);
                     } else {
-                        alert(&on_result.window, &failure, on_result.language());
+                        alert(&on_result.window, &failure, &on_result.language());
                     }
                 },
             );
@@ -4724,7 +4954,7 @@ impl AppWindow {
         let this = self.clone();
         let status = self.tr_text("已插入脚注");
         let failure = self.tr_text("脚注编号已存在或无效，请使用其他编号。");
-        let lang = self.lang.clone();
+        let lang = self.lang();
         let guard = self.selection_guard();
         prompt_footnote(&self.window, &lang, &guard, move |footnote| {
             let on_result = this.clone();
@@ -4736,7 +4966,7 @@ impl AppWindow {
                     if success {
                         on_result.set_status(&status);
                     } else {
-                        alert(&on_result.window, &failure, on_result.language());
+                        alert(&on_result.window, &failure, &on_result.language());
                     }
                 },
             );
@@ -4747,7 +4977,7 @@ impl AppWindow {
     fn prompt_table_size(self: &Rc<Self>) {
         let Some(state) = self.active_tab() else { return };
         let this = self.clone();
-        let lang = self.lang.clone();
+        let lang = self.lang();
         let guard = self.selection_guard();
         prompt_table_size(&self.window, &lang, &guard, move |rows, columns| {
             this.send_command(&state, "insertTable", &table_command_text(rows, columns));
@@ -4759,7 +4989,7 @@ impl AppWindow {
         let Some(state) = self.active_tab() else { return };
         let current = state.command_state.borrow().code_block_language().unwrap_or_default().to_string();
         let this = self.clone();
-        let lang = self.lang.clone();
+        let lang = self.lang();
         let status = self.tr_text("代码语言已更新");
         let guard = self.selection_guard();
         pick_code_language(&self.window, &lang, &current, &guard, move |language| {
@@ -4775,7 +5005,7 @@ impl AppWindow {
         initial: &str,
         on_confirm: impl Fn(String) + 'static,
     ) {
-        let lang = self.lang.clone();
+        let lang = self.lang();
         let guard = self.selection_guard();
         crate::ui::dialogs::prompt_text(&self.window, Prompt::new(title, initial, &lang), &guard, on_confirm);
     }
@@ -4786,7 +5016,7 @@ impl AppWindow {
         let current = current.to_string();
         let this = self.clone();
         let state = state.clone();
-        let lang = self.lang.clone();
+        let lang = self.lang();
         let status = self.tr_text("代码语言已更新");
         let guard = self.selection_guard();
         pick_code_language(&self.window, &lang, &current, &guard, move |language| {
@@ -4819,7 +5049,7 @@ impl AppWindow {
         let missing = self.tr_text("找不到引用！");
         self.send_command_with_result(&state, "goToFootnoteReference", &label, move |success| {
             if !success {
-                alert(&this.window, &missing, this.language());
+                alert(&this.window, &missing, &this.language());
             }
         });
     }
@@ -5445,7 +5675,7 @@ impl AppWindow {
                 self.send_command(state, "insertImage", &insert_image_text(&markdown));
                 self.set_status(&self.tr_text("图片已插入文档"));
             }
-            Err(err) => alert(&self.window, &self.tr_fmt("保存剪贴板图片失败：%@", &[&err]), self.language()),
+            Err(err) => alert(&self.window, &self.tr_fmt("保存剪贴板图片失败：%@", &[&err]), &self.language()),
         }
     }
 
@@ -5579,7 +5809,8 @@ impl AppWindow {
         let heading = self.tr_text("插入来自互联网的图片");
         let body = self.tr_text("请输入图片URL：");
         let confirm = self.tr_text("插入");
-        let prompt = Prompt::new(&heading, "", &self.lang)
+        let lang = self.lang();
+        let prompt = Prompt::new(&heading, "", &lang)
             .body(&body)
             .hint("https://example.com/image.png")
             .confirm_label(&confirm)
@@ -5590,7 +5821,7 @@ impl AppWindow {
         prompt_text(&self.window, prompt, &guard, move |url| {
             // 「插入」只在地址合法时可用;这里与两端一样再拦一次。
             if !is_http_url(&url) {
-                alert(&this.window, &unsupported, this.language());
+                alert(&this.window, &unsupported, &this.language());
                 return;
             }
             let on_result = this.clone();
@@ -5634,7 +5865,7 @@ impl AppWindow {
                     guard.close(&this.window);
                     log::warn!("[image] 图片另存为失败:{failure:?}");
                     let detail = this.image_read_failure(&failure);
-                    alert(&this.window, &this.tr_fmt("图片另存为失败：%@", &[&detail]), this.language());
+                    alert(&this.window, &this.tr_fmt("图片另存为失败：%@", &[&detail]), &this.language());
                 }
             }
         };
@@ -5700,7 +5931,7 @@ impl AppWindow {
                 Ok(()) => this.set_status(&saved),
                 Err(err) => {
                     let detail = this.tr_fmt("图片另存为失败：%@", &[&err]);
-                    alert(&this.window, &detail, this.language());
+                    alert(&this.window, &detail, &this.language());
                 }
             }
         });
@@ -5785,7 +6016,7 @@ impl AppWindow {
             }
             // 不能在用户确认过的文件名下默默写出另一种格式。
             if !format.extension_matches(&path) {
-                alert(&this.window, &this.tr_text("文件扩展名与所选图片格式不一致，请重新导出"), this.language());
+                alert(&this.window, &this.tr_text("文件扩展名与所选图片格式不一致，请重新导出"), &this.language());
                 return;
             }
             this.request_mermaid_image(&guarded, format, revision, path);
@@ -5814,12 +6045,12 @@ impl AppWindow {
                     Ok(()) => this.set_status(&this.tr_text("图片已另存为")),
                     Err(err) => {
                         let detail = this.tr_fmt("图片另存为失败：%@", &[&err]);
-                        alert(&this.window, &detail, this.language());
+                        alert(&this.window, &detail, &this.language());
                     }
                 },
                 Err(error) => {
                     log::warn!("[mermaid] 图表另存为失败:{error:?}");
-                    alert(&this.window, &mermaid_export_failure_text(&this.lang, &error), this.language());
+                    alert(&this.window, &mermaid_export_failure_text(&this.lang(), &error), &this.language());
                 }
             }
         });
@@ -6108,7 +6339,7 @@ impl AppWindow {
         // 条目旁的快捷键提示与主菜单同源:取此刻的快捷键表(默认表经用户自定义覆盖之后的),
         // 写成给人看的 `Ctrl+S`,而不是表里的 `<Control>s`。
         let shortcuts = crate::app::shortcuts(&self.settings.borrow());
-        let entries = tab_menu::build(&menu_state, position, &self.lang, &|command| {
+        let entries = tab_menu::build(&menu_state, position, &self.lang(), &|command| {
             shortcuts.accel_for(command).as_deref().map(tab_menu::shortcut_text)
         });
         // 浮层开着的时候又右键了另一个标签:先把上一次的收掉,只留一个。
@@ -6416,6 +6647,7 @@ impl AppWindow {
             "sourceMode" => self.send_command_to_active("toggleSourceMode"),
             "find" => self.show_find_bar(),
             "showPreferences" => self.show_preferences_dialog(),
+            "showStatusBarSettings" => self.show_status_bar_settings_dialog(),
             "newWindow" => self.create_window(),
             "new" => {
                 self.create_tab_blank();
@@ -6542,90 +6774,16 @@ impl AppWindow {
         self.create_tab_blank_with_type("markdown");
     }
 
-    /// 设置对话框(v1):快捷键自定义(核心命令) + 设置文件路径。
-    /// gtk::Dialog 4.10 起 deprecated;M5 打磨迁 AdwDialog(同 TreeView 取舍,台账已记)。
-    #[allow(deprecated)]
+    /// 五页偏好设置窗口(文件 / 编辑器 / 外观 / 通用 / 图片)。
     fn show_preferences_dialog(self: &Rc<Self>) {
-        let dialog = gtk::Dialog::builder()
-            .title(self.tr_text("偏好设置…"))
-            .transient_for(&self.window)
-            .modal(true)
-            .default_width(560)
-            .build();
-        let grid = gtk::Grid::new();
-        grid.set_row_spacing(8);
-        grid.set_column_spacing(8);
-        grid.set_margin_top(12);
-        grid.set_margin_bottom(12);
-        grid.set_margin_start(12);
-        grid.set_margin_end(12);
-
-        let table = crate::app::shortcuts(&self.settings.borrow());
-        let commands = [
-            "save", "saveAs", "open", "new", "find", "sourceMode", "print",
-            "toggleBold", "toggleItalic", "zoomIn", "zoomOut", "resetZoom",
-        ];
-        let entries: Vec<(String, gtk::Entry)> = commands
-            .iter()
-            .map(|command| {
-                let label = gtk::Label::new(Some(command));
-                label.set_halign(gtk::Align::Start);
-                let entry = gtk::Entry::new();
-                entry.set_text(table.accel_for(command).as_deref().unwrap_or(""));
-                entry.set_hexpand(true);
-                (command.to_string(), entry.clone())
-            })
-            .collect();
-        for (row, (command, entry)) in entries.iter().enumerate() {
-            grid.attach(&gtk::Label::new(Some(command)), 0, row as i32, 1, 1);
-            grid.attach(entry, 1, row as i32, 1, 1);
-        }
-        let _ = &entries;
-        dialog.content_area().append(&grid);
-        let status_bar_button = dialog.add_button(&self.tr_text("自定义状态栏…"), gtk::ResponseType::Other(1));
-        status_bar_button.set_halign(gtk::Align::Start);
-        dialog.add_button(&self.tr_text("保存"), gtk::ResponseType::Apply);
-        dialog.add_button(&self.tr_text("关闭"), gtk::ResponseType::Close);
-
-        let this = self.clone();
-        let entries_for_save = entries.iter().map(|(command, entry)| (command.clone(), entry.clone())).collect::<Vec<_>>();
-        dialog.connect_response(move |dialog, response| {
-            if response == gtk::ResponseType::Other(1) {
-                this.show_status_bar_settings_dialog();
-            } else if response == gtk::ResponseType::Apply {
-                let mut settings = this.settings.borrow_mut();
-                settings.shortcuts.clear();
-                let mut table = crate::ui::shortcuts::default_table();
-                let mut conflicts: Vec<String> = Vec::new();
-                for (command, entry) in &entries_for_save {
-                    let accel = entry.text().to_string();
-                    if accel.is_empty() {
-                        continue;
-                    }
-                    if let Err(conflict) = table.bind(command, &accel) {
-                        conflicts.push(this.tr_fmt("快捷键已被「%@」使用", &[&conflict.command]));
-                    }
-                }
-                settings.shortcuts = table.custom_bindings().clone();
-                crate::app::persist_settings(&settings);
-                drop(settings);
-                if conflicts.is_empty() {
-                    this.set_status(&this.tr_text("已保存"));
-                } else {
-                    this.set_status(&this.tr_fmt("部分快捷键未被应用：%@", &[&conflicts.join("; ")]));
-                }
-                dialog.close();
-            } else if response == gtk::ResponseType::Close || response == gtk::ResponseType::DeleteEvent {
-                dialog.close();
-            }
-        });
-        dialog.present();
+        self.set_preferences_page(0);
+        self.show_preferences(0);
     }
 
     /// 「自定义状态栏」对话框:10 项显示开关 + 命令状态显示模式(对齐桌面)。
     /// 确定写回 settings.status_bar 并立即刷新可见性;取消不保存。
     #[allow(deprecated)]
-    fn show_status_bar_settings_dialog(self: &Rc<Self>) {
+    pub fn show_status_bar_settings_dialog(self: &Rc<Self>) {
         let dialog = gtk::Dialog::builder()
             .title(self.tr_text("自定义状态栏"))
             .transient_for(&self.window)
@@ -6740,7 +6898,7 @@ impl AppWindow {
 
     /// 样式与配色(对齐 macOS 主题设置的精简版):选择排版样式与配色方案,确认后保存并重发样式。
     /// Linux 暂不提供导入自定义主题、可选字体安装等 macOS 主题窗口的完整功能。
-    fn show_style_settings_dialog(self: &Rc<Self>) {
+    pub fn show_style_settings_dialog(self: &Rc<Self>) {
         let catalog = crate::export::styles::global();
         let dialog = gtk::Dialog::builder()
             .title(self.tr_text("主题设置…"))
@@ -6858,6 +7016,23 @@ impl AppWindow {
                 self.send_editor_settings(state);
             }
         }
+    }
+
+    /// 供偏好设置保存新文档编码/换行默认值。
+    pub fn new_document_defaults(&self) -> (EncodingDecision, crate::documents::encoding::NewLinePolicy) {
+        let settings = self.settings.borrow();
+        let encoding = ENCODING_CHOICES
+            .iter()
+            .copied()
+            .find(|choice| choice.eq_ignore_ascii_case(&settings.default_encoding))
+            .and_then(EncodingDecision::from_menu_choice)
+            .unwrap_or_else(EncodingDecision::utf8);
+        let newline = if settings.new_line_style == "crlf" {
+            crate::documents::encoding::NewLinePolicy::Crlf
+        } else {
+            crate::documents::encoding::NewLinePolicy::Lf
+        };
+        (encoding, newline)
     }
 }
 

@@ -93,13 +93,14 @@ jobs:
       # 关窗与退出的保存确认(未保存的标签逐个问、一次一个;取消、不保存、保存;中途取消时先答的
       # 「不保存」不算数;未命名文档的问法;退出时窗口一扇一扇关、取消即停)。
       # 编辑器设置下发(首次握手、运行时重发、新标签、语言与源码字体、缩进)。
+      # 五页偏好设置(开关生效、恢复默认、切标签与定时自动保存、语言切换)。
       # state 场景只打印不断言,是取内核载荷的诊断,不在这里跑。
-      - name: Headless probe (document images; context menu lifecycle and loop; command dialogs; image commands; code, footnotes, find; clipboard; drag and drop; read-only mode; save conflicts; encoding changes; external changes; diagram export; main menu enablement and check marks; tab commands; the View menu; restarting the editor; session restore; the tab context menu; the hamburger and menu bar forms of the main menu; the save confirmation when closing a window or quitting; editor settings delivery)
+      - name: Headless probe (document images; context menu lifecycle and loop; command dialogs; image commands; code, footnotes, find; clipboard; drag and drop; read-only mode; save conflicts; encoding changes; external changes; diagram export; main menu enablement and check marks; tab commands; the View menu; restarting the editor; session restore; the tab context menu; the hamburger and menu bar forms of the main menu; the save confirmation when closing a window or quitting; editor settings delivery; the five-page preferences window)
         working-directory: apps/linux
         env:
           WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: '1'
           GDK_BACKEND: x11
         run: |
-          for scenario in images lifecycle menu dialogs insert_image objects clipboard drop readonly save_conflict encoding external_change mermaid_save menu_state tabs view_menu restart_editor session_restore tab_menu menu_bar close_confirm editor_settings; do
+          for scenario in images lifecycle menu dialogs insert_image objects clipboard drop readonly save_conflict encoding external_change mermaid_save menu_state tabs view_menu restart_editor session_restore tab_menu menu_bar close_confirm editor_settings preferences; do
             xvfb-run -a -s "-screen 0 1024x768x24" cargo run --bin probe -- "$scenario"
           done
