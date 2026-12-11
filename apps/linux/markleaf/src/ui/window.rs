@@ -4322,10 +4322,12 @@ impl AppWindow {
 
     fn install_actions(self: &Rc<Self>, app: &adw::Application) {
         // 专用 action(导出、打印、打开文件夹、侧栏)自己挂加速键,其余命令走 win.command::<id>。
-        // 键位取自默认表(叠加用户自定义),fallback 只在表里没有该命令时使用。
+        // 键位取自默认表(叠加用户自定义);表里没有这条命令表示用户清掉了它,不挂键。
         let table_for_actions = crate::app::shortcuts(&self.settings.borrow());
-        let accel_or = |command: &str, fallback: &str| -> String {
-            table_for_actions.accel_for(command).unwrap_or_else(|| fallback.to_string())
+        let set_dedicated_accel = |action: &str, command: &str| {
+            let accel = table_for_actions.accel_for(command);
+            let refs: Vec<&str> = accel.as_deref().into_iter().collect();
+            app.set_accels_for_action(action, &refs);
         };
         // startup 时挂载 WebContext 数据(窗口构造时 context() 需要)。
         // 由 app.rs 保证顺序;此处防御:若缺失,首标签打开会 panic(可观测)。
@@ -4418,14 +4420,14 @@ impl AppWindow {
         let export_action = gio::SimpleAction::new("export", None);
         export_action.connect_activate(move |_, _| export_dialog::show(&this_export));
         self.window.add_action(&export_action);
-        app.set_accels_for_action("win.export", &[accel_or("export", "<Control><Shift>e").as_str()]);
+        set_dedicated_accel("win.export", "export");
 
         // 打印:打印导出 HTML(带打印友好浅色覆盖)。
         let this_print = self.clone();
         let print_action = gio::SimpleAction::new("print", None);
         print_action.connect_activate(move |_, _| export_dialog::print_active(&this_print));
         self.window.add_action(&print_action);
-        app.set_accels_for_action("win.print", &[accel_or("print", "<Control>p").as_str()]);
+        set_dedicated_accel("win.print", "print");
 
         // 打开工作区目录 → 侧栏扫描 + inotify 监视。
         let sidebar_for_folder = self.sidebar.clone();
@@ -4465,8 +4467,8 @@ impl AppWindow {
         *sidebar_watch_holder.borrow_mut() = Some(self.clone());
         let _ = &sidebar_watch_holder;
         self.window.add_action(&open_folder_action);
-        app.set_accels_for_action("win.openFolder", &[accel_or("openFolder", "<Control><Shift>o").as_str()]);
-        app.set_accels_for_action("win.toggleSidebar", &[accel_or("toggleSidebar", "<Control><Alt>z").as_str()]);
+        set_dedicated_accel("win.openFolder", "openFolder");
+        set_dedicated_accel("win.toggleSidebar", "toggleSidebar");
 
         let this = self.clone();
         let new_workspace_file = gio::SimpleAction::new("newWorkspaceMarkdown", None);
@@ -4504,13 +4506,38 @@ impl AppWindow {
             }
             app.set_accels_for_action(&format!("win.command::{command}"), &[accel]);
         }
-        // 关闭窗口:键取自快捷键表(用户改过就按改过的来)。
-        let close_window = table.accel_for("closeWindow").unwrap_or_else(|| "<Control><Shift>w".to_string());
-        app.set_accels_for_action("win.close-window", &[close_window.as_str()]);
+        // 关闭窗口:键取自快捷键表(用户改过或清掉都按表来)。
+        set_dedicated_accel("win.close-window", "closeWindow");
     }
 
     fn apply_shortcuts(self: &Rc<Self>, _app: &adw::Application) {
         // 补充的按键(编辑类)在 M4 打磨;核心集已在 install_actions 注册。
+    }
+
+    /// 快捷键窗口改完键位之后重新挂一遍加速键:所有默认命令逐个设成当前值,
+    /// 清掉的命令设成空表(只改表不重设的话,旧键还会继续生效)。
+    pub fn reapply_shortcuts(self: &Rc<Self>) {
+        let Some(app) = self.window.application().and_then(|app| app.downcast::<adw::Application>().ok()) else { return };
+        let current = crate::app::shortcuts(&self.settings.borrow());
+        let defaults = crate::ui::shortcuts::default_table();
+        for (command, _) in defaults.bindings() {
+            let accels = current.accel_for(command).map(|accel| vec![accel]).unwrap_or_default();
+            let actions = match command {
+                "export" => vec!["win.export".to_string()],
+                "print" => vec!["win.print".to_string()],
+                "openFolder" => vec!["win.openFolder".to_string()],
+                "toggleSidebar" => vec!["win.toggleSidebar".to_string()],
+                "closeWindow" => vec!["win.close-window".to_string()],
+                _ => vec![format!("win.command::{command}")],
+            };
+            for action in actions {
+                let refs: Vec<&str> = accels.iter().map(String::as_str).collect();
+                app.set_accels_for_action(&action, &refs);
+            }
+        }
+        let quit = current.accel_for("quit");
+        let quit_refs: Vec<&str> = quit.as_deref().into_iter().collect();
+        app.set_accels_for_action("app.quit", &quit_refs);
     }
 
     fn active_tab(self: &Rc<Self>) -> Option<Rc<TabState>> {
@@ -6813,6 +6840,7 @@ impl AppWindow {
             "sourceMode" => self.send_command_to_active("toggleSourceMode"),
             "find" => self.show_find_bar(),
             "showPreferences" => self.show_preferences_dialog(),
+            "showShortcuts" => crate::ui::shortcuts_window::show(self.clone()),
             "showStatusBarSettings" => self.show_status_bar_settings_dialog(),
             "newWindow" => self.create_window(),
             "new" => {

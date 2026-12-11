@@ -335,8 +335,9 @@ fn general_page(lang: &str, owner: &Rc<AppWindow>, settings: &AppSettings) -> ad
     storage.add(&tr_action(lang, "打开设置/缓存目录…", || open_directory(&crate::app::storage_dirs().0)));
     page.add(&storage);
 
-    // 快捷键窗口在后续批次接入;先把配置文件入口放在这里。
     let advanced = tr_group(lang, "高级");
+    let owner_for_shortcuts = owner.clone();
+    advanced.add(&tr_action(lang, "快捷键…", move || crate::ui::shortcuts_window::show(owner_for_shortcuts.clone())));
     let owner_for_json = owner.clone();
     advanced.add(&tr_action(lang, "配置 JSON 文件…", move || reveal_file(&crate::app::settings_path(), &owner_for_json)));
     page.add(&advanced);

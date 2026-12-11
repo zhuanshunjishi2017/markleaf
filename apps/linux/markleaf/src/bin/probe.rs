@@ -161,6 +161,9 @@ mod preferences;
 // 查找替换:边输入边查、计数、下一个/上一个、选项、替换一处/全部、只读置灰、收起。
 #[path = "probe/find_replace.rs"]
 mod find_replace;
+// 快捷键窗口:列表、录制、冲突、清除、恢复默认、键位挂回动作。
+#[path = "probe/shortcuts.rs"]
+mod shortcuts;
 
 const DEADLINE_SECONDS: u64 = 120;
 
@@ -200,6 +203,7 @@ fn main() {
         ("editor_settings", editor_settings::run),
         ("preferences", preferences::run),
         ("find_replace", find_replace::run),
+        ("shortcuts", shortcuts::run),
         ("state", state::run),
     ];
     let args: Vec<String> = std::env::args().skip(1).collect();

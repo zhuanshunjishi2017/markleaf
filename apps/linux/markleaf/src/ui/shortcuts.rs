@@ -144,7 +144,174 @@ pub fn default_table() -> ShortcutTable {
             .bind(command, accel)
             .expect("默认表内部无冲突");
     }
+    // bind 会把键位记进自定义表;默认表本身不是「用户覆盖」,清掉后 custom_bindings
+    // 才只包含用户改过的命令(窗口整表写回设置时靠这个)。
+    table.custom.clear();
     table
+}
+
+
+/// 快捷键窗口里列出的命令,顺序与菜单大致一致。
+pub const COMMANDS: &[&str] = &[
+    "new",
+    "newPlainText",
+    "newWindow",
+    "open",
+    "save",
+    "saveAll",
+    "saveAs",
+    "export",
+    "print",
+    "undo",
+    "redo",
+    "cut",
+    "copy",
+    "paste",
+    "find",
+    "pastePlainText",
+    "selectAll",
+    "toggleBold",
+    "toggleItalic",
+    "toggleUnderline",
+    "toggleStrike",
+    "toggleCode",
+    "toggleHighlight",
+    "clearFormat",
+    "formatPainter",
+    "insertLink",
+    "insertMathInline",
+    "insertMathBlock",
+    "insertHorizontalRule",
+    "insertFootnote",
+    "insertTable",
+    "promoteHeading",
+    "demoteHeading",
+    "setParagraph",
+    "setHeading1",
+    "setHeading2",
+    "setHeading3",
+    "setHeading4",
+    "setHeading5",
+    "setHeading6",
+    "toggleBlockquote",
+    "toggleCodeBlock",
+    "formatCodeBlock",
+    "toggleBulletList",
+    "toggleOrderedList",
+    "toggleTaskList",
+    "restoreClosedTab",
+    "tabPrevious",
+    "tabNext",
+    "closeCurrentTab",
+    "closeOtherTabs",
+    "switchToTab1",
+    "switchToTab2",
+    "switchToTab3",
+    "switchToTab4",
+    "switchToTab5",
+    "switchToTab6",
+    "switchToTab7",
+    "switchToTab8",
+    "switchToTab9",
+    "indentListItem",
+    "outdentListItem",
+    "openFolder",
+    "closeFolder",
+    "closeWindow",
+    "quit",
+    "toggleSidebar",
+    "toggleStatusBar",
+    "toggleEditorFocusMode",
+    "toggleTypewriterMode",
+    "sourceMode",
+    "toggleFocusMode",
+    "zoomIn",
+    "zoomOut",
+    "showThemeSettings",
+    "resetZoom",
+];
+
+/// 命令 id → 快捷键窗口里显示的名字(简体原文为键,经 tr 翻译)。
+pub fn command_title(command: &str) -> &'static str {
+    match command {
+        "new" => "新建",
+        "newPlainText" => "新建纯文本",
+        "newWindow" => "新建窗口",
+        "open" => "打开",
+        "save" => "保存",
+        "saveAll" => "保存全部",
+        "saveAs" => "另存为",
+        "export" => "导出",
+        "print" => "打印",
+        "undo" => "撤销",
+        "redo" => "重做",
+        "cut" => "剪切",
+        "copy" => "拷贝",
+        "paste" => "粘贴",
+        "find" => "查找与替换",
+        "pastePlainText" => "粘贴为纯文本",
+        "selectAll" => "全选",
+        "toggleBold" => "加粗",
+        "toggleItalic" => "斜体",
+        "toggleUnderline" => "下划线",
+        "toggleStrike" => "删除线",
+        "toggleCode" => "行内代码",
+        "toggleHighlight" => "高亮",
+        "clearFormat" => "清除格式",
+        "formatPainter" => "格式刷",
+        "insertLink" => "插入超链接",
+        "insertMathInline" => "行内公式",
+        "insertMathBlock" => "块级公式",
+        "insertHorizontalRule" => "水平线",
+        "insertFootnote" => "插入脚注",
+        "insertTable" => "插入表格",
+        "promoteHeading" => "提升标题级别",
+        "demoteHeading" => "降低标题级别",
+        "setParagraph" => "正文",
+        "setHeading1" => "一级标题",
+        "setHeading2" => "二级标题",
+        "setHeading3" => "三级标题",
+        "setHeading4" => "四级标题",
+        "setHeading5" => "五级标题",
+        "setHeading6" => "六级标题",
+        "toggleBlockquote" => "引用",
+        "toggleCodeBlock" => "代码块",
+        "formatCodeBlock" => "格式化代码块",
+        "toggleBulletList" => "无序列表",
+        "toggleOrderedList" => "有序列表",
+        "toggleTaskList" => "任务列表",
+        "restoreClosedTab" => "重新打开关闭的标签",
+        "tabPrevious" => "上一个标签",
+        "tabNext" => "下一个标签",
+        "closeCurrentTab" => "关闭当前标签页",
+        "closeOtherTabs" => "关闭其他标签",
+        "switchToTab1" => "切换到标签 1",
+        "switchToTab2" => "切换到标签 2",
+        "switchToTab3" => "切换到标签 3",
+        "switchToTab4" => "切换到标签 4",
+        "switchToTab5" => "切换到标签 5",
+        "switchToTab6" => "切换到标签 6",
+        "switchToTab7" => "切换到标签 7",
+        "switchToTab8" => "切换到标签 8",
+        "switchToTab9" => "切换到标签 9",
+        "indentListItem" => "增加列表缩进",
+        "outdentListItem" => "减少列表缩进",
+        "openFolder" => "打开文件夹",
+        "closeFolder" => "关闭文件夹",
+        "closeWindow" => "关闭窗口",
+        "quit" => "退出 MarkLeaf",
+        "toggleSidebar" => "显示侧栏",
+        "toggleStatusBar" => "显示状态栏",
+        "toggleEditorFocusMode" => "段落专注模式",
+        "toggleTypewriterMode" => "打字机模式",
+        "sourceMode" => "源码模式",
+        "toggleFocusMode" => "最简模式",
+        "zoomIn" => "放大",
+        "zoomOut" => "缩小",
+        "showThemeSettings" => "主题设置…",
+        "resetZoom" => "重置为100%",
+        _ => "",
+    }
 }
 
 #[derive(Debug, Default, Clone)]
@@ -172,10 +339,12 @@ impl ShortcutTable {
         &self.custom
     }
 
-    /// 应用设置里的自定义映射(在默认表之上)。
+    /// 应用设置里的自定义映射(在默认表之上)。空串表示用户清掉了这个快捷键。
     pub fn apply_custom(&mut self, custom: &std::collections::HashMap<String, String>) {
         for (command, accel) in custom {
-            if self.bind(command, accel).is_err() {
+            if accel.is_empty() {
+                self.clear_accel(command);
+            } else if self.bind(command, accel).is_err() {
                 eprintln!("[shortcuts] 跳过冲突的自定义键位 {command}={accel}");
             }
         }
@@ -209,13 +378,30 @@ impl ShortcutTable {
 
     pub fn clear_accel(&mut self, command: &str) {
         self.bindings.retain(|(id, _)| id != command);
-        self.custom.remove(command);
+        // 空串留在自定义表里:设置持久化时才能把「清掉」这件事带回去。
+        self.custom.insert(command.to_string(), String::new());
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_default_shortcut_has_a_display_title() {
+        let table = default_table();
+        for (command, _) in table.bindings() {
+            assert!(!command_title(command).is_empty(), "{command} 没有快捷键标题");
+            assert!(COMMANDS.contains(&command), "{command} 不在快捷键窗口的命令表里");
+        }
+        // 标题不重名,窗口里才认得出是哪条命令。
+        let mut titles: Vec<&str> = COMMANDS.iter().map(|command| command_title(command)).collect();
+        assert!(titles.iter().all(|title| !title.is_empty()));
+        let count = titles.len();
+        titles.sort_unstable();
+        titles.dedup();
+        assert_eq!(titles.len(), count, "快捷键标题有重复");
+    }
 
     #[test]
     fn the_default_table_has_no_internal_conflict() {
@@ -287,5 +473,41 @@ mod tests {
         let mut table = ShortcutTable::default();
         assert!(table.bind("a", "<Shift><Control>s").is_ok());
         assert_eq!(table.bind("b", "<Control><Shift>s").unwrap_err().command, "a");
+    }
+
+    #[test]
+    fn every_display_title_belongs_to_a_default_binding() {
+        // 窗口按 COMMANDS 逐行列出,实际加速键按默认表重挂;两张表必须一一对应,
+        // 否则窗口里会出现一个永远录不上的行。
+        let table = default_table();
+        for command in COMMANDS {
+            assert!(table.accel_for(command).is_some(), "{command} 不在默认快捷键表里");
+        }
+        assert_eq!(COMMANDS.len(), table.bindings().count(), "命令表与默认表的条数不一致");
+    }
+
+    #[test]
+    fn clearing_a_shortcut_keeps_the_override() {
+        // 「清掉」要作为空串留在自定义表里:窗口把 custom_bindings 整张写回设置时,
+        // 别的命令的新键位不能顺手把这个清掉恢复成默认。
+        let mut table = default_table();
+        table.clear_accel("save");
+        assert_eq!(table.accel_for("save"), None);
+        assert_eq!(table.custom_bindings().get("save").map(String::as_str), Some(""));
+        // 再应用一次设置里的空串,仍然是清掉的状态。
+        table.apply_custom(&table.custom_bindings().clone());
+        assert_eq!(table.accel_for("save"), None);
+    }
+
+    #[test]
+    fn apply_custom_overrides_and_clears_defaults() {
+        let mut settings = crate::data::settings::AppSettings::default();
+        settings.shortcuts.insert("save".to_string(), "<Control><Alt>e".to_string());
+        settings.shortcuts.insert("copy".to_string(), String::new());
+        let table = crate::app::shortcuts(&settings);
+        assert_eq!(table.accel_for("save").as_deref(), Some("<Control><Alt>e"));
+        assert_eq!(table.accel_for("copy"), None);
+        // 没被自定义的命令保持默认。
+        assert_eq!(table.accel_for("paste").as_deref(), Some("<Control>v"));
     }
 }
