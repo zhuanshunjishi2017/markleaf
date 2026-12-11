@@ -1299,7 +1299,7 @@ impl AppWindow {
         }
         self.close_snapshots.set(0);
         if let Some(archive) = self.session_archive.borrow().clone() {
-            archive.record(self.session_record());
+            self.archive_window(&archive);
             self.windows.borrow_mut().retain(|other| !Rc::ptr_eq(other, self));
         }
         self.closing.set(true);
@@ -1823,6 +1823,15 @@ impl AppWindow {
         });
     }
 
+    pub(crate) fn archive_window(self: &Rc<Self>, archive: &crate::data::session::SessionArchive) {
+        use crate::data::help_documents::{changelog_only_window, versioned_copies_root};
+
+        let record = self.session_record();
+        if !changelog_only_window(&record, &versioned_copies_root().join("changelog")) {
+            archive.record(record);
+        }
+    }
+
     /// 窗口的会话记录(退出时写进会话清单,下次启动据此恢复):几何、工作区、
     /// 每个标签的状态与阅读位置、已关闭的标签。
     pub fn session_record(self: &Rc<Self>) -> crate::data::session::SessionWindow {
@@ -1964,6 +1973,86 @@ impl AppWindow {
                 }
             }
         });
+    }
+
+    /// 内置文档通过状态目录中的副本打开,会话可恢复,练习也能正常保存。
+    fn open_help_document(
+        self: &Rc<Self>,
+        document: crate::data::help_documents::HelpDocument,
+        new_window: bool,
+    ) -> bool {
+        let relative = document.relative_path(&self.lang());
+        let copies = if document.read_only() {
+            crate::data::help_documents::versioned_copies_root()
+        } else {
+            crate::data::help_documents::copies_root()
+        };
+        let path = copies.join(&relative);
+        // 先在所有窗口中查找,避免再次打开时污染正在编辑的练习副本。
+        for window in self.windows.borrow().iter() {
+            let tab = window.tab_states.borrow().iter().find(|state| {
+                state.document.borrow().path.as_deref() == Some(path.as_path())
+            }).cloned();
+            if let Some(tab) = tab {
+                window.tabs.borrow().set_selected_page(&tab.page);
+                window.present();
+                return true;
+            }
+        }
+
+        let source = crate::app::editor_resources_root().with_file_name("help").join(relative);
+        let load = || -> Result<DocumentSnapshot, WriteError> {
+            if document.read_only() || !path.is_file() {
+                let bytes = std::fs::read(&source).map_err(WriteError::Io)?;
+                std::fs::create_dir_all(path.parent().expect("help document has a parent"))
+                    .map_err(WriteError::Io)?;
+                write_document_as(&path, &bytes)?;
+            }
+            read_document(&path).map_err(WriteError::Io)
+        };
+        let snapshot = match load() {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                log::warn!("[help] could not open {}: {error}", source.display());
+                self.set_status(&self.tr_text(document.error_key()));
+                return false;
+            }
+        };
+        let window = if new_window {
+            let Some(window) = self.create_window() else { return false; };
+            window
+        } else {
+            self.clone()
+        };
+        let page = if document.read_only() {
+            window.create_read_only_tab_with_snapshot(path, snapshot)
+        } else {
+            window.create_tab_with_snapshot(path, snapshot, None)
+        };
+        window.tabs.borrow().set_selected_page(&page);
+        true
+    }
+
+    pub(crate) fn present_startup_changelog(self: &Rc<Self>, settings_existed: bool) {
+        use crate::data::help_documents::{changelog_on_launch, version_order, HelpDocument};
+
+        let current = env!("CARGO_PKG_VERSION");
+        let previous = self.settings.borrow().last_changelog_shown_version.clone();
+        if previous.as_deref().and_then(|last| version_order(current, last))
+            .is_some_and(|order| order.is_le())
+        {
+            return;
+        }
+        // Open in its own window so asynchronous session restore and external
+        // file opens can finish with their original active tab.
+        if changelog_on_launch(current, previous.as_deref(), settings_existed)
+            && !self.open_help_document(HelpDocument::Changelog, true)
+        {
+            return;
+        }
+        let mut settings = self.settings.borrow_mut();
+        settings.last_changelog_shown_version = Some(current.into());
+        crate::app::persist_settings(&settings);
     }
 
     /// 以恢复内容打开:文件存在则以恢复 markdown 载入并置脏(保留快照至下次保存)。
@@ -6285,8 +6374,7 @@ impl AppWindow {
         dialog.open(Some(&self.window), None::<&gio::Cancellable>, move |result| {
             if let Ok(file) = result {
                 if let Some(path) = file.path() {
-                    this.create_window();
-                    if let Some(window) = this.windows.borrow().last().cloned() {
+                    if let Some(window) = this.create_window() {
                         window.open_document_in_tab(&path);
                     }
                 }
@@ -6828,6 +6916,14 @@ impl AppWindow {
             "print" => export_dialog::print_active(self),
             "toggleReadOnlyMode" => self.toggle_read_only_mode(),
             "showAbout" => self.show_about_dialog(),
+            "openWelcome" => {
+                self.open_help_document(crate::data::help_documents::HelpDocument::Welcome, true);
+            }
+            "openChangelog" => {
+                self.open_help_document(crate::data::help_documents::HelpDocument::Changelog, false);
+            }
+            "learnMarkdown" => open_uri("https://markdown.com.cn/basic-syntax/index.html"),
+            "openHelp" => open_uri("https://github.com/zhuanshunjishi2017/markleaf/blob/main/README.md"),
             "openLink" => {
                 // 右键菜单"打开链接":链接地址取自最近 commandState 缓存。
                 let href = self
@@ -6842,7 +6938,7 @@ impl AppWindow {
             "showPreferences" => self.show_preferences_dialog(),
             "showShortcuts" => crate::ui::shortcuts_window::show(self.clone()),
             "showStatusBarSettings" => self.show_status_bar_settings_dialog(),
-            "newWindow" => self.create_window(),
+            "newWindow" => { self.create_window(); }
             "new" => {
                 self.create_tab_blank();
             }
@@ -6944,6 +7040,10 @@ impl AppWindow {
             }
             // Linux 首发未映射的宿主命令:显式提示,不静默。
             other => {
+                if let Some(sample) = crate::data::help_documents::sample(other) {
+                    self.open_help_document(crate::data::help_documents::HelpDocument::Sample(sample), false);
+                    return;
+                }
                 log::warn!("[command] 宿主命令 {other} 尚未映射");
                 self.set_status(&self.tr_fmt("此功能在 Linux 版尚未支持：%@", &[&other]));
             }
@@ -6951,16 +7051,15 @@ impl AppWindow {
     }
 
     /// 新窗口:复用本窗口的 app/context/settings,注册进窗口表。
-    fn create_window(self: &Rc<Self>) {
-        let Some(app) = self.window.application().and_then(|a| a.downcast::<adw::Application>().ok()) else {
-            return;
-        };
+    fn create_window(self: &Rc<Self>) -> Option<Rc<Self>> {
+        let app = self.window.application()?.downcast::<adw::Application>().ok()?;
         let window = AppWindow::new(&app, &self.context, self.settings.clone(), self.windows.clone());
         if let Some(archive) = self.session_archive.borrow().clone() {
             window.set_session_archive(archive);
         }
         window.present();
-        self.windows.borrow_mut().push(window);
+        self.windows.borrow_mut().push(window.clone());
+        Some(window)
     }
 
     /// 空白新标签(未命名文档)。

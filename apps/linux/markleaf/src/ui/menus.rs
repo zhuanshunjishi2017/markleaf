@@ -334,7 +334,18 @@ pub fn main_menu_model(
 
     // ---- 帮助 ----
     let help = gio::Menu::new();
-    help.append(Some(&label(lang, "关于 MarkLeaf")), Some("win.showAbout"));
+    command_item(&help, lang, "欢迎", "openWelcome", accel);
+    let samples = gio::Menu::new();
+    for (title, sample) in crate::data::help_documents::SAMPLES {
+        command_item(&samples, lang, title, sample.command, accel);
+    }
+    help.append_submenu(Some(&label(lang, "示例文档")), &samples);
+    let help_links = section(&help);
+    command_item(&help_links, lang, "快捷键", "showShortcuts", accel);
+    command_item(&help_links, lang, "更新内容", "openChangelog", accel);
+    command_item(&help_links, lang, "学习 Markdown…", "learnMarkdown", accel);
+    command_item(&help_links, lang, "在线帮助", "openHelp", accel);
+    section(&help).append(Some(&label(lang, "关于 MarkLeaf")), Some("win.showAbout"));
     menu.append_submenu(Some(&label(lang, "帮助")), &help);
 
     menu
@@ -446,6 +457,26 @@ mod tests {
         let menu = main_menu_model(lang, &[], &[], false, &|_| None);
         entries(menu.upcast_ref::<gio::MenuModel>(), "", &mut out);
         out
+    }
+
+    #[test]
+    fn help_offers_starting_documents_and_desktop_sample_order() {
+        let entries = main_entries("zh-Hans");
+        let samples: Vec<_> = entries.iter()
+            .filter(|(path, _)| path.starts_with("帮助 › 示例文档 › "))
+            .map(|(_, action)| action.as_str())
+            .collect();
+        assert_eq!(samples, [
+            "win.menu-openSampleMarkdownBasics", "win.menu-openSampleListsAndTasks",
+            "win.menu-openSampleTables", "win.menu-openSampleImages",
+            "win.menu-openSampleFootnotesAndLinks", "win.menu-openSampleAlert",
+            "win.menu-openSampleCodeBlocks", "win.menu-openSampleMathFormulas",
+            "win.menu-openSampleMermaidDiagrams", "win.menu-openSampleYamlBasic",
+            "win.menu-openSampleYamlAdvanced", "win.menu-openSampleTypography",
+        ]);
+        for title in ["欢迎", "快捷键", "更新内容", "学习 Markdown…", "在线帮助", "关于 MarkLeaf"] {
+            assert!(entries.iter().any(|(path, _)| path == &format!("帮助 › {title}")), "{title}");
+        }
     }
 
     #[test]

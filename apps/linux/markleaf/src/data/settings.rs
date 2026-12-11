@@ -149,6 +149,7 @@ pub struct AppSettings {
     pub image_default_directory: String,
     /// 启动时打开什么(对齐 macOS startupAction;默认恢复完整会话)。
     pub startup_action: crate::data::session::StartupAction,
+    pub last_changelog_shown_version: Option<String>,
     /// 上次打开的工作区与文件(对齐 macOS lastFolder / lastFile):启动选项据此决定打开什么。
     pub last_folder: Option<String>,
     pub last_file: Option<String>,
@@ -334,6 +335,7 @@ impl Default for AppSettings {
             clipboard_image_handling: "copyToAssets".into(),
             image_default_directory: String::new(),
             startup_action: crate::data::session::StartupAction::RestoreSession,
+            last_changelog_shown_version: None,
             last_folder: None,
             last_file: None,
             menu_bar_visible: false,

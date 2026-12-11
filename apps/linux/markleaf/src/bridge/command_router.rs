@@ -55,7 +55,7 @@ const HOST_COMMANDS: &[&str] = &[
     // 应用/设置/资源
     "showPreferences", "showAbout", "showThemeSettings", "showShortcuts",
     "checkForUpdates", "installOptionalFonts", "importTheme", "revealThemeFolder",
-    "openWelcome", "openHelp", "openChangelog", "openSampleAlert",
+    "openWelcome", "openHelp", "openChangelog", "learnMarkdown",
     "recoverUnsavedFiles", "restartEditor", "shareActiveTab",
     "goToFootnoteDefinition", "deleteFootnoteReference", "openLink", "editLink",
 ];
@@ -63,7 +63,8 @@ const HOST_COMMANDS: &[&str] = &[
 pub fn route(command_id: &str) -> CommandRoute {
     match HOST_COMMANDS.iter().find(|candidate| **candidate == command_id) {
         Some(&host_id) => CommandRoute::Host(host_id),
-        None => CommandRoute::Passthrough,
+        None => crate::data::help_documents::sample(command_id)
+            .map_or(CommandRoute::Passthrough, |sample| CommandRoute::Host(sample.command)),
     }
 }
 

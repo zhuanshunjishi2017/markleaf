@@ -4,7 +4,7 @@
 # 前置:宿主已跑 prepare_resources.sh 与 cargo build --release。
 set -euo pipefail
 
-REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
 ARCH="${ARCH:-x86_64}"
 OUT="${1:-$REPO_DIR/artifacts/linux}"
 APPDIR="$OUT/AppDir"
@@ -18,6 +18,7 @@ install -m644 "$REPO_DIR/apps/linux/markleaf/data/com.markleaf.MarkLeaf.appdata.
 cp -R "$REPO_DIR/apps/linux/markleaf/resources/editor" "$APPDIR/usr/share/markleaf/editor"
 # 共享样式目录(base.css / 排版样式 / 配色主题;编辑器与导出共用)
 cp -R "$REPO_DIR/apps/linux/markleaf/resources/styles" "$APPDIR/usr/share/markleaf/styles"
+cp -R "$REPO_DIR/apps/linux/markleaf/resources/help" "$APPDIR/usr/share/markleaf/help"
 install -m644 "$REPO_DIR/apps/linux/markleaf/data/com.markleaf.MarkLeaf.desktop" "$APPDIR/"
 
 echo "[appimage] 运行 linuxdeploy 捆绑运行时(需在 Linux 容器内执行):"

@@ -45,18 +45,6 @@ const EMPTY_WINDOW_APP_COMMANDS: &[&str] = &[
     "checkForUpdates",
     "openHelp",
     "learnMarkdown",
-    "openSampleAlert",
-    "openSampleYamlBasic",
-    "openSampleYamlAdvanced",
-    "openSampleMarkdownBasics",
-    "openSampleListsAndTasks",
-    "openSampleTables",
-    "openSampleCodeBlocks",
-    "openSampleMathFormulas",
-    "openSampleMermaidDiagrams",
-    "openSampleFootnotesAndLinks",
-    "openSampleImages",
-    "openSampleTypography",
     "toggleFollowSystemTheme",
     "toggleCodeHighlight",
     "showThemeSettings",
@@ -93,7 +81,7 @@ pub fn is_empty_window_command_enabled(command: &str, has_workspace: bool, has_c
     match command {
         "closeFolder" => has_workspace,
         "restoreClosedTab" | "tabManagementParent" => has_closed_tabs,
-        _ => EMPTY_WINDOW_APP_COMMANDS.contains(&command) || EMPTY_WINDOW_WINDOW_COMMANDS.contains(&command),
+        _ => EMPTY_WINDOW_APP_COMMANDS.contains(&command) || crate::data::help_documents::sample(command).is_some() || EMPTY_WINDOW_WINDOW_COMMANDS.contains(&command),
     }
 }
 

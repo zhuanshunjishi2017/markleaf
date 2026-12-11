@@ -75,6 +75,7 @@ pub fn run() -> glib::ExitCode {
     let windows: Rc<RefCell<Vec<Rc<AppWindow>>>> = Rc::new(RefCell::new(Vec::new()));
     // 会话存档:窗口关闭时各交一份记录,退出时写成清单(见 SessionArchive)。
     let archive = Rc::new(SessionArchive::new());
+    let launch_settings = Rc::new(std::cell::Cell::new(None));
     // 「退出」正进行到哪一扇窗口(见 quit)。
     let quitting = Rc::new(Quitting::default());
 
@@ -82,9 +83,12 @@ pub fn run() -> glib::ExitCode {
         let settings = settings.clone();
         let context = context.clone();
         let app_for_startup = app.clone();
+        let launch_settings = launch_settings.clone();
         app.connect_startup(move |_app| {
             gtk::Window::set_default_icon_name("markleaf");
-            *settings.borrow_mut() = load_settings(&settings_path());
+            let path = settings_path();
+            launch_settings.set(Some(path.is_file()));
+            *settings.borrow_mut() = load_settings(&path);
             // 退出键在设置加载之后再绑:启动前 settings 还是空的,用户自定义的 quit 键会被漏掉。
             let quit_key = crate::app::shortcuts(&settings.borrow()).accel_for("quit").unwrap_or_else(|| "<Control>q".to_string());
             app_for_startup.set_accels_for_action("app.quit", &[quit_key.as_str()]);
@@ -111,6 +115,7 @@ pub fn run() -> glib::ExitCode {
         let context = context.clone();
         let windows_activate = windows.clone();
         let archive_activate = archive.clone();
+        let launch_settings = launch_settings.clone();
         let startup_recovery_done = std::cell::Cell::new(false);
         app.connect_activate(move |app| {
             let Some(context) = context.borrow().clone() else {
@@ -154,6 +159,10 @@ pub fn run() -> glib::ExitCode {
                     window.restore_maximized_if_needed();
                 }
             }
+            let startup_window = windows_activate.borrow().last().cloned();
+            if let (Some(settings_existed), Some(window)) = (launch_settings.take(), startup_window) {
+                window.present_startup_changelog(settings_existed);
+            }
             // 启动恢复:有上次遗留的快照则弹恢复对话框(对齐 macOS:与是否有会话
             // 清单无关)。每个进程只提示一次,应用再次被激活时不重复弹出。
             if !startup_recovery_done.replace(true) {
@@ -179,6 +188,7 @@ pub fn run() -> glib::ExitCode {
         let context = context.clone();
         let windows_open = windows.clone();
         let archive_open = archive.clone();
+        let launch_settings = launch_settings.clone();
         app.connect_open(move |app, files, _hint| {
             let Some(context) = context.borrow().clone() else {
                 return;
@@ -199,7 +209,10 @@ pub fn run() -> glib::ExitCode {
                         window.open_document_in_tab(&path);
                     }
                     window.present();
-                    windows_open.borrow_mut().push(window);
+                    windows_open.borrow_mut().push(window.clone());
+                    if let Some(settings_existed) = launch_settings.take() {
+                        window.present_startup_changelog(settings_existed);
+                    }
                 }
             }
         });
@@ -293,7 +306,7 @@ pub fn save_sessions(
     settings: &RefCell<AppSettings>,
 ) {
     for window in windows.borrow().iter() {
-        archive.record(window.session_record());
+        window.archive_window(archive);
     }
     let manifest = archive.manifest();
     // 「上次打开的是什么」从要写下去的清单里推:先关掉的窗口已经不在窗口表里,

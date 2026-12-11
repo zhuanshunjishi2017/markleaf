@@ -45,6 +45,13 @@ mkdir -p "$RESOURCES_STYLES"
 cp -R "$REPO_DIR/packages/styles/." "$RESOURCES_STYLES/"
 echo "[prepare] 样式目录: $(find "$RESOURCES_STYLES" -name '*.css' | wc -l) 个 css"
 
+# 内置帮助文档放在独立目录,两种安装包沿用同样的布局。
+RESOURCES_HELP="$ROOT_DIR/markleaf/resources/help"
+mkdir -p "$RESOURCES_HELP"/{welcome,changelog,samples}
+cp "$ROOT_DIR"/Welcome/*.md "$RESOURCES_HELP/welcome/"
+cp "$ROOT_DIR"/Changelog/*.md "$RESOURCES_HELP/changelog/"
+cp "$REPO_DIR"/apps/macos/Samples/*.md "$RESOURCES_HELP/samples/"
+
 # 注入 Linux 桥(shim 模板由仓库检出,便于评审与测试)
 cp "$ROOT_DIR/markleaf/resources/native-shim.js" "$RESOURCES_EDITOR/native-shim.js"
 if ! grep -q 'native-shim.js' "$RESOURCES_EDITOR/index.html"; then
