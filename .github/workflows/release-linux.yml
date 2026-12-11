@@ -11,6 +11,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-node@v4
         with:
@@ -42,7 +44,7 @@ jobs:
 
       - name: Release build
         working-directory: apps/linux
-        run: cargo build --release --bin markleaf
+        run: MARKLEAF_BUILD_NUMBER="$(git rev-list --count HEAD)" cargo build --release --bin markleaf
 
       - name: Smoke (render diagnostic on installed layout)
         working-directory: apps/linux

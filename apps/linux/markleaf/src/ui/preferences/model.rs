@@ -87,6 +87,7 @@ pub fn restore_page_defaults(settings: &mut AppSettings, page: PreferencesPage) 
         }
         PreferencesPage::General => {
             settings.display_language = defaults.display_language;
+            settings.auto_check_for_updates = defaults.auto_check_for_updates;
         }
         PreferencesPage::Images => {
             settings.clipboard_image_handling = defaults.clipboard_image_handling;
@@ -214,6 +215,8 @@ mod tests {
             source_indent_width: 8,
             menu_bar_visible: true,
             display_language: "ja-JP".into(),
+            auto_check_for_updates: false,
+            skipped_update_version: Some("1.7.9".into()),
             file_image_handling: "referenceOriginal".into(),
             ..AppSettings::default()
         };
@@ -227,6 +230,8 @@ mod tests {
         assert!(!settings.menu_bar_visible);
         restore_page_defaults(&mut settings, PreferencesPage::General);
         assert_eq!(settings.display_language, "");
+        assert!(settings.auto_check_for_updates);
+        assert_eq!(settings.skipped_update_version.as_deref(), Some("1.7.9"));
         restore_page_defaults(&mut settings, PreferencesPage::Images);
         assert_eq!(settings.file_image_handling, "copyToAssets");
     }

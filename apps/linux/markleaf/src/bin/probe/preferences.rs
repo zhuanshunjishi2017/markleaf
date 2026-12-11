@@ -533,6 +533,15 @@ fn language_switch(session: &Rc<Session>, context: Rc<Context>) {
     wait_for(session, "偏好窗口", 60, || preferences_window().is_some(), move |session| {
         let window = preferences_window().expect("偏好窗口");
         window.set_visible_page_name("general");
+        let Some(update) = find_switch(&window, "自动检查更新") else {
+            session.fail("通用页里找不到「自动检查更新」");
+            return;
+        };
+        expect!(session, update.is_active(), "自动检查更新默认打开");
+        expect!(session, find_action(&window, "检查更新…").is_some(), "通用页应提供手动检查");
+        update.set_active(false);
+        expect!(session, !markleaf::data::settings::load_settings(&context.settings_path).auto_check_for_updates,
+            "关闭自动更新检查后应立即保存");
         let Some(combo) = find_combo(&window, "显示语言") else {
             session.fail("通用页里找不到「显示语言」");
             return;

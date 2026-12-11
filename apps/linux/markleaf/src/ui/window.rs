@@ -1571,6 +1571,13 @@ impl AppWindow {
         &self.window
     }
 
+    pub(super) fn update_dialog_parent(&self) -> gtk::Window {
+        self.preferences_window.borrow().as_ref().and_then(glib::WeakRef::upgrade)
+            .filter(gtk::prelude::WidgetExt::is_visible)
+            .map(gtk::prelude::Cast::upcast)
+            .unwrap_or_else(|| self.window.clone().upcast())
+    }
+
     /// 界面语言(对话框文案查表用)。
     pub(crate) fn language(&self) -> String {
         self.lang.borrow().clone()
@@ -6922,6 +6929,7 @@ impl AppWindow {
             "openChangelog" => {
                 self.open_help_document(crate::data::help_documents::HelpDocument::Changelog, false);
             }
+            "checkForUpdates" => super::updates::check(self, true),
             "installOptionalFonts" => super::optional_fonts::show(self, self.gtk_window(), || {}),
             "learnMarkdown" => open_uri("https://markdown.com.cn/basic-syntax/index.html"),
             "openHelp" => open_uri("https://github.com/zhuanshunjishi2017/markleaf/blob/main/README.md"),

@@ -6,6 +6,15 @@
 
 /// Linux 专有词条。
 pub const ENTRIES: &[(&str, &str, &str, &str)] = &[
+    ("GitHub 暂时限制了更新请求，请稍后重试。", "GitHub 暫時限制了更新請求，請稍後重試。", "GitHub is temporarily limiting update requests. Try again later.", "GitHub がアップデートの確認を一時的に制限しています。後でもう一度お試しください。"),
+    ("软件更新", "軟體更新", "Software Update", "ソフトウェアアップデート"),
+    ("当前版本 %@", "目前版本 %@", "Current version %@", "現在のバージョン %@"),
+    ("当前构建或 GitHub Release 缺少构建号，无法确认同版本更新。", "目前建置或 GitHub Release 缺少建置編號，無法確認同版本更新。", "The current build or GitHub release has no build number. Updates within this version cannot be verified.", "現在のビルドまたは GitHub リリースにビルド番号がないため、同じバージョンの更新を確認できません。"),
+    ("更新文件校验失败。", "更新檔案驗證失敗。", "The update file failed verification.", "アップデートファイルの検証に失敗しました。"),
+    ("更新已下载", "更新已下載", "Update Downloaded", "アップデートをダウンロードしました"),
+    ("退出并打开 AppImage", "結束並開啟 AppImage", "Quit and Open AppImage", "終了して AppImage を開く"),
+    ("打开下载目录", "開啟下載資料夾", "Open Downloads Folder", "ダウンロードフォルダを開く"),
+    ("无法打开链接", "無法開啟連結", "Unable to open the link", "リンクを開けません"),
     ("已安装", "已安裝", "Installed", "インストール済み"),
     ("字体操作正在进行，请稍后重试。", "字型作業正在進行，請稍後重試。", "A font operation is in progress. Try again later.", "フォントを処理中です。後でもう一度お試しください。"),
     ("字体包校验失败，未安装任何字体。", "字型套件驗證失敗，未安裝任何字型。", "Font pack verification failed. No fonts were installed.", "フォントパックの検証に失敗しました。フォントはインストールされていません。"),

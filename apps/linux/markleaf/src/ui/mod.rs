@@ -19,4 +19,5 @@ pub mod shortcuts_window;
 pub mod tab_menu;
 pub mod theme_settings;
 pub mod topmost;
+pub(crate) mod updates;
 pub mod window;

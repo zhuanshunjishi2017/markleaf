@@ -331,6 +331,24 @@ fn general_page(lang: &str, owner: &Rc<AppWindow>, settings: &AppSettings) -> ad
     ));
     page.add(&display);
 
+    let updates = tr_group(lang, "软件更新");
+    let flatpak = crate::data::updates::is_flatpak();
+    if !flatpak {
+        let owner = owner.clone();
+        updates.add(&tr_switch(lang, "自动检查更新", settings.auto_check_for_updates, move |on| {
+            owner.settings().borrow_mut().auto_check_for_updates = on;
+            commit(&owner);
+        }));
+    }
+    let owner_for_updates = owner.clone();
+    let check = move || crate::ui::updates::check(&owner_for_updates, true);
+    if flatpak {
+        updates.add(&tr_action(lang, "前往 GitHub Releases", check));
+    } else {
+        updates.add(&tr_action(lang, "检查更新…", check));
+    }
+    page.add(&updates);
+
     let storage = tr_group(lang, "储存管理");
     storage.add(&tr_action(lang, "打开设置/缓存目录…", || open_directory(&crate::app::storage_dirs().0)));
     page.add(&storage);

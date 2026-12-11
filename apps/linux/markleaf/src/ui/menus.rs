@@ -346,6 +346,7 @@ pub fn main_menu_model(
     command_item(&help_links, lang, "学习 Markdown…", "learnMarkdown", accel);
     command_item(&help_links, lang, "在线帮助", "openHelp", accel);
     command_item(&help_links, lang, "安装可选字体…", "installOptionalFonts", accel);
+    command_item(&help_links, lang, "检查更新…", "checkForUpdates", accel);
     section(&help).append(Some(&label(lang, "关于 MarkLeaf")), Some("win.showAbout"));
     menu.append_submenu(Some(&label(lang, "帮助")), &help);
 
@@ -475,7 +476,7 @@ mod tests {
             "win.menu-openSampleMermaidDiagrams", "win.menu-openSampleYamlBasic",
             "win.menu-openSampleYamlAdvanced", "win.menu-openSampleTypography",
         ]);
-        for title in ["欢迎", "快捷键", "更新内容", "学习 Markdown…", "在线帮助", "安装可选字体…", "关于 MarkLeaf"] {
+        for title in ["欢迎", "快捷键", "更新内容", "学习 Markdown…", "在线帮助", "安装可选字体…", "检查更新…", "关于 MarkLeaf"] {
             assert!(entries.iter().any(|(path, _)| path == &format!("帮助 › {title}")), "{title}");
         }
     }

@@ -19,6 +19,8 @@ fn defaults_match_desktop_shape() {
     assert_eq!(settings.zoom_percent, 100);
     assert_eq!(settings.source_indent_width, 2);
     assert!(settings.record_recent_files);
+    assert!(settings.auto_check_for_updates);
+    assert_eq!(settings.skipped_update_version, None);
     assert!(settings.shortcuts.is_empty());
     assert!(settings.recent_files.is_empty());
     // 图片设置与 macOS 的默认值一致:拷到 assets、相对路径、./ 前缀。
@@ -81,6 +83,8 @@ fn clipboard_image_settings_use_the_macos_keys() {
 fn round_trip_preserves_values() {
     let path = temp_path("roundtrip");
     let mut settings = AppSettings { markdown_style: "latex".into(), color_theme: "nord".into(), zoom_percent: 150, ..AppSettings::default() };
+    settings.auto_check_for_updates = false;
+    settings.skipped_update_version = Some("1.7.9".into());
     settings.shortcuts.insert("save".into(), "<Control>s".into());
     settings.recent_files.push(RecentEntry {
         path: "/home/u/notes/a.md".into(),
@@ -92,6 +96,8 @@ fn round_trip_preserves_values() {
     assert_eq!(loaded.markdown_style, "latex");
     assert_eq!(loaded.color_theme, "nord");
     assert_eq!(loaded.zoom_percent, 150);
+    assert!(!loaded.auto_check_for_updates);
+    assert_eq!(loaded.skipped_update_version.as_deref(), Some("1.7.9"));
     assert_eq!(loaded.shortcuts.get("save").map(String::as_str), Some("<Control>s"));
     assert_eq!(loaded.recent_files.len(), 1);
 }

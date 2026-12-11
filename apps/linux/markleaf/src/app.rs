@@ -15,6 +15,18 @@ use crate::ui::window::AppWindow;
 
 pub const APP_ID: &str = "com.markleaf.MarkLeaf";
 
+thread_local! {
+    // Only the in-process update dialog sets this. The public quit action accepts no file path.
+    static REQUESTED_UPDATE: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn open_update_after_quit(window: &AppWindow, path: PathBuf) {
+    if let Some(action) = window.gtk_window().application().and_then(|app| app.lookup_action("quit")) {
+        REQUESTED_UPDATE.with(|pending| pending.replace(Some(path)));
+        action.activate(None);
+    }
+}
+
 /// XDG 目录:(配置目录, 状态目录);变量缺失回退 ~/.config 与 ~/.local/state。
 pub fn storage_dirs() -> (PathBuf, PathBuf) {
     let config = std::env::var("XDG_CONFIG_HOME")
@@ -78,6 +90,7 @@ pub fn run() -> glib::ExitCode {
     let launch_settings = Rc::new(std::cell::Cell::new(None));
     // 「退出」正进行到哪一扇窗口(见 quit)。
     let quitting = Rc::new(Quitting::default());
+    let launch_update = Rc::new(RefCell::new(None));
 
     {
         let settings = settings.clone();
@@ -162,6 +175,7 @@ pub fn run() -> glib::ExitCode {
             let startup_window = windows_activate.borrow().last().cloned();
             if let (Some(settings_existed), Some(window)) = (launch_settings.take(), startup_window) {
                 window.present_startup_changelog(settings_existed);
+                crate::ui::updates::check_on_launch(&window);
             }
             // 启动恢复:有上次遗留的快照则弹恢复对话框(对齐 macOS:与是否有会话
             // 清单无关)。每个进程只提示一次,应用再次被激活时不重复弹出。
@@ -212,6 +226,7 @@ pub fn run() -> glib::ExitCode {
                     windows_open.borrow_mut().push(window.clone());
                     if let Some(settings_existed) = launch_settings.take() {
                         window.present_startup_changelog(settings_existed);
+                        crate::ui::updates::check_on_launch(&window);
                     }
                 }
             }
@@ -226,9 +241,15 @@ pub fn run() -> glib::ExitCode {
         // 全部窗口关掉之后结束应用:窗口都关了 GTK 也会自己结束,这里明确退一次,
         // 窗口对象还被别处引用着的时候也一样退得掉。
         let app_for_quit = app.clone();
+        let launch_update = launch_update.clone();
         quit_action.connect_activate(move |_, _| {
             let app = app_for_quit.clone();
-            quit(&windows_quit, &quitting, move || app.quit());
+            let next = REQUESTED_UPDATE.with(|pending| pending.borrow_mut().take());
+            let launch_update = launch_update.clone();
+            quit(&windows_quit, &quitting, move || {
+                *launch_update.borrow_mut() = next.clone();
+                app.quit();
+            });
         });
         app.add_action(&quit_action);
     }
@@ -244,7 +265,19 @@ pub fn run() -> glib::ExitCode {
         });
     }
 
-    app.run()
+    let status = app.run();
+    drop(app);
+    if let Some(path) = launch_update.borrow_mut().take() {
+        // Wait until GApplication has released its single-instance registration.
+        if let Err(error) = std::process::Command::new(&path).spawn() {
+            log::error!("[updates] could not open {}: {error}", path.display());
+            let launcher = gio::File::for_path(&path);
+            if let Some(folder) = launcher.parent() {
+                let _ = gio::AppInfo::launch_default_for_uri(&folder.uri(), None::<&gio::AppLaunchContext>);
+            }
+        }
+    }
+    status
 }
 
 /// 恢复快照目录($XDG_STATE_HOME/markleaf/recovery)。
