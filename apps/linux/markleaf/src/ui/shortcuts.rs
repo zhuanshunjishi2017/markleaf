@@ -123,8 +123,10 @@ pub fn default_table() -> ShortcutTable {
         ("outdentListItem", "<Control>bracketleft"),
         ("openFolder", "<Control><Shift>o"),
         ("closeFolder", "<Control><Alt>q"),
-        // 关闭窗口:不走 win.command(没有这条命令),键在表里只是为了别的命令不能占用它。
+        // 关闭窗口与退出:各有专用动作(win.close-window、app.quit),键登记在那些动作上;
+        // 表里有它们是为了别的命令(包括用户自定义的)不能占用这两个键。
         ("closeWindow", "<Control><Shift>w"),
+        ("quit", "<Control>q"),
         ("toggleSidebar", "<Control><Alt>z"),
         ("toggleStatusBar", "<Control><Alt>x"),
         ("toggleEditorFocusMode", "F8"),
@@ -254,6 +256,10 @@ mod tests {
         assert_eq!(table.accel_for("closeOtherTabs").as_deref(), Some("<Control><Alt>w"));
         let conflict = table.bind("toggleBold", "<Control><Shift>w").expect_err("Ctrl+Shift+W 已被关闭窗口占用");
         assert_eq!(conflict.command, "closeWindow");
+        // 「退出」(文件菜单末尾)是 Ctrl+Q,同样占着位。
+        assert_eq!(table.accel_for("quit").as_deref(), Some("<Control>q"));
+        let conflict = table.bind("toggleItalic", "<Control>q").expect_err("Ctrl+Q 已被退出占用");
+        assert_eq!(conflict.command, "quit");
     }
 
     #[test]

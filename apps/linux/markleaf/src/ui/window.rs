@@ -309,6 +309,9 @@ const RESTART_SNAPSHOT_REQUEST: &str = "restart";
 const CLOSE_SNAPSHOT_REQUEST: &str = "close";
 /// 关窗等快照回包的时限:页面卡住、回包不来,到点照关。
 const CLOSE_SNAPSHOT_TIMEOUT_MS: u64 = 1_000;
+/// 关窗确认里选了「保存」之后等保存结果的时限:页面卡住、回包不来,到点中止关窗(窗口留着)。
+/// 比一次正常的保存(取快照、写盘、回 markSaved)宽裕得多。
+const CLOSE_SAVE_TIMEOUT_MS: u64 = 8_000;
 
 struct TabDocument {
     path: Option<PathBuf>,
@@ -448,6 +451,17 @@ pub struct AppWindow {
     /// 关窗在等几个恢复快照落盘;关窗的看门狗(回包不来也到点放行)。
     close_snapshots: std::cell::Cell<usize>,
     close_watchdog: RefCell<Option<glib::SourceId>>,
+    /// 关窗(或退出)正在逐个问未保存的标签:还没问完。问着的时候再来的关闭请求不重复发问。
+    close_asking: std::cell::Cell<bool>,
+    /// 关窗 / 退出里用户已经答了「不保存」、但还没真的丢掉的标签。全部问完才一起丢:
+    /// 中途点了取消,窗口留着,这些修改照旧是未保存的。
+    close_discard_pending: RefCell<Vec<Rc<TabState>>>,
+    /// 关窗确认里选了「保存」:保存完成之后接着问的「已问过」列表;保存存成了才用得上。
+    close_save_next: RefCell<Option<Rc<Vec<Rc<TabState>>>>>,
+    /// 关窗确认的结局:「退出」等着知道一扇窗口是关掉了还是被用户留下了(见 set_close_observer)。
+    close_observer: RefCell<Option<CloseObserver>>,
+    /// 关窗确认里选了「保存」之后的看门狗(见 close_prompt_answered);保存结果到了就撤。
+    close_save_watchdog: RefCell<Option<glib::SourceId>>,
     /// 工作区根(供 watcher 重扫)。
     workspace_root: Rc<RefCell<Option<PathBuf>>>,
     /// 工作区监视器(保持存活维持 inotify 订阅)。
@@ -502,6 +516,10 @@ type ExportHtmlCallback = Box<dyn FnOnce(Result<String, String>)>;
 
 /// 等待内核回包的命令的回调(commandResult 的 success;超时按失败)。
 type CommandResultCallback = Box<dyn FnOnce(bool)>;
+
+/// 关窗确认的结局(true:窗口关掉了;false:用户留下了它)。「退出」等着一扇窗的结果,
+/// 再决定关下一扇还是就此停下。
+pub(crate) type CloseObserver = Box<dyn Fn(bool)>;
 
 /// 等待内核 selectionExport 回包的复制请求(回包,或超时)。
 type SelectionExportCallback = Box<dyn FnOnce(Rc<AppWindow>, Result<SelectionExport, ()>)>;
@@ -935,6 +953,11 @@ impl AppWindow {
             closing: std::cell::Cell::new(false),
             close_snapshots: std::cell::Cell::new(0),
             close_watchdog: RefCell::new(None),
+            close_asking: std::cell::Cell::new(false),
+            close_discard_pending: RefCell::new(Vec::new()),
+            close_save_next: RefCell::new(None),
+            close_observer: RefCell::new(None),
+            close_save_watchdog: RefCell::new(None),
             workspace_root,
             watcher: RefCell::new(None),
             needs_rescan: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -1065,7 +1088,7 @@ impl AppWindow {
                 }
             });
         }
-        this.install_actions(app, windows);
+        this.install_actions(app);
         this.wire_tab_view();
         this.wire_status_bar();
         this.install_command_action();
@@ -1109,27 +1132,76 @@ impl AppWindow {
         *self.startup_notice.borrow_mut() = Some(text);
     }
 
-    /// 关窗请求。窗口里有未保存的修改时先拦一下:它们的恢复快照是 3 秒防抖写的,改完
-    /// 就关窗的话最后这几秒还没落盘——会话恢复取回的就是上一次写下的内容。所以先向
-    /// 每个脏标签要一份快照(回包即落盘),到齐再关;页面卡住、回包不来,看门狗到点照关
-    /// (最坏是关窗慢一秒,不会关不掉)。
+    /// 「退出」要关这扇窗口(对齐 macOS 的 terminateApplication):与点窗口的关闭按钮走
+    /// 同一条确认——未保存的标签逐个问,取消就留着。结局交给 `observer`(true:关掉了;
+    /// false:用户留下了它),只报一次。
+    ///
+    /// 窗口已经自己在关的路上时(用户先点了关闭按钮:确认框正开着,或者在等快照落盘),
+    /// 这一次不重复发起——那一轮的结局会报给此刻设下的观察者。
+    pub fn request_quit(self: &Rc<Self>) {
+        if self.closing.get() {
+            return;
+        }
+        if self.close_asking.get() || self.close_watchdog.borrow().is_some() {
+            // 正在问或在等快照:留着那一轮,它结束时报结局。
+            return;
+        }
+        self.window.close();
+    }
+
+    /// 接下来这扇窗口的关窗确认的结局(见 [`request_quit`](Self::request_quit))。要在
+    /// `request_quit` 之前设:确认框弹出之前就可能有结局(没有未保存的标签,直接关)。
+    pub fn set_close_observer(self: &Rc<Self>, observer: CloseObserver) {
+        *self.close_observer.borrow_mut() = Some(observer);
+    }
+
+    /// 关窗请求。窗口里有未保存的修改时先逐个问「保存 / 不保存 / 取消」(对齐 macOS 的
+    /// windowShouldClose:红绿灯关的是窗口本身,里面的标签先走保存确认),一次问一个;
+    /// 点了取消就到此为止,窗口留着。全部处置完再关。
+    ///
+    /// 关窗本身(`close_now`):处置之后还有脏标签的话(不该有——「不保存」的已经不脏、
+    /// 「保存」的写出去了),先向它们各要一份快照落盘再关;没有就直接关。
     ///
     /// 真正要关的时候(`finish_close`):趁窗口和标签都还完好采下会话记录,移出窗口表。
     ///
-    /// 等待期间再点一次关闭(改完就关,看着没反应又点了一下):不重发请求,也不重挂
+    /// 等快照期间再点一次关闭(改完就关,看着没反应又点了一下):不重发请求,也不重挂
     /// 看门狗——否则先挂的那个到点时会再记一遍会话记录,同一个窗口在清单里出现两份,
-    /// 下次启动开出两个一模一样的窗口。
+    /// 下次启动开出两个一模一样的窗口。问着的时候再点也一样:不重复发问。
     fn request_close(self: &Rc<Self>) -> glib::Propagation {
         if self.closing.get() {
             return glib::Propagation::Proceed;
         }
-        if self.close_watchdog.borrow().is_some() {
+        if self.close_watchdog.borrow().is_some() || self.close_asking.get() {
             return glib::Propagation::Stop;
         }
+        // 上一次问到一半被取消时留下的「不保存」:修改照旧是未保存的,没有要丢的东西。
+        self.close_discard_pending.borrow_mut().clear();
+        if self.has_unsaved_tabs() {
+            self.close_asking.set(true);
+            self.ask_next_unsaved(Rc::new(Vec::new()));
+            return glib::Propagation::Stop;
+        }
+        // 处置之后还有脏标签的话要等它们的快照落盘,这次关闭请求先拦下(见 close_now);
+        // 回包到齐(或看门狗到点)时由那边自己把窗口关掉。
+        if self.close_now() {
+            glib::Propagation::Proceed
+        } else {
+            glib::Propagation::Stop
+        }
+    }
+
+    /// 真的关窗(未保存的修改都处置过了)。还有脏标签的话先拦一下:它们的恢复快照是 3 秒
+    /// 防抖写的,改完就关窗的话最后这几秒还没落盘——会话恢复取回的就是上一次写下的内容。
+    /// 所以先向每个脏标签要一份快照(回包即落盘),到齐再关;页面卡住、回包不来,看门狗
+    /// 到点照关(最坏是关窗慢一秒,不会关不掉)。
+    ///
+    /// 返回窗口是不是已经可以关了:没有脏标签时立刻放行;要等快照时由这边自己关,
+    /// 调用方把这次的关闭请求拦下。
+    fn close_now(self: &Rc<Self>) -> bool {
         let dirty: Vec<Rc<TabState>> = self.tab_states.borrow().iter().filter(|state| state.document.borrow().dirty).cloned().collect();
         if dirty.is_empty() {
             self.finish_close();
-            return glib::Propagation::Proceed;
+            return true;
         }
         self.close_snapshots.set(dirty.len());
         for state in &dirty {
@@ -1147,7 +1219,7 @@ impl AppWindow {
             glib::ControlFlow::Break
         });
         *self.close_watchdog.borrow_mut() = Some(watchdog);
-        glib::Propagation::Stop
+        false
     }
 
     /// 快照到齐(或看门狗到点):撤看门狗,记下会话记录,放行关闭。只会生效一次——
@@ -1165,6 +1237,105 @@ impl AppWindow {
             self.windows.borrow_mut().retain(|other| !Rc::ptr_eq(other, self));
         }
         self.closing.set(true);
+        if let Some(observer) = self.close_observer.borrow_mut().take() {
+            observer(true);
+        }
+    }
+
+    /// 窗口里有未保存的标签。
+    fn has_unsaved_tabs(&self) -> bool {
+        self.tab_states.borrow().iter().any(|state| state.document.borrow().dirty)
+    }
+
+    /// 第一个还没问过的未保存标签(关窗确认从第一个标签问起,按标签的次序)。
+    fn next_unsaved_tab(&self, asked: &[Rc<TabState>]) -> Option<Rc<TabState>> {
+        self.tab_states.borrow().iter().find(|state| state.document.borrow().dirty && !asked.iter().any(|seen| Rc::ptr_eq(seen, state))).cloned()
+    }
+
+    /// 关窗确认:逐个问未保存的标签,一次一个。没有要问的了就去关窗(见 close_after_prompts)。
+    ///
+    /// `asked` 是这一轮已经问过的:答了「保存」却没存成(取消了另存为、保存失败)的标签
+    /// 仍是脏的,不记下来的话会绕回去再问一遍。
+    fn ask_next_unsaved(self: &Rc<Self>, asked: Rc<Vec<Rc<TabState>>>) {
+        let Some(state) = self.next_unsaved_tab(&asked) else {
+            self.close_after_prompts();
+            return;
+        };
+        let name = self.tab_display_name(&state.document.borrow());
+        let (dirty, has_file) = {
+            let document = state.document.borrow();
+            (document.dirty, document.path.is_some())
+        };
+        let decision = super::disposition::decision(dirty, has_file);
+        let state_for_prompt = state.clone();
+        self.ask_disposition(decision, &name, move |this, response| {
+            this.close_prompt_answered(&state_for_prompt, response, &asked);
+        });
+    }
+
+    /// 关窗确认里用户答了一个。
+    fn close_prompt_answered(self: &Rc<Self>, state: &Rc<TabState>, response: &str, asked: &Rc<Vec<Rc<TabState>>>) {
+        use super::disposition::Choice;
+        let Some(choice) = super::disposition::choice_of(response) else { return };
+        // 这一个问过了。
+        let mut next_asked = (**asked).clone();
+        next_asked.push(state.clone());
+        let next_asked = Rc::new(next_asked);
+        match choice {
+            Choice::Discard => {
+                // 先记下,不马上丢:后面还有标签,用户可能点取消。
+                self.close_discard_pending.borrow_mut().push(state.clone());
+                self.ask_next_unsaved(next_asked);
+            }
+            Choice::Cancel => self.close_prompts_cancelled(),
+            Choice::Save => {
+                // 保存;存成了接着问下一个,没存成(取消另存为、失败)就中止关窗——
+                // 与 macOS 相同(saveExisting 失败即 cancel)。续做在 after_save_attempt。
+                state.close_after_save.set(false);
+                *self.close_save_next.borrow_mut() = Some(next_asked);
+                // 看门狗由真正发出快照请求的 save_tab 挂:未命名文档先开另存为的选择框,
+                // 选好落点之后才发请求,那时同样需要兜底。续做仍在 after_save_attempt。
+                self.save_tab(state);
+            }
+        }
+    }
+
+    /// 这一轮全部问完:真的丢掉答了「不保存」的,然后关窗。
+    fn close_after_prompts(self: &Rc<Self>) {
+        self.close_asking.set(false);
+        let pending = std::mem::take(&mut *self.close_discard_pending.borrow_mut());
+        for state in &pending {
+            self.discard_unsaved(state);
+        }
+        // 问过了每个脏标签:答「保存」的写出去了,答「不保存」的不再脏,这里没有要等快照的。
+        self.close_now();
+    }
+
+    /// 用户点了取消(或者保存没存成):关窗中止,窗口留着。答了「不保存」的修改照旧是
+    /// 未保存的——窗口都留着,不能就这么丢了。
+    fn close_prompts_cancelled(self: &Rc<Self>) {
+        self.close_asking.set(false);
+        self.close_discard_pending.borrow_mut().clear();
+        *self.close_save_next.borrow_mut() = None;
+        if let Some(watchdog) = self.close_save_watchdog.borrow_mut().take() {
+            watchdog.remove();
+        }
+        if let Some(observer) = self.close_observer.borrow_mut().take() {
+            observer(false);
+        }
+    }
+
+    /// 放弃一个标签的未保存修改:不再当作未保存,清掉它的恢复快照。
+    fn discard_unsaved(self: &Rc<Self>, state: &Rc<TabState>) {
+        let document_id = {
+            let mut document = state.document.borrow_mut();
+            document.dirty = false;
+            document.pending_save = false;
+            document.document_id.clone()
+        };
+        let (_config, state_dir) = crate::app::storage_dirs();
+        discard_recovery(&state_dir.join("recovery"), &document_id);
+        self.update_tab_title(state);
     }
 
     /// 关窗等的快照到了一个:落盘(与恢复快照同一个文件),到齐就关。
@@ -2320,7 +2491,63 @@ impl AppWindow {
         self.after_save_attempt(state, saved);
     }
 
-    /// 一次保存尝试(成功、失败或用户取消)之后的收尾:「保存并关闭」与「保存后转只读」
+    /// 弹「是否保存」确认框,问完把响应交给 `done`(见 ui::disposition)。关标签、转只读、
+    /// 关窗、退出共用这一份:标题、说明、按钮上的字都由 `decision` 定。选了保存之后的续做
+    /// 由调用方在 `done` 里安排(见 close_after_save / read_only_after_save)。
+    ///
+    /// 对话框会抢编辑器的键盘焦点:弹出前布防选区看护,关闭时收防并把焦点交还编辑器。
+    fn ask_disposition(
+        self: &Rc<Self>,
+        decision: super::disposition::Decision,
+        name: &str,
+        done: impl Fn(&Rc<Self>, &str) + 'static,
+    ) {
+        use super::disposition as dispo;
+        let buttons = dispo::buttons(decision);
+        let dialog = adw::MessageDialog::builder()
+            .heading(dispo::heading(decision, name, &self.lang))
+            .body(dispo::body(decision, &self.lang))
+            .transient_for(&self.window)
+            .modal(true)
+            .build();
+        dialog.add_response(dispo::RESPONSE_CANCEL, &self.tr_text("取消"));
+        dialog.add_response(dispo::RESPONSE_DISCARD, &self.tr_text(buttons.discard));
+        dialog.add_response(dispo::RESPONSE_SAVE, &self.tr_text(buttons.save));
+        dialog.set_response_appearance(dispo::RESPONSE_SAVE, adw::ResponseAppearance::Suggested);
+        dialog.set_close_response(dispo::RESPONSE_CANCEL);
+        // 看护对着弹出那一刻的活动标签;关窗时被问的可能不是活动的那个。
+        // MessageDialog 是 GTK 窗口(不是 AdwDialog),没有「关闭」通知:点按钮、Esc、关掉
+        // 窗口,最后都会 hide,在它上面收防并把焦点交还编辑器。
+        let guard = self.selection_guard();
+        (guard.arm)();
+        let weak = Rc::downgrade(self);
+        dialog.connect_hide(move |_| {
+            (guard.release)();
+            if let Some(window) = weak.upgrade() {
+                window.settle_after_dialog();
+            }
+        });
+        let this = self.clone();
+        dialog.connect_response(None, move |_, response| {
+            done(&this, response);
+        });
+        dialog.present();
+    }
+
+    /// 对话框关闭之后:焦点若停在标题栏的控件上(对话框是从菜单打开的时候),交还编辑器。
+    fn settle_after_dialog(self: &Rc<Self>) {
+        let this = self.clone();
+        gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(80), move || {
+            if this.focus_should_return_to_editor() {
+                if let Some(state) = this.active_tab() {
+                    state.webview.widget().grab_focus();
+                    state.webview.run_script("window.__markleafLinux && window.__markleafLinux.refocusEditor()");
+                }
+            }
+        });
+    }
+
+    /// 一次保存尝试(成功、失败或用户取消)之后的收尾:确认框里选了「保存」的关闭与「保存后转只读」
     /// 只在真的写出去之后才继续。
     fn after_save_attempt(self: &Rc<Self>, state: &Rc<TabState>, saved: bool) {
         if state.close_after_save.replace(false) {
@@ -2332,6 +2559,25 @@ impl AppWindow {
         // 「保存后转只读」:保存失败(冲突等)就不转,内容原样留着等用户处置。
         if saved && state.read_only_after_save.replace(false) {
             self.apply_read_only(state, true);
+        }
+        // 关窗确认里选了「保存」:存成了接着问下一个未保存的标签,没存成就中止关窗。
+        if let Some(watchdog) = self.close_save_watchdog.borrow_mut().take() {
+            watchdog.remove();
+        }
+        if let Some(next_asked) = self.close_save_next.borrow_mut().take() {
+            if saved {
+                self.ask_next_unsaved(next_asked);
+            } else {
+                self.close_prompts_cancelled();
+            }
+        }
+    }
+
+    /// 一次保存没走到写盘那一步就被取消了(另存为没选位置):等着这次保存结果的关窗确认
+    /// 中止,窗口留着。
+    fn save_did_not_happen(self: &Rc<Self>, _state: &Rc<TabState>) {
+        if self.close_save_next.borrow_mut().take().is_some() {
+            self.close_prompts_cancelled();
         }
     }
 
@@ -2413,7 +2659,12 @@ impl AppWindow {
                     this.set_status(&this.tr_text("已取消保存，外部版本未被覆盖"));
                     this.after_save_attempt(&state_for_dialog, false);
                 }
-                ConflictChoice::Reload => this.reload_after_conflict(&state_for_dialog),
+                ConflictChoice::Reload => {
+                    // 保存没成、改为重读磁盘:这次关窗确认中止,窗口留着。否则 after_save_attempt
+                    // 不会来,关窗队列会一直等着一个已经不会发生的结果。
+                    this.save_did_not_happen(&state_for_dialog);
+                    this.reload_after_conflict(&state_for_dialog);
+                }
                 ConflictChoice::SaveAs => this.save_bytes_as(&state_for_dialog, document_id.clone(), revision, bytes.clone(), markdown.clone()),
                 ConflictChoice::Overwrite => match write_document_as(&path, &bytes) {
                     Ok(()) => {
@@ -2436,6 +2687,10 @@ impl AppWindow {
     /// 基线是上次读入或保存后记下的磁盘内容(`document.disk`)。自己保存时基线同步更新,
     /// 所以自己的写盘(包括保存后 inotify 报出的那串事件)比对面上一致,什么都不发生。
     fn check_external_changes(self: &Rc<Self>) {
+        // 窗口已经在关了(关窗放行之后对象可能还活一会儿):不再为它的文档弹框。
+        if self.closing.get() {
+            return;
+        }
         let states: Vec<Rc<TabState>> = self.tab_states.borrow().clone();
         for state in states {
             // 这个标签正有对话框在等用户回答,或者正在重读磁盘:别再叠一个。
@@ -2646,6 +2901,21 @@ impl AppWindow {
         state
             .webview
             .post_to_editor(&HostMessage::request_snapshot(&document_id, 0, "save"));
+        // 关窗确认在等这次保存:页面卡住、回包不来的话 after_save_attempt 永远不到,
+        // 关窗会一直卡在「正在问」上。到点中止关窗,窗口留着,修改不丢。
+        if self.close_save_next.borrow().is_some() {
+            let weak = Rc::downgrade(self);
+            let watchdog = gtk::glib::timeout_add_local(std::time::Duration::from_millis(CLOSE_SAVE_TIMEOUT_MS), move || {
+                if let Some(window) = weak.upgrade() {
+                    log::warn!("[close] the save requested by the close prompt did not report back; keeping the window");
+                    // 源到点自己就结束了:先把它的 id 撤掉,免得收尾时再 remove 一次。
+                    *window.close_save_watchdog.borrow_mut() = None;
+                    window.close_prompts_cancelled();
+                }
+                gtk::glib::ControlFlow::Break
+            });
+            *self.close_save_watchdog.borrow_mut() = Some(watchdog);
+        }
     }
 
     fn run_save_as_dialog(self: &Rc<Self>, state: &Rc<TabState>) {
@@ -2670,6 +2940,8 @@ impl AppWindow {
                     state.webview.widget().set_sensitive(true);
                 }
                 state.read_only_after_save.set(false);
+                // 没选位置就是没保存:等着这次保存结果的关窗确认到此中止,窗口留着。
+                this.save_did_not_happen(&state);
                 return;
             };
             // 另存:切换目标路径后走保存闭环。只读文档从此能保存了(对齐两端:只读文档只能另存为不同的文件)。
@@ -3018,36 +3290,32 @@ impl AppWindow {
                 }
                 return glib::Propagation::Proceed;
             }
-            // 脏文档关闭需确认(对齐桌面):保存并关闭 / 不保存 / 取消。
-            let name = this.tab_display_name(&state.document.borrow());
-            let dialog = adw::MessageDialog::builder()
-                .heading(this.tr_fmt("是否保存对“%@”的修改？", &[&name]))
-                .body(this.tr_text("不保存将丢弃本次编辑内容。"))
-                .transient_for(&this.window)
-                .modal(true)
-                .build();
-            dialog.add_response("cancel", &this.tr_text("取消"));
-            dialog.add_response("discard", &this.tr_text("不保存"));
-            dialog.add_response("save", &this.tr_text("保存并关闭"));
-            dialog.set_response_appearance("save", adw::ResponseAppearance::Suggested);
-            dialog.set_close_response("cancel");
+            // 脏文档关闭需确认(对齐桌面):保存 / 不保存 / 取消(未命名文档问「保存… / 删除」)。
+            // 确认框见 ask_disposition;这里只管选中之后怎么关。
             let this = this.clone();
             let view = view.clone();
-            dialog.connect_response(None, move |_, response| {
+            let name = this.tab_display_name(&state.document.borrow());
+            let (dirty, has_file) = {
+                let document = state.document.borrow();
+                (document.dirty, document.path.is_some())
+            };
+            let decision = super::disposition::decision(dirty, has_file);
+            let closing = state.clone();
+            this.ask_disposition(decision, &name, move |this, response| {
                 match response {
                     "save" => {
                         // 保存成功后再关闭。先解除原请求，保存期间仍可重试关闭。
                         // 排在关闭队列里时它留在队首:保存成功后会再次请求关闭,那时文档已经
                         // 干净,走的是上面直接放行的那条,页移除后接着关下一个。
-                        view.close_page_finish(&state.page, false);
-                        state.close_after_save.set(true);
-                        state.webview.widget().set_sensitive(false);
-                        this.save_tab(&state);
+                        view.close_page_finish(&closing.page, false);
+                        closing.close_after_save.set(true);
+                        closing.webview.widget().set_sensitive(false);
+                        this.save_tab(&closing);
                     }
                     "discard" => {
-                        state.close_after_save.set(false);
+                        closing.close_after_save.set(false);
                         let document_id = {
-                            let mut document = state.document.borrow_mut();
+                            let mut document = closing.document.borrow_mut();
                             document.dirty = false;
                             document.pending_save = false;
                             document.document_id.clone()
@@ -3057,13 +3325,13 @@ impl AppWindow {
                         if at_queue_head {
                             this.close_queue.borrow_mut().remove(0);
                         }
-                        view.close_page_finish(&state.page, true);
+                        view.close_page_finish(&closing.page, true);
                     }
                     _ => {
-                        if state.close_after_save.replace(false) {
-                            state.webview.widget().set_sensitive(true);
+                        if closing.close_after_save.replace(false) {
+                            closing.webview.widget().set_sensitive(true);
                         }
-                        view.close_page_finish(&state.page, false);
+                        view.close_page_finish(&closing.page, false);
                         // 取消:这一批到此为止,排在前面的已经关了,后面的留着。
                         if at_queue_head {
                             this.close_queue.borrow_mut().clear();
@@ -3071,7 +3339,6 @@ impl AppWindow {
                     }
                 }
             });
-            dialog.present();
             glib::Propagation::Stop
         });
 
@@ -3666,7 +3933,7 @@ impl AppWindow {
         self.zoom_button.borrow().set_sensitive(true);
     }
 
-    fn install_actions(self: &Rc<Self>, app: &adw::Application, windows: Rc<RefCell<Vec<Rc<AppWindow>>>>) {
+    fn install_actions(self: &Rc<Self>, app: &adw::Application) {
         // 专用 action(导出、打印、打开文件夹、侧栏)自己挂加速键,其余命令走 win.command::<id>。
         // 键位取自默认表(叠加用户自定义),fallback 只在表里没有该命令时使用。
         let table_for_actions = crate::app::shortcuts(&self.settings.borrow());
@@ -3827,14 +4094,14 @@ impl AppWindow {
         });
         self.window.add_action(&toggle_sidebar_action);
 
-        // 关闭窗口动作(快捷键 Ctrl+Shift+W;没有菜单条目指向它)。
+        // 关闭窗口动作(快捷键 Ctrl+Shift+W,文件菜单的「关闭窗口」也指向它):关的是这一扇
+        // 窗口自己。原先关的是窗口表里最后建的那扇——开着两个窗口时,在先开的那个里按
+        // Ctrl+Shift+W 会关错窗口。
         let close_action = gio::SimpleAction::new("close-window", None);
         {
-            let windows = windows.clone();
+            let this = self.clone();
             close_action.connect_activate(move |_, _| {
-                if let Some(w) = windows.borrow().last().cloned() {
-                    w.window.close();
-                }
+                this.window.close();
             });
         }
         self.window.add_action(&close_action);
@@ -4050,21 +4317,13 @@ impl AppWindow {
     /// 保存是异步的,成功之后由 handle_snapshot 续做切换。
     fn request_read_only_disposition(self: &Rc<Self>, state: &Rc<TabState>) {
         let name = self.tab_display_name(&state.document.borrow());
-        let dialog = adw::MessageDialog::builder()
-            .heading(self.tr_fmt("是否保存对“%@”的修改？", &[&name]))
-            .body(self.tr_text("不保存将丢弃本次编辑内容。"))
-            .transient_for(&self.window)
-            .modal(true)
-            .build();
-        dialog.add_response("cancel", &self.tr_text("取消"));
-        dialog.add_response("discard", &self.tr_text("不保存"));
-        dialog.add_response("save", &self.tr_text("保存"));
-        dialog.set_response_appearance("save", adw::ResponseAppearance::Suggested);
-        dialog.set_close_response("cancel");
-        let this = self.clone();
+        let (dirty, has_file) = {
+            let document = state.document.borrow();
+            (document.dirty, document.path.is_some())
+        };
+        // 未命名文档问「保存…」:转只读之前先选位置存下来(macOS 相同)。
         let state_for_save = state.clone();
-        dialog.connect_response(None, move |dialog, response| {
-            dialog.close();
+        self.ask_disposition(super::disposition::decision(dirty, has_file), &name, move |this, response| {
             match response {
                 "save" => {
                     state_for_save.read_only_after_save.set(true);
@@ -4079,7 +4338,6 @@ impl AppWindow {
                 _ => {}
             }
         });
-        dialog.present();
     }
 
     /// 把只读状态下发给内核并记在文档上;标签标题带上只读标记,状态栏报一声。
@@ -5801,7 +6059,7 @@ impl AppWindow {
     /// (对齐 macOS 的 SaveAllPolicy 与 Windows 的 DocumentBatchPolicy)。一次全发出去的话,
     /// 几个未保存的标签会同时叠出几个确认框。
     ///
-    /// 新的一批顶掉还在排队的旧批次:上一批走到「保存并关闭」后又没有保存成(取消了另存为、
+    /// 新的一批顶掉还在排队的旧批次:上一批走到「保存」后又没有保存成(取消了另存为、
     /// 保存失败)时,队首会一直留在那里。
     fn close_tabs(self: &Rc<Self>, pages: impl IntoIterator<Item = adw::TabPage>) {
         *self.close_queue.borrow_mut() = pages.into_iter().collect();

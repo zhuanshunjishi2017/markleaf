@@ -139,6 +139,15 @@ pub fn main_menu_model(
     if has_workspace {
         command_item(&file_close, lang, "关闭文件夹", "closeFolder", accel);
     }
+    // 「关闭窗口」原先只有快捷键、没有菜单条目(两端的文件菜单里也没有这一项);Linux 按
+    // GNOME 的惯例列出来,快捷键从表里取。
+    dedicated_item(&file_close, lang, "关闭窗口", "close-window", "closeWindow", accel);
+
+    // 退出:应用级的动作(菜单栏形态下也留着——它关的是整个应用,不是哪一扇窗口)。
+    let file_quit = section(&file);
+    // 与专用动作的条目同一个做法(见 dedicated_item):条目指向 app.quit,提示写在条目上。
+    let quit = with_shortcut(gio::MenuItem::new(Some(&label(lang, "退出 MarkLeaf")), Some("app.quit")), accel("quit"));
+    file_quit.append_item(&quit);
     menu.append_submenu(Some(&label(lang, "文件")), &file);
 
     // ---- 编辑 ----
@@ -565,6 +574,8 @@ mod tests {
             ("文件 › 另存为…", "<Control><Shift>S"),
             ("文件 › 导出…", "<Control><Shift>e"),
             ("文件 › 打印…", "<Control>p"),
+            ("文件 › 关闭窗口", "<Control><Shift>w"),
+            ("文件 › 退出 MarkLeaf", "<Control>q"),
             ("编辑 › 查找与替换", "<Control>f"),
         ] {
             assert_eq!(accel_of(&table, path).as_deref(), Some(expected), "{path} 旁应显示 {expected}");
@@ -846,6 +857,9 @@ mod tests {
             "win.find",
             "win.showPreferences",
             "win.showAbout",
+            // 「关闭窗口」与「退出 MarkLeaf」:恒可点,不需要刷新。
+            "win.close-window",
+            "app.quit",
             // 「最近文件」「最近文件夹」分组标题的占位:GIO 菜单项必须指向动作才显示文本。
             "win.disabled-placeholder",
             // 最近项目:按 settings 的顺序生成,参数是序号。

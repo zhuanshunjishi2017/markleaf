@@ -148,6 +148,10 @@ mod tab_menu;
 // 选区看护、直接收起后的焦点与选区、对所有窗口生效。
 #[path = "probe/menu_bar.rs"]
 mod menu_bar;
+// 关窗时对未保存的修改逐个确认:取消、不保存、保存、中途取消时先答的「不保存」不算数、
+// 未命名文档的问法、干净的窗口不问。
+#[path = "probe/close_confirm.rs"]
+mod close_confirm;
 
 const DEADLINE_SECONDS: u64 = 120;
 
@@ -183,6 +187,7 @@ fn main() {
         ("session_restore", session_restore::run),
         ("tab_menu", tab_menu::run),
         ("menu_bar", menu_bar::run),
+        ("close_confirm", close_confirm::run),
         ("state", state::run),
     ];
     let args: Vec<String> = std::env::args().skip(1).collect();

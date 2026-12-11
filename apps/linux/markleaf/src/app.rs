@@ -63,13 +63,19 @@ pub fn run() -> glib::ExitCode {
     let windows: Rc<RefCell<Vec<Rc<AppWindow>>>> = Rc::new(RefCell::new(Vec::new()));
     // 会话存档:窗口关闭时各交一份记录,退出时写成清单(见 SessionArchive)。
     let archive = Rc::new(SessionArchive::new());
+    // 「退出」正进行到哪一扇窗口(见 quit)。
+    let quitting = Rc::new(Quitting::default());
 
     {
         let settings = settings.clone();
         let context = context.clone();
+        let app_for_startup = app.clone();
         app.connect_startup(move |_app| {
             gtk::Window::set_default_icon_name("markleaf");
             *settings.borrow_mut() = load_settings(&settings_path());
+            // 退出键在设置加载之后再绑:启动前 settings 还是空的,用户自定义的 quit 键会被漏掉。
+            let quit_key = crate::app::shortcuts(&settings.borrow()).accel_for("quit").unwrap_or_else(|| "<Control>q".to_string());
+            app_for_startup.set_accels_for_action("app.quit", &[quit_key.as_str()]);
             // 进程级界面语言:后台路径(写入失败原因、导出、默认文件名)没有 lang 可传,
             // 直接用 t() / tf() 取文案,所以在任何窗口建出来之前按设置设定一次。
             crate::l10n::set_language(&crate::l10n::resolve_language(&settings.borrow().display_language));
@@ -186,6 +192,21 @@ pub fn run() -> glib::ExitCode {
         });
     }
 
+    // 「退出 MarkLeaf」:应用级的动作,菜单条目与快捷键都指向它(见 quit)。
+    {
+        let windows_quit = windows.clone();
+        let quitting = quitting.clone();
+        let quit_action = gio::SimpleAction::new("quit", None);
+        // 全部窗口关掉之后结束应用:窗口都关了 GTK 也会自己结束,这里明确退一次,
+        // 窗口对象还被别处引用着的时候也一样退得掉。
+        let app_for_quit = app.clone();
+        quit_action.connect_activate(move |_, _| {
+            let app = app_for_quit.clone();
+            quit(&windows_quit, &quitting, move || app.quit());
+        });
+        app.add_action(&quit_action);
+    }
+
     // 正常退出:保存设置与会话清单。
     {
         let settings = settings.clone();
@@ -270,6 +291,48 @@ pub fn save_sessions(
     if let Err(err) = crate::data::session::write_manifest(path, &manifest) {
         log::warn!("[session] cannot write {}: {err}", path.display());
     }
+}
+
+/// 退出正进行到第几扇窗口:同一时刻只退一次(确认框开着的时候再按 Ctrl+Q 不重复发起)。
+#[derive(Default)]
+pub struct Quitting(std::cell::Cell<bool>);
+
+/// 退出有没有在进行(有窗口正等着用户回答)。
+impl Quitting {
+    pub fn in_progress(&self) -> bool {
+        self.0.get()
+    }
+}
+
+/// 「退出 MarkLeaf」(对齐 macOS 的 terminateApplication):窗口一扇一扇关,每扇都走关窗的
+/// 保存确认(未保存的标签逐个问,见 AppWindow::request_quit)。用户在任何一扇里点了取消,
+/// 退出到此为止:这扇和后面的窗口都留着。全部关掉之后调 `done`——真实运行时应用随之结束
+/// (最后一扇窗口关掉时 GTK 结束应用),清单在 shutdown 里照旧写出。
+pub fn quit(windows: &Rc<RefCell<Vec<Rc<AppWindow>>>>, quitting: &Rc<Quitting>, done: impl Fn() + 'static) {
+    if quitting.0.replace(true) {
+        // 已经在退出了:不重复发起。
+        return;
+    }
+    close_windows_for_quit(windows, quitting, Rc::new(done));
+}
+
+fn close_windows_for_quit(windows: &Rc<RefCell<Vec<Rc<AppWindow>>>>, quitting: &Rc<Quitting>, done: Rc<dyn Fn()>) {
+    let Some(window) = windows.borrow().first().cloned() else {
+        quitting.0.set(false);
+        done();
+        return;
+    };
+    let windows = windows.clone();
+    let quitting = quitting.clone();
+    window.set_close_observer(Box::new(move |closed| {
+        if closed {
+            close_windows_for_quit(&windows, &quitting, done.clone());
+        } else {
+            // 用户留下了这扇窗口:退出取消。
+            quitting.0.set(false);
+        }
+    }));
+    window.request_quit();
 }
 
 /// 「文件 → 恢复未保存的文件…」:有遗留快照则弹恢复对话框,没有则提示

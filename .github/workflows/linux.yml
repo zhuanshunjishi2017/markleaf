@@ -90,13 +90,15 @@ jobs:
       # 菜单收起后焦点与选区回来、批量关闭一次只问一个、取消即停、溢出时的命中)。
       # 主菜单的两种形态(汉堡按钮与菜单栏:每次弹出按现状重建、选区看护、指针扫过菜单栏后
       # 焦点回来、对所有窗口生效)。
+      # 关窗与退出的保存确认(未保存的标签逐个问、一次一个;取消、不保存、保存;中途取消时先答的
+      # 「不保存」不算数;未命名文档的问法;退出时窗口一扇一扇关、取消即停)。
       # state 场景只打印不断言,是取内核载荷的诊断,不在这里跑。
-      - name: Headless probe (document images; context menu lifecycle and loop; command dialogs; image commands; code, footnotes, find; clipboard; drag and drop; read-only mode; save conflicts; encoding changes; external changes; diagram export; main menu enablement and check marks; tab commands; the View menu; restarting the editor; session restore; the tab context menu; the hamburger and menu bar forms of the main menu)
+      - name: Headless probe (document images; context menu lifecycle and loop; command dialogs; image commands; code, footnotes, find; clipboard; drag and drop; read-only mode; save conflicts; encoding changes; external changes; diagram export; main menu enablement and check marks; tab commands; the View menu; restarting the editor; session restore; the tab context menu; the hamburger and menu bar forms of the main menu; the save confirmation when closing a window or quitting)
         working-directory: apps/linux
         env:
           WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: '1'
           GDK_BACKEND: x11
         run: |
-          for scenario in images lifecycle menu dialogs insert_image objects clipboard drop readonly save_conflict encoding external_change mermaid_save menu_state tabs view_menu restart_editor session_restore tab_menu menu_bar; do
+          for scenario in images lifecycle menu dialogs insert_image objects clipboard drop readonly save_conflict encoding external_change mermaid_save menu_state tabs view_menu restart_editor session_restore tab_menu menu_bar close_confirm; do
             xvfb-run -a -s "-screen 0 1024x768x24" cargo run --bin probe -- "$scenario"
           done

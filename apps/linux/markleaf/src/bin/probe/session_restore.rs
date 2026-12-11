@@ -1,6 +1,8 @@
 // 场景 session_restore:会话恢复(对齐 macOS 的 restoreFullSession / SessionManifest)。
-//   用出一个会话再关窗:关窗时采下会话记录并移出窗口表;「退出」把它写成清单——窗口尺寸、
-//   工作区、侧栏、标签的顺序与状态、已关闭的标签都在;
+//   用出一个会话;窗口还开着的时候采下会话记录(应用没走关窗确认就结束时的样子:崩溃、
+//   被系统结束)。「退出」把它写成清单——窗口尺寸、工作区、侧栏、标签的顺序与状态、
+//   已关闭的标签都在。正常关窗现在会逐个问未保存的修改(见场景 close_confirm),答过之后
+//   窗口里就没有未保存的标签了,所以这里采的是不经确认的那一种;
 //   重开窗口恢复:标签按原顺序回来、活动标签不变、没保存的修改照旧是脏的、未命名文档沿用
 //   序号、只读的还是只读、选区放回原处、工作区与已关闭的标签也回来;
 //   旧版清单(只有路径)照样恢复;文件已经不在了的标签不建,其余照常。
@@ -321,24 +323,24 @@ fn end_on_first(session: &Rc<Session>, context: Rc<Context>, window: Rc<AppWindo
                 read(session, window.clone(), SELECTED_TEXT, move |session, selected| {
                     println!("[probe] 关窗前的选区:{selected:?}");
                     expect!(session, selected == serde_json::json!("甲段正文"), "关窗前应选中「甲段正文」:{selected:?}");
-                    close_window(session, context, window);
+                    record_session(session, context, window);
                 });
             });
         });
     });
 }
 
-/// 5. 关窗:会话记录进了存档,窗口从窗口表移除;「退出」把清单写出来。
-fn close_window(session: &Rc<Session>, context: Rc<Context>, window: Rc<AppWindow>) {
-    println!("[probe] 关窗前的窗口尺寸:{}x{}", window.widget().width(), window.widget().height());
-    window.widget().close();
-    // 有未保存的修改时,关窗先等它们的恢复快照落盘(最多一秒),窗口才离开窗口表。
-    wait_closed(session, context.clone(), window.clone(), 0, 30, |session, context| {
-        expect!(session, context.windows.borrow().is_empty(), "第一个窗口关掉之后窗口表应是空的(这时还没有别的窗口)");
-        expect!(session, context.archive.manifest().windows.len() == 1, "关窗时会话记录应进存档:{:?}", context.archive.manifest().windows.len());
-        let manifest = context.archive.manifest();
-        println!("[probe] 关窗时采下的会话:{}", serde_json::to_string_pretty(&manifest).unwrap_or_default());
-        let record = &manifest.windows[0];
+/// 5. 会话记录:窗口还开着、里面有未保存的修改,这时采下的记录带着「未保存」的标记和
+///    快照的 id(应用没走关窗确认就结束时的样子);「退出」把它写成清单。
+fn record_session(session: &Rc<Session>, context: Rc<Context>, window: Rc<AppWindow>) {
+    println!("[probe] 采会话记录前的窗口尺寸:{}x{}", window.widget().width(), window.widget().height());
+    // 恢复快照是 3 秒防抖写的:加粗之后还没到。先等它落盘,恢复的时候才取得到内容。
+    step(session, 3_500, move |session| {
+        // 「退出」:窗口表里还开着的窗口在这里现场采集(见 app::save_sessions)。
+        context.save_sessions();
+        expect!(session, context.windows.borrow().len() == 1, "窗口还开着:窗口表里应还是这一个窗口");
+        expect!(session, context.archive.manifest().windows.len() == 1, "退出时现场采集:存档里应有这一扇窗口:{:?}", context.archive.manifest().windows.len());
+        let record = &session::read_manifest(&context.manifest_path()).windows[0];
         // 标签按原顺序:未命名 1、first、locked(second 关掉了)。
         let titles: Vec<&str> = record.tabs.iter().map(|tab| tab.title.as_str()).collect();
         expect!(session, titles == ["未命名 1", "first.md", "locked.md"], "会话里的标签应是 未命名 1、first、locked,顺序不变:{titles:?}");
@@ -358,7 +360,8 @@ fn close_window(session: &Rc<Session>, context: Rc<Context>, window: Rc<AppWindo
         let second = context.second.to_string_lossy().into_owned();
         expect!(session, record.closed_tabs.len() == 1 && record.closed_tabs[0].path.as_deref() == Some(second.as_str()), "已关闭的标签应记下 second.md:{:?}", record.closed_tabs);
         expect!(session, record.width >= 200 && record.height >= 200, "窗口尺寸应记下:{}x{}", record.width, record.height);
-        context.save_sessions();
+        println!("[probe] 采下的会话记录带着未保存的标记与快照 id");
+        // 原来的窗口留在窗口表里(它没有关);照清单恢复用的是新窗口。
         save_then_restore(session, context);
     });
 }
@@ -386,7 +389,8 @@ fn save_then_restore(session: &Rc<Session>, context: Rc<Context>) {
         println!("[probe] 恢复之后的活动标签:{:?},标签 {:?}", tab_title(&window), window.tab_paths());
         expect!(session, window.tab_paths() == [&context.first, &context.locked].map(|path| path.to_string_lossy().into_owned()), "恢复出来的标签顺序应是 未命名 1、first、locked(未命名文档没有路径):{:?}", window.tab_paths());
         expect!(session, tab_title(&window) == "first.md", "恢复之后活动的应是 first.md:{:?}", tab_title(&window));
-        expect!(session, context.windows.borrow().len() == 1, "新窗口应登记进窗口表:{:?}", context.windows.borrow().len());
+        // 采记录的那个窗口还开着(它没有关),加上恢复出来的新窗口。
+        expect!(session, context.windows.borrow().len() == 2, "新窗口应登记进窗口表(采记录的那个窗口还开着):{:?}", context.windows.borrow().len());
         // 工作区、已关闭的标签回来了。
         expect!(session, window.workspace_path().as_deref() == Some(context.workspace.as_path()), "恢复之后工作区应回来:{:?}", window.workspace_path());
         expect!(session, window.closed_tab_count() == 1, "恢复之后应有一个已关闭的标签:{}", window.closed_tab_count());
@@ -481,8 +485,12 @@ fn v1_manifest(session: &Rc<Session>, context: Rc<Context>, _previous: Rc<AppWin
     });
 }
 
-/// 12. 改完立刻关窗(不到 3 秒的恢复快照防抖):关窗先把快照落盘,恢复之后最后这几秒的
-///     修改还在。这是会话恢复最容易丢东西的地方。
+/// 12. 改完立刻关窗(不到 3 秒的恢复快照防抖):关窗先弹确认框,这时恢复快照还没为这次
+///     修改写过。答「保存」——最后这几秒的修改由保存写进文件,不会丢。这是会话恢复最容易
+///     丢东西的地方。
+///
+///     确认框开着的时候再点一次关闭(改完就关、看着没反应又点了一下):不重复发问,
+///     存档里也只多一份记录。
 fn edit_then_close_at_once(session: &Rc<Session>, context: Rc<Context>, window: Rc<AppWindow>) {
     let Some(webview) = active_webview(session, &window) else { return };
     select(session, webview, "甲段正文", 0, 4, move |session| {
@@ -491,47 +499,38 @@ fn edit_then_close_at_once(session: &Rc<Session>, context: Rc<Context>, window: 
             let title = tab_title(&window);
             expect!(session, title == "first.md •", "斜体之后文档应是未保存的:{title:?}");
             println!("[probe] 加斜体后立刻关窗(防抖还没到)");
-            // 关窗:这时恢复快照还没为这次修改写过(3 秒防抖),关窗要先把它落盘。
-            let before = context.windows.borrow().len();
-            // 存档里已有几份(前面的步骤关过窗):这一步只许再添一份。
             let archived = context.archive.manifest().windows.len();
+            let file = context.first.clone();
             window.widget().close();
-            // 等待快照期间再点一次关闭(改完就关、看着没反应又点了一下):第二次不重发
-            // 请求、不重挂看门狗——否则多挂的那个到点会把同一份记录再记一遍,同一个窗口
-            // 在清单里出现两份,下次启动开出两个一样的窗口。紧接着发:第一次关闭被拦下
-            // (Stop)之后窗口还在等,这一次必然落在等待期间里。
-            window.widget().close();
-            wait_closed(session, context.clone(), window.clone(), 0, 30, move |session, context| {
-                expect!(session, context.windows.borrow().len() == before - 1, "关窗之后窗口表应少一个窗口");
-                // 再等过看门狗的时限(1 秒):等待期间多点了一次关闭的话,多挂的那个看门狗
-                // 若还活着,就是这时候到点,把同一份记录再记一遍。
-                step(session, 1_300, move |session| closed_once(session, context, archived));
+            super::widgets::with_message_dialog(session, "是否保存对“first.md”的修改？", String::new, 30, move |session, dialog| {
+                // 确认框开着,再关一次:不重复发问(仍然只有这一个确认框)。
+                window.widget().close();
+                step(session, 300, move |session| {
+                    expect!(session, super::widgets::message_dialog_headings().len() == 1, "确认框开着时再关一次,不该多弹一个确认框:{:?}", super::widgets::message_dialog_headings());
+                    super::widgets::press_dialog_button(session, &dialog, "保存");
+                    wait_closed(session, context.clone(), window.clone(), 0, 40, move |session, context| {
+                        // 文件里是加斜体之后的内容:最后这几秒的修改没丢。
+                        let disk = std::fs::read_to_string(&file).unwrap_or_default();
+                        let marked = disk.contains("*甲段正文*") || disk.contains("_甲段正文_");
+                        println!("[probe] 关窗时答「保存」,文件里那处斜体 = {marked}");
+                        expect!(session, marked, "关窗时答「保存」应把防抖还没写过的修改写进文件:{}", disk.lines().take(3).collect::<Vec<_>>().join(" | "));
+                        // 存档里这一窗只多一份记录:重复点关闭没有多记。
+                        let archived_now = context.archive.manifest().windows.len();
+                        expect!(session, archived_now == archived + 1, "确认框开着时再关一次,存档里只应多一份记录:{archived} -> {archived_now}");
+                        let record = context.archive.manifest().windows.last().cloned().expect("关窗的记录进了存档");
+                        // 答了「保存」:文档已经写出去,会话记录里它是干净的。
+                        let dirty: Vec<bool> = record.tabs.iter().map(|tab| tab.dirty).collect();
+                        expect!(session, dirty == [false], "答「保存」之后会话记录里文档应是干净的:{dirty:?}");
+                        closed_clean(session, context, record);
+                    });
+                });
             });
         });
     });
 }
 
-/// 关窗走完、又过了看门狗的时限:存档里这一窗只有一份记录(等待快照期间连点两次关闭,
-/// 第二次不重发请求、不重挂看门狗)。然后看落盘的快照,再开一个窗口照记录恢复。
-fn closed_once(session: &Rc<Session>, context: Rc<Context>, archived: usize) {
-    let archived_now = context.archive.manifest().windows.len();
-    expect!(session, archived_now == archived + 1, "等待快照期间连点两次关闭,存档里只应多一份记录:{archived} -> {archived_now}");
-    let record = context.archive.manifest().windows.last().cloned().expect("关窗的记录进了存档");
-    let tab = record.tabs.last().expect("窗口里有标签");
-    expect!(session, tab.dirty, "关窗时文档是未保存的");
-    let Some(document_id) = tab.document_id.clone() else {
-        session.fail("未保存的文档要记下快照的 id");
-        return;
-    };
-    let snapshot = markleaf::data::recovery::read_recovery(&context.state_dir.join("recovery"), &document_id);
-    let Some(snapshot) = snapshot else {
-        session.fail("关窗时没把恢复快照落盘:最后这几秒的修改会丢");
-        return;
-    };
-    // 落盘的就是加斜体之后的内容。
-    let marked = snapshot.markdown.contains("*甲段正文*") || snapshot.markdown.contains("_甲段正文_");
-    println!("[probe] 关窗落盘的快照里有那处斜体 = {marked}");
-    expect!(session, marked, "关窗时落盘的快照应是最后一次修改之后的内容:{}", snapshot.markdown.lines().take(3).collect::<Vec<_>>().join(" | "));
+/// 关窗之后照记录恢复:干净的文件从磁盘读,刚存进去的修改自然在。
+fn closed_clean(session: &Rc<Session>, context: Rc<Context>, record: SessionWindow) {
     let window = context.new_window();
     window.restore_session(&record);
     window.present();
@@ -544,10 +543,11 @@ fn closed_once(session: &Rc<Session>, context: Rc<Context>, archived: usize) {
             let italic = "[...document.querySelectorAll('.ProseMirror em, .ProseMirror i')].map((node) => node.textContent)";
             read(session, window.clone(), italic, move |session, italic| {
                 println!("[probe] 恢复之后的斜体:{italic:?}");
-                expect!(session, italic == serde_json::json!(["甲段正文"]), "立刻关窗前做的修改应原样回来:{italic:?}");
+                expect!(session, italic == serde_json::json!(["甲段正文"]), "关窗前存的修改应在文件里,恢复后原样回来:{italic:?}");
                 let title = tab_title(&window);
-                expect!(session, title == "first.md •", "恢复之后文档应照旧是未保存的:{title:?}");
-                println!("[probe] 改完立刻关窗:修改回来了");
+                expect!(session, title == "first.md", "存过盘的文档恢复后是干净的:{title:?}");
+                println!("[probe] 改完立刻关窗并保存:修改在文件里,恢复后回来");
+                println!("[probe] 全部通过");
                 session.finish(Ok(()));
             });
         });
