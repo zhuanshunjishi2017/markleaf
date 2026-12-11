@@ -318,7 +318,8 @@ pub(crate) struct Dialog {
     owner: Rc<AppWindow>,
     lang: String,
     source: ExportSource,
-    catalog: &'static StyleCatalog,
+    /// 打开导出窗口时的样式目录快照(导入主题会重新装配全局目录,这里不跟着换)。
+    catalog: StyleCatalog,
     /// 填充控件期间忽略控件的变更信号。
     populating: Cell<bool>,
     options: RefCell<ExportOptions>,
@@ -378,7 +379,7 @@ fn dim_label(builder: gtk::builders::LabelBuilder) -> gtk::Label {
 impl Dialog {
     fn build(owner: Rc<AppWindow>) -> Dialog {
         let lang = owner.language().to_string();
-        let catalog = styles::global();
+        let catalog = styles::global().clone();
         // 调用方保证有活动标签。
         let source = owner.active_export_source().expect("导出窗口需要活动标签");
         let saved = owner.settings().borrow().export.to_options();

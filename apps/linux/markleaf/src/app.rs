@@ -42,6 +42,18 @@ pub fn session_path() -> PathBuf {
     storage_dirs().1.join("session/manifest.json")
 }
 
+/// 用户主题目录(XDG 数据目录):「添加主题」把 colors-*.css 复制到这里,
+/// 装配样式时排在资源目录之后,同名文件覆盖内置主题。
+pub fn user_themes_dir() -> PathBuf {
+    std::env::var("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| {
+            let home = std::env::var("HOME").unwrap_or_default();
+            PathBuf::from(home).join(".local/share")
+        })
+        .join("markleaf/themes")
+}
+
 pub fn run() -> glib::ExitCode {
     if std::env::args().any(|arg| arg == "--version") {
         println!("markleaf {}", env!("CARGO_PKG_VERSION"));
@@ -83,7 +95,8 @@ pub fn run() -> glib::ExitCode {
             *context.borrow_mut() = Some(build_context(&resources));
             // 样式目录(base.css / 排版样式 / 配色主题)全局装配一次;
             // 编辑器 ready 时的 applyStyles 与导出对话框都从这里取。
-            let styles = crate::export::styles::init(&[styles_root()]);
+            crate::export::styles::init(&[styles_root(), user_themes_dir()]);
+            let styles = crate::export::styles::global();
             log::info!(
                 "[styles] 样式加载完成: {} 个排版样式, {} 个配色主题 ({})",
                 styles.styles.len(),

@@ -164,6 +164,9 @@ mod find_replace;
 // 快捷键窗口:列表、录制、冲突、清除、恢复默认、键位挂回动作。
 #[path = "probe/shortcuts.rs"]
 mod shortcuts;
+// 主题设置:两页、颜色主题即时生效、跟随系统、排版样式应用到编辑器。
+#[path = "probe/theme_settings.rs"]
+mod theme_settings;
 
 const DEADLINE_SECONDS: u64 = 120;
 
@@ -204,6 +207,7 @@ fn main() {
         ("preferences", preferences::run),
         ("find_replace", find_replace::run),
         ("shortcuts", shortcuts::run),
+        ("theme_settings", theme_settings::run),
         ("state", state::run),
     ];
     let args: Vec<String> = std::env::args().skip(1).collect();

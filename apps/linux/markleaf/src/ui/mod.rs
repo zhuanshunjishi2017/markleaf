@@ -16,5 +16,6 @@ pub mod sidebar;
 pub mod shortcuts;
 pub mod shortcuts_window;
 pub mod tab_menu;
+pub mod theme_settings;
 pub mod topmost;
 pub mod window;

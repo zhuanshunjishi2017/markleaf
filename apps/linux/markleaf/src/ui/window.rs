@@ -1787,7 +1787,7 @@ impl AppWindow {
         let settings = self.settings.borrow();
         let dark = adw::StyleManager::default().is_dark();
         crate::export::styles::resolve_theme_id(
-            crate::export::styles::global(),
+            &crate::export::styles::global(),
             settings.follow_system_theme,
             dark,
             &settings.color_theme,
@@ -7090,69 +7090,9 @@ impl AppWindow {
         });
     }
 
-    /// 样式与配色(对齐 macOS 主题设置的精简版):选择排版样式与配色方案,确认后保存并重发样式。
-    /// Linux 暂不提供导入自定义主题、可选字体安装等 macOS 主题窗口的完整功能。
+    /// 主题设置(对齐 macOS 的主题设置窗口):颜色主题与排版样式两页,点选即生效。
     pub fn show_style_settings_dialog(self: &Rc<Self>) {
-        let catalog = crate::export::styles::global();
-        let dialog = gtk::Dialog::builder()
-            .title(self.tr_text("主题设置…"))
-            .transient_for(&self.window)
-            .modal(true)
-            .build();
-        let content = dialog.content_area();
-        let box_ = gtk::Box::new(gtk::Orientation::Vertical, 10);
-        box_.set_margin_top(12);
-        box_.set_margin_bottom(4);
-        box_.set_margin_start(12);
-        box_.set_margin_end(12);
-
-        let style_names: Vec<&str> = catalog.styles.iter().map(|s| s.display_name.as_str()).collect();
-        let style_dropdown = gtk::DropDown::from_strings(&style_names);
-        let current_style = self.settings.borrow().markdown_style.clone();
-        if let Some(index) = catalog.styles.iter().position(|s| s.id == current_style) {
-            style_dropdown.set_selected(index as u32);
-        }
-        let theme_names: Vec<&str> = catalog.color_themes.iter().map(|t| t.display_name.as_str()).collect();
-        let theme_dropdown = gtk::DropDown::from_strings(&theme_names);
-        if let Some(id) = self.current_theme_id() {
-            if let Some(index) = catalog.color_themes.iter().position(|t| t.id == id) {
-                theme_dropdown.set_selected(index as u32);
-            }
-        }
-
-        let style_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        style_row.append(&gtk::Label::new(Some(&self.tr_text("排版样式"))));
-        style_row.append(&style_dropdown);
-        let theme_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        theme_row.append(&gtk::Label::new(Some(&self.tr_text("配色方案"))));
-        theme_row.append(&theme_dropdown);
-        box_.append(&style_row);
-        box_.append(&theme_row);
-        content.append(&box_);
-
-        dialog.add_button(&self.tr_text("取消"), gtk::ResponseType::Cancel);
-        dialog.add_button(&self.tr_text("确定"), gtk::ResponseType::Ok);
-        let this = self.clone();
-        dialog.connect_response(move |dialog, response| {
-            if response == gtk::ResponseType::Ok {
-                let style_index = style_dropdown.selected() as usize;
-                let theme_index = theme_dropdown.selected() as usize;
-                if let Some(style) = catalog.styles.get(style_index) {
-                    this.settings.borrow_mut().markdown_style = style.id.clone();
-                }
-                if let Some(theme) = catalog.color_themes.get(theme_index) {
-                    let mut settings = this.settings.borrow_mut();
-                    settings.color_theme = theme.id.clone();
-                    // 显式选了配色就固定下来,不再跟随系统深浅。
-                    settings.follow_system_theme = false;
-                }
-                crate::app::persist_settings(&this.settings.borrow());
-                this.reapply_styles();
-                this.set_status(&this.tr_text("已应用样式与配色"));
-            }
-            dialog.close();
-        });
-        dialog.present();
+        crate::ui::theme_settings::show(self.clone());
     }
 
     /// 下发给内核的 applyStyles 载荷:整个样式目录 + 当前排版样式与配色主题。

@@ -3,7 +3,7 @@
 // 宿主在编辑器 ready 时把整个目录经 applyStyles 下发给内核;导出对话框也从这里取
 // 排版样式与配色方案的候选列表。
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{OnceLock, RwLock, RwLockReadGuard};
 
 use serde_json::{Value, json};
 
@@ -216,18 +216,146 @@ fn topological_sort(styles: Vec<StyleDefinition>) -> Vec<StyleDefinition> {
     sorted
 }
 
-static GLOBAL: OnceLock<StyleCatalog> = OnceLock::new();
+static GLOBAL: OnceLock<RwLock<StyleCatalog>> = OnceLock::new();
 
-/// 进程级样式目录:应用启动时装配一次(先装配者优先);未初始化(冒烟/诊断)时为空目录。
-pub fn init(directories: &[impl AsRef<Path>]) -> &'static StyleCatalog {
-    let _ = GLOBAL.set(StyleCatalog::load(directories).unwrap_or_else(empty));
-    GLOBAL.get_or_init(empty)
+/// 进程级样式目录:应用启动时装配;用户导入主题后可以重新装配。
+pub fn init(directories: &[impl AsRef<Path>]) {
+    let catalog = StyleCatalog::load(directories).unwrap_or_else(empty);
+    let cell = GLOBAL.get_or_init(|| RwLock::new(empty()));
+    *cell.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = catalog;
 }
 
-pub fn global() -> &'static StyleCatalog {
-    GLOBAL.get_or_init(empty)
+/// 重新装配样式目录(导入主题之后):目录顺序与 [`init`] 相同,后者覆盖前者同名文件。
+pub fn reload(directories: &[impl AsRef<Path>]) {
+    init(directories);
+}
+
+pub fn global() -> RwLockReadGuard<'static, StyleCatalog> {
+    GLOBAL.get_or_init(|| RwLock::new(empty())).read().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn empty() -> StyleCatalog {
     StyleCatalog { base_css: String::new(), styles: Vec::new(), color_themes: Vec::new() }
+}
+
+/// 主题文件的文件名要求(对齐 macOS StyleManager.isThemeFileName):
+/// `colors-<名字>.css`,名字不能为空,也不能带路径分隔符。
+pub fn is_theme_file_name(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix("colors-") else { return false };
+    let Some(stem) = rest.strip_suffix(".css") else { return false };
+    !stem.is_empty() && !stem.contains('/') && !stem.contains('\\')
+}
+
+/// 主题文件的内容要求(对齐 macOS StyleManager.isValidThemeContent):
+/// 有 `@type: color-theme` 标记,或至少一行可解析的颜色变量。
+pub fn has_theme_content(css: &str) -> bool {
+    css.contains("@type: color-theme")
+        || css.lines().any(|line| {
+            let line = line.trim();
+            line.starts_with("--") && line.contains(':')
+        })
+}
+
+/// 从主题 CSS 里取一个颜色变量(`#RGB` / `#RRGGBB`),用于主题列表的色块。
+pub fn css_color(css: &str, variable: &str) -> Option<(f64, f64, f64)> {
+    let prefix = format!("{variable}:");
+    for line in css.lines() {
+        let line = line.trim();
+        let Some(rest) = line.strip_prefix(&prefix) else { continue };
+        let value = rest.trim().trim_end_matches(';').trim();
+        return parse_hex_color(value);
+    }
+    None
+}
+
+fn parse_hex_color(value: &str) -> Option<(f64, f64, f64)> {
+    let hex = value.strip_prefix('#')?;
+    let pairs: Vec<u8> = match hex.len() {
+        3 => hex
+            .chars()
+            .map(|c| {
+                let digit = c.to_digit(16)? as u8;
+                Some(digit * 16 + digit)
+            })
+            .collect::<Option<Vec<_>>>()?,
+        6 => (0..3)
+            .map(|index| u8::from_str_radix(&hex[index * 2..index * 2 + 2], 16).ok())
+            .collect::<Option<Vec<_>>>()?,
+        _ => return None,
+    };
+    Some((f64::from(pairs[0]) / 255.0, f64::from(pairs[1]) / 255.0, f64::from(pairs[2]) / 255.0))
+}
+
+/// 需要可选字体包的排版样式:镜像 `packages/optional-fonts/catalog.json` 的
+/// styleId 与字体家族(字体包的安装器在 M4 接入;这里先用来标「缺字体」)。
+pub const OPTIONAL_STYLE_FONTS: &[(&str, &[&str])] = &[
+    (
+        "latex",
+        &["Latin Modern Roman", "Computer Modern", "CMU Serif", "Latin Modern Mono", "CMU Typewriter Text", "Computer Modern Typewriter"],
+    ),
+    ("notebook", &["LXGW WenKai", "LXGW WenKai Mono"]),
+    (
+        "retro-print",
+        &["Huiwen-Fangsong", "Huiwen-HKHei", "Huiwen-ZhengKai", "Huiwen-mincho", "KingHwaOldSong", "ZhaohuaMinA"],
+    ),
+];
+
+/// 该排版样式依赖、但一个字体家族都没装的可选字体包:返回各包缺的字体家族。
+/// `installed` 按字体家族名判断是否可用。
+pub fn missing_optional_fonts(style_id: &str, installed: &dyn Fn(&str) -> bool) -> Vec<&'static [&'static str]> {
+    OPTIONAL_STYLE_FONTS
+        .iter()
+        .filter(|(id, families)| *id == style_id && !families.iter().any(|family| installed(family)))
+        .map(|(_, families)| *families)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn theme_file_names_follow_the_colors_prefix_rule() {
+        assert!(is_theme_file_name("colors-solarized.css"));
+        assert!(!is_theme_file_name("solarized.css"));
+        assert!(!is_theme_file_name("colors-.css"));
+        assert!(!is_theme_file_name("colors-a/b.css"));
+        assert!(!is_theme_file_name("colors-a\\b.css"));
+    }
+
+    #[test]
+    fn theme_content_needs_a_marker_or_a_color_variable() {
+        assert!(has_theme_content("/* @type: color-theme */"));
+        assert!(has_theme_content(":root {\n  --bg-primary: #fff;\n}"));
+        assert!(!has_theme_content("body { color: red; }"));
+    }
+
+    #[test]
+    fn colors_are_read_from_css_variables() {
+        let css = ":root {\n  --bg-primary: #102030;\n  --theme-light: #abc;\n}";
+        let (r, g, b) = css_color(css, "--bg-primary").expect("bg");
+        assert!((r - 16.0 / 255.0).abs() < 1e-9);
+        assert!((g - 32.0 / 255.0).abs() < 1e-9);
+        assert!((b - 48.0 / 255.0).abs() < 1e-9);
+        let (r, g, b) = css_color(css, "--theme-light").expect("accent");
+        assert!((r - 170.0 / 255.0).abs() < 1e-9);
+        assert!((g - 187.0 / 255.0).abs() < 1e-9);
+        assert!((b - 204.0 / 255.0).abs() < 1e-9);
+        assert_eq!(css_color(css, "--missing"), None);
+        assert_eq!(css_color("--x: not-a-color;", "--x"), None);
+    }
+
+    #[test]
+    fn optional_font_packs_are_missing_only_when_no_family_is_installed() {
+        // 一个家族装了就够:样式的回退链能用上它。
+        let installed_all = |family: &str| family == "CMU Serif";
+        assert!(missing_optional_fonts("latex", &installed_all).is_empty());
+        let installed_none = |_: &str| false;
+        let missing = missing_optional_fonts("latex", &installed_none);
+        assert_eq!(missing.len(), 1);
+        assert!(missing[0].contains(&"Latin Modern Roman"));
+        // 没有可选字体依赖的样式不受影响。
+        assert!(missing_optional_fonts("serif", &installed_none).is_empty());
+        assert!(missing_optional_fonts("notebook", &|family: &str| family == "LXGW WenKai").is_empty());
+    }
 }
