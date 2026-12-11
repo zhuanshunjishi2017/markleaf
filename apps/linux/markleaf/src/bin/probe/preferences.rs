@@ -259,8 +259,126 @@ fn code_highlight(session: &Rc<Session>, context: Rc<Context>) {
             "document.querySelectorAll('.ProseMirror .ml-code-keyword, .ProseMirror .ml-code-string, .ProseMirror .ml-code-number').length === 0",
             "代码 token 消失",
             60,
-            move |session| images_directory(session, context),
+            move |session| visual_settings(session, context),
         );
+    });
+}
+
+
+/// 标题为 `title` 的子窗口(可视化 / 字体 / Markdown 行为;与偏好窗口同为 AdwWindow)。
+fn subwindow(title: &str) -> Option<adw::Window> {
+    gtk::Window::list_toplevels().into_iter().find_map(|widget| {
+        widget
+            .downcast::<adw::Window>()
+            .ok()
+            .filter(|window| window.is_mapped() && window.title().is_some_and(|value| value == title))
+    })
+}
+
+/// 点子窗口的「完成」。
+fn click_done(session: &Rc<Session>, window: &adw::Window) {
+    let done = super::widgets::find_all_matching(window, &|widget| {
+        widget
+            .downcast_ref::<gtk::Button>()
+            .is_some_and(|button| button.label().as_deref() == Some("完成"))
+    });
+    match done.into_iter().find_map(|widget| widget.downcast::<gtk::Button>().ok()) {
+        Some(button) => button.emit_clicked(),
+        None => session.fail("子窗口里找不到「完成」"),
+    }
+}
+
+/// 等设置文件包含 `needle`。
+fn wait_settings(session: &Rc<Session>, context: Rc<Context>, needle: &'static str, what: &'static str, next: impl FnOnce(&Rc<Session>, Rc<Context>) + 'static) {
+    let path = context.settings_path.clone();
+    wait_for(session, what, 60, move || {
+        std::fs::read_to_string(&path).is_ok_and(|text| text.contains(needle))
+    }, move |session| next(session, context));
+}
+
+/// 可视化子窗口:把行高调到 2.5,完成后写入设置并下发。
+fn visual_settings(session: &Rc<Session>, context: Rc<Context>) {
+    println!("[probe] 偏好设置:可视化子窗口");
+    let Some(preferences) = preferences_window() else {
+        session.fail("偏好窗口不见了");
+        return;
+    };
+    preferences.set_visible_page_name("editor");
+    let Some(row) = find_action(&preferences, "可视化设置…") else {
+        session.fail("编辑器页里找不到「可视化设置…」");
+        return;
+    };
+    adw::prelude::ActionRowExt::activate(&row);
+    wait_for(session, "可视化设置窗口", 60, || subwindow("可视化设置…").is_some(), move |session| {
+        let window = subwindow("可视化设置…").expect("可视化窗口");
+        let Some(spin) = find_spin(&window, "行高") else {
+            session.fail("可视化窗口里找不到「行高」");
+            return;
+        };
+        spin.set_value(2.5);
+        click_done(session, &window);
+        wait_settings(session, context.clone(), "\"visualLineHeight\": 2.5", "行高写入设置", |session, context| {
+            wait_js(
+                session,
+                context.window.clone(),
+                "document.documentElement.style.getPropertyValue('--ml-line-height') === '2.50'",
+                "页面行高按 2.5 生效",
+                60,
+                move |session| fonts_settings(session, context),
+            );
+        });
+    });
+}
+
+/// 字体子窗口:源码字号改成 20。
+fn fonts_settings(session: &Rc<Session>, context: Rc<Context>) {
+    println!("[probe] 偏好设置:字体子窗口");
+    let Some(preferences) = preferences_window() else {
+        session.fail("偏好窗口不见了");
+        return;
+    };
+    let Some(row) = find_action(&preferences, "字体设置…") else {
+        session.fail("编辑器页里找不到「字体设置…」");
+        return;
+    };
+    adw::prelude::ActionRowExt::activate(&row);
+    wait_for(session, "字体设置窗口", 60, || subwindow("字体设置…").is_some(), move |session| {
+        let window = subwindow("字体设置…").expect("字体窗口");
+        let Some(spin) = find_spin(&window, "源码字号") else {
+            session.fail("字体窗口里找不到「源码字号」");
+            return;
+        };
+        spin.set_value(20.0);
+        click_done(session, &window);
+        wait_settings(session, context.clone(), "\"sourceFontSize\": 20", "源码字号写入设置", move |session, context| {
+            markdown_settings(session, context);
+        });
+    });
+}
+
+/// Markdown 行为子窗口:代码围栏改成波浪号。
+fn markdown_settings(session: &Rc<Session>, context: Rc<Context>) {
+    println!("[probe] 偏好设置:Markdown 行为子窗口");
+    let Some(preferences) = preferences_window() else {
+        session.fail("偏好窗口不见了");
+        return;
+    };
+    let Some(row) = find_action(&preferences, "Markdown 行为…") else {
+        session.fail("编辑器页里找不到「Markdown 行为…」");
+        return;
+    };
+    adw::prelude::ActionRowExt::activate(&row);
+    wait_for(session, "Markdown 行为窗口", 60, || subwindow("Markdown 行为…").is_some(), move |session| {
+        let window = subwindow("Markdown 行为…").expect("Markdown 窗口");
+        let Some(combo) = find_combo(&window, "代码围栏") else {
+            session.fail("Markdown 窗口里找不到「代码围栏」");
+            return;
+        };
+        combo.set_selected(1);
+        click_done(session, &window);
+        wait_settings(session, context.clone(), "\"markdownCodeFence\": \"tilde\"", "代码围栏写入设置", move |session, context| {
+            images_directory(session, context);
+        });
     });
 }
 

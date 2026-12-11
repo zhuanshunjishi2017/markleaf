@@ -5,68 +5,11 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::gio;
 
+use super::form::*;
 use super::model::*;
 use crate::data::settings::AppSettings;
 use crate::documents::controller::ENCODING_CHOICES;
 use crate::ui::window::AppWindow;
-
-fn tr(lang: &str, key: &str) -> String {
-    crate::l10n::lookup(lang, key).unwrap_or(key).to_string()
-}
-
-fn tr_group(lang: &str, title: &str) -> adw::PreferencesGroup {
-    adw::PreferencesGroup::builder().title(tr(lang, title)).build()
-}
-
-fn tr_page(lang: &str, name: &str, title: &str, icon: &str) -> adw::PreferencesPage {
-    adw::PreferencesPage::builder().name(name).title(tr(lang, title)).icon_name(icon).build()
-}
-
-fn tr_switch(lang: &str, title: &str, on: bool, changed: impl Fn(bool) + 'static) -> adw::SwitchRow {
-    let row = adw::SwitchRow::builder().title(tr(lang, title)).active(on).build();
-    row.connect_active_notify(move |row| changed(row.is_active()));
-    row
-}
-
-fn tr_combo(
-    lang: &str,
-    title: &str,
-    labels: &[String],
-    selected: u32,
-    changed: impl Fn(u32) + 'static,
-) -> adw::ComboRow {
-    let labels = labels.iter().map(String::as_str).collect::<Vec<_>>();
-    let model = gtk::StringList::new(&labels);
-    let row = adw::ComboRow::builder().title(tr(lang, title)).model(&model).selected(selected).build();
-    row.connect_selected_notify(move |row| changed(row.selected()));
-    row
-}
-
-fn tr_spin(lang: &str, title: &str, value: f64, lower: f64, upper: f64, changed: impl Fn(i32) + 'static) -> adw::SpinRow {
-    let adjustment = gtk::Adjustment::new(value, lower, upper, 1.0, 5.0, 0.0);
-    let row = adw::SpinRow::builder().title(tr(lang, title)).adjustment(&adjustment).build();
-    let adjustment_for_change = adjustment.clone();
-    row.connect_output(move |_| false);
-    adjustment.connect_value_changed(move |adjustment| changed(adjustment.value().round() as i32));
-    let _ = adjustment_for_change;
-    row
-}
-
-fn tr_entry(lang: &str, title: &str, text: &str, changed: impl Fn(String) + 'static) -> adw::EntryRow {
-    let row = adw::EntryRow::builder().title(tr(lang, title)).text(text).build();
-    let commit = Rc::new(move |row: &adw::EntryRow| changed(row.text().to_string()));
-    let apply = commit.clone();
-    row.connect_apply(move |row| apply(row));
-    let enter = commit.clone();
-    row.connect_entry_activated(move |row| enter(row));
-    row
-}
-
-fn tr_action(lang: &str, title: &str, activated: impl Fn() + 'static) -> adw::ActionRow {
-    let row = adw::ActionRow::builder().title(tr(lang, title)).activatable(true).build();
-    row.connect_activated(move |_| activated());
-    row
-}
 
 fn directory_row(lang: &str, owner: &Rc<AppWindow>, path: String, changed: impl Fn(String) + 'static) -> adw::EntryRow {
     let row = tr_entry(lang, "默认目录", &path, changed);
@@ -87,26 +30,6 @@ fn directory_row(lang: &str, owner: &Rc<AppWindow>, path: String, changed: impl 
     });
     row.add_suffix(&browse);
     row
-}
-
-fn tr_confirm(lang: &str, owner: &Rc<AppWindow>, heading: &str, on_accept: impl Fn() + 'static) {
-    let dialog = adw::MessageDialog::builder()
-        .heading(tr(lang, heading))
-        .transient_for(owner.gtk_window())
-        .modal(true)
-        .build();
-    dialog.add_response("cancel", &tr(lang, "取消"));
-    dialog.add_response("accept", &tr(lang, "确定"));
-    dialog.set_response_appearance("accept", adw::ResponseAppearance::Destructive);
-    let lang = lang.to_string();
-    dialog.connect_response(None, move |dialog, response| {
-        if response == "accept" {
-            on_accept();
-        }
-        let _ = lang;
-        dialog.close();
-    });
-    dialog.present();
 }
 
 /// 页面在窗口里的 index:按 PreferencesPage 的 name 找,找不到就用打开时的页。
@@ -261,13 +184,25 @@ fn editor_page(lang: &str, owner: &Rc<AppWindow>, settings: &AppSettings) -> adw
     }));
     page.add(&document);
 
+    let visual = tr_group(lang, "可视化");
+    let owner_for_visual = owner.clone();
+    visual.add(&tr_action(lang, "可视化设置…", move || super::show_visual(owner_for_visual.clone())));
+    page.add(&visual);
+
     let source = tr_group(lang, "源码模式");
+    let owner_for_fonts = owner.clone();
+    source.add(&tr_action(lang, "字体设置…", move || super::show_fonts(owner_for_fonts.clone())));
     let owner_for_indent = owner.clone();
     source.add(&tr_spin(lang, "默认缩进宽度", f64::from(settings.source_indent_width), 2.0, 8.0, move |width| {
         owner_for_indent.settings().borrow_mut().source_indent_width = width;
         commit(&owner_for_indent);
     }));
     page.add(&source);
+
+    let markdown = tr_group(lang, "Markdown 行为");
+    let owner_for_markdown = owner.clone();
+    markdown.add(&tr_action(lang, "Markdown 行为…", move || super::show_markdown_behavior(owner_for_markdown.clone())));
+    page.add(&markdown);
 
     let zoom = tr_group(lang, "缩放视图");
     let owner_for_restore = owner.clone();
@@ -456,13 +391,6 @@ fn images_page(lang: &str, owner: &Rc<AppWindow>, settings: &AppSettings) -> adw
     }));
     page.add(&directory);
     page
-}
-
-fn commit(owner: &Rc<AppWindow>) {
-    owner.settings().borrow_mut().normalize();
-    crate::app::persist_settings(&owner.settings().borrow());
-    owner.apply_preferences_to_all();
-    owner.set_status(&owner.tr_text("已保存"));
 }
 
 fn open_directory(path: &std::path::Path) {
