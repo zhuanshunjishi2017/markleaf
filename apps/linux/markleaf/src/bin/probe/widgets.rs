@@ -385,7 +385,8 @@ fn confirm_selection(
     let script = FOLLOWED
         .replacen("__NEEDLE__", &serde_json::to_string(placement.needle).expect("字符串总能序列化成 JSON"), 1)
         .replacen("__START__", &placement.start.to_string(), 1)
-        .replacen("__END__", &placement.end.to_string(), 1);
+        .replacen("__END__", &placement.end.to_string(), 1)
+        .replace("__TEXT_POINTS__", TEXT_POINTS);
     js(session, webview.clone(), &script, move |session, value| {
         if value["followed"] == true {
             next(session);
@@ -433,15 +434,25 @@ fn place_selection(
     next: impl FnOnce(&Rc<Session>) + 'static,
 ) {
     let (detour, target) = (PLACE.to_owned(), PLACE.to_owned());
-    let detour = detour.replacen("__RANGE__", "range.setStart(node, at); range.setEnd(node, at);", 1);
+    let detour = detour.replacen(
+        "__RANGE__",
+        "const start = point(at); const end = point(at); range.setStart(start.node, start.offset); range.setEnd(end.node, end.offset);",
+        1,
+    );
     let target = target.replacen(
         "__RANGE__",
-        &format!("range.setStart(node, at + {start}); range.setEnd(node, at + {end});"),
+        &format!(
+            "const start = point(at + {start}); const end = point(at + {end}); range.setStart(start.node, start.offset); range.setEnd(end.node, end.offset);"
+        ),
         1,
     );
     let (detour, target) = (
-        detour.replacen("__NEEDLE__", &serde_json::to_string(needle).expect("字符串总能序列化成 JSON"), 1),
-        target.replacen("__NEEDLE__", &serde_json::to_string(needle).expect("字符串总能序列化成 JSON"), 1),
+        detour
+            .replacen("__NEEDLE__", &serde_json::to_string(needle).expect("字符串总能序列化成 JSON"), 1)
+            .replace("__TEXT_POINTS__", TEXT_POINTS),
+        target
+            .replacen("__NEEDLE__", &serde_json::to_string(needle).expect("字符串总能序列化成 JSON"), 1)
+            .replace("__TEXT_POINTS__", TEXT_POINTS),
     );
     place(session, webview, detour, target, move |session, value| {
         expect!(session, value["placed"] == true, "没能在编辑器里定位「{needle}」:{value}");
@@ -449,62 +460,86 @@ fn place_selection(
     });
 }
 
-/// 选区落在第一个包含 __NEEDLE__ 的文本节点上;__RANGE__ 处决定具体落在哪。
+/// 先按文档顺序找文本节点,尽量把选区留在同一个节点里;只有代码高亮把文字拆成
+/// token、单节点找不到时才跨节点拼接。块交界处的两个偏移是等价的,但选前一节点的末尾
+/// 会把块间的换行也带进选区,所以能留在同一节点时就留在同一节点。
+const TEXT_POINTS: &str = r#"
+  const nodes = [];
+  const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+  let node;
+  let at = -1;
+  let single = null;
+  let length = 0;
+  while ((node = walker.nextNode())) {
+    const size = node.textContent.length;
+    if (single === null) {
+      const found = node.textContent.indexOf(needle);
+      if (found >= 0) {
+        single = { node, at: found };
+        at = found;
+      }
+    }
+    if (size === 0) continue;
+    nodes.push({ node, start: length, end: length + size });
+    length += size;
+  }
+  if (at < 0) at = nodes.map(part => part.node.textContent).join('').indexOf(needle);
+  const point = (index) => {
+    if (single) return { node: single.node, offset: single.at + index - at };
+    for (const part of nodes) {
+      if (index < part.end) return { node: part.node, offset: index - part.start };
+    }
+    const last = nodes[nodes.length - 1];
+    return { node: last.node, offset: last.end - last.start };
+  };
+"#;
+
+/// 选区落在第一个包含 __NEEDLE__ 的文字上(单节点优先,必要时跨 token 节点);__RANGE__ 处决定具体落在哪。
 const PLACE: &str = r#"(() => {
   const editor = document.querySelector('.ProseMirror');
   const needle = __NEEDLE__;
-  const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
-  let node;
-  while ((node = walker.nextNode())) {
-    const at = node.textContent.indexOf(needle);
-    if (at < 0) continue;
-    const range = document.createRange();
-    __RANGE__
-    const selection = window.getSelection();
-    selection.removeAllRanges();
-    selection.addRange(range);
-    return { placed: true, selected: selection.toString() };
-  }
-  return { placed: false, reason: 'not found' };
+__TEXT_POINTS__
+  if (!single && at < 0) return { placed: false, reason: 'not found' };
+  const range = document.createRange();
+  __RANGE__
+  const selection = window.getSelection();
+  selection.removeAllRanges();
+  selection.addRange(range);
+  return { placed: true, selected: selection.toString() };
 })()"#;
 
-/// 此刻的选区是不是 [`PLACE`] 摆出来的那一个(同一个文本节点、同样的起止),编辑器自己的选区
-/// 是不是与它一致。查找文本节点的办法与摆选区时相同;`posAtDOM` 把页面里的位置换算成文档位置。
+/// 此刻的选区是不是 [`PLACE`] 摆出来的那一个(边界节点与偏移都相同),编辑器自己的选区
+/// 是不是与它一致。定位文本节点的办法与摆选区时相同;`posAtDOM` 把页面里的位置换算成文档位置。
 const FOLLOWED: &str = r#"(() => {
   const editor = document.querySelector('.ProseMirror');
   const view = editor && editor.editor ? editor.editor.view : null;
   const needle = __NEEDLE__;
-  let node;
-  const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
-  while ((node = walker.nextNode())) {
-    const at = node.textContent.indexOf(needle);
-    if (at < 0) continue;
-    const from = at + __START__;
-    const to = at + __END__;
-    const selection = window.getSelection();
-    const range = selection && selection.rangeCount ? selection.getRangeAt(0) : null;
-    if (!range || range.startContainer !== node || range.startOffset !== from || range.endContainer !== node || range.endOffset !== to) {
-      return { followed: false, why: 'selection moved', selected: selection ? selection.toString() : null };
-    }
-    if (!view) return { followed: false, why: '编辑器实例不在根节点上' };
-    let docFrom; let docTo;
-    try {
-      docFrom = view.posAtDOM(node, from);
-      docTo = view.posAtDOM(node, to);
-    } catch (error) {
-      return { followed: false, why: String(error) };
-    }
-    const state = view.state.selection;
-    return {
-      followed: state.from === docFrom && state.to === docTo,
-      why: '内核还没跟上',
-      kernel: state.from + '-' + state.to,
-      expected: docFrom + '-' + docTo,
-      selected: selection.toString(),
-      focused: view.hasFocus(),
-    };
+__TEXT_POINTS__
+  if (at < 0) return { followed: false, why: '页面上找不到这段文字' };
+  const start = point(at + __START__);
+  const end = point(at + __END__);
+  const selection = window.getSelection();
+  const range = selection && selection.rangeCount ? selection.getRangeAt(0) : null;
+  if (!range || range.startContainer !== start.node || range.startOffset !== start.offset || range.endContainer !== end.node || range.endOffset !== end.offset) {
+    return { followed: false, why: 'selection moved', selected: selection ? selection.toString() : null };
   }
-  return { followed: false, why: '页面上找不到这段文字' };
+  if (!view) return { followed: false, why: '编辑器实例不在根节点上' };
+  let docFrom; let docTo;
+  try {
+    docFrom = view.posAtDOM(start.node, start.offset);
+    docTo = view.posAtDOM(end.node, end.offset);
+  } catch (error) {
+    return { followed: false, why: String(error) };
+  }
+  const state = view.state.selection;
+  return {
+    followed: state.from === docFrom && state.to === docTo,
+    why: '内核还没跟上',
+    kernel: state.from + '-' + state.to,
+    expected: docFrom + '-' + docTo,
+    selected: selection.toString(),
+    focused: view.hasFocus(),
+  };
 })()"#;
 
 /// 把光标放到编辑器里第 `index` 个 `selector` 元素的内容末尾(空表格单元这类没有文本节点的地方:

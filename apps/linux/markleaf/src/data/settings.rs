@@ -90,8 +90,32 @@ pub struct AppSettings {
     pub follow_system_theme: bool,
     pub default_light_theme_id: String,
     pub default_dark_theme_id: String,
+    /// 可视化排版(对齐 macOS / Windows 的同名设置)。
+    pub visual_line_height: f64,
+    pub visual_font_size: i32,
+    pub visual_max_content_width: i32,
+    pub visual_ignore_max_width: bool,
+    pub visual_adaptive_justification: bool,
+    pub allow_table_column_resize: bool,
+    pub source_font_size: i32,
+    /// 源码模式的西文与中文字体;空中文 = 系统默认,空西文 = monospace。
+    pub source_font_family: String,
+    pub source_cjk_font_family: String,
+    /// CJK 排版语言:zh-Hans / zh-Hant / ja / ko。
+    pub cjk_language_tag: String,
     pub visual_cjk_auto_spacing: bool,
+    pub show_code_highlight: bool,
+    pub show_paragraph_block_handle: bool,
     pub source_indent_width: i32,
+    /// Markdown 行为(对齐 macOS / Windows 的同名设置)。
+    pub exit_block_on_empty_enter: bool,
+    pub use_shift_enter_hard_break: bool,
+    pub escape_literal_symbols: bool,
+    pub escape_markdown_literal_symbols: bool,
+    pub code_block_spellcheck: bool,
+    pub markdown_code_fence: String,
+    pub markdown_emphasis_marker: String,
+    pub markdown_bullet_marker: String,
     pub new_line_style: String,
     pub default_encoding: String,
     pub snapshot_interval_seconds: i32,
@@ -130,6 +154,44 @@ pub struct AppSettings {
 }
 
 impl AppSettings {
+    /// 把设置拉回桌面端约定的合法范围。加载旧设置、偏好设置保存前都调用;
+    /// 未知枚举值回退默认,避免把非法值发给内核。
+    pub fn normalize(&mut self) {
+        self.export.normalize();
+        self.zoom_percent = self.zoom_percent.clamp(50, 300);
+        self.snapshot_interval_seconds = self.snapshot_interval_seconds.clamp(10, 300);
+        self.visual_line_height = if self.visual_line_height.is_finite() {
+            self.visual_line_height.clamp(1.0, 3.0)
+        } else {
+            1.75
+        };
+        self.visual_font_size = self.visual_font_size.clamp(12, 24);
+        self.visual_max_content_width = self.visual_max_content_width.clamp(600, 1200);
+        self.source_font_size = self.source_font_size.clamp(12, 24);
+        self.source_indent_width = self.source_indent_width.clamp(2, 8);
+        self.source_font_family = if self.source_font_family.trim().is_empty() {
+            "monospace".into()
+        } else {
+            self.source_font_family.trim().to_string()
+        };
+        self.source_cjk_font_family = self.source_cjk_font_family.trim().to_string();
+        if !matches!(self.cjk_language_tag.as_str(), "zh-Hans" | "zh-Hant" | "ja" | "ko") {
+            self.cjk_language_tag = "zh-Hans".into();
+        }
+        if !matches!(self.markdown_code_fence.as_str(), "backtick" | "tilde") {
+            self.markdown_code_fence = "backtick".into();
+        }
+        if !matches!(self.markdown_emphasis_marker.as_str(), "asterisk" | "underscore") {
+            self.markdown_emphasis_marker = "asterisk".into();
+        }
+        if !matches!(self.markdown_bullet_marker.as_str(), "dash" | "asterisk" | "plus") {
+            self.markdown_bullet_marker = "dash".into();
+        }
+        if !matches!(self.new_line_style.as_str(), "lf" | "crlf") {
+            self.new_line_style = "lf".into();
+        }
+    }
+
     /// 记录最近文件(新开顶置去重,上限 10;对齐桌面 recentFiles 语义)。
     pub fn remember_recent_file(&mut self, path: &str, name: &str) {
         if !self.record_recent_files {
@@ -223,8 +285,28 @@ impl Default for AppSettings {
             follow_system_theme: true,
             default_light_theme_id: "apple-blue".into(),
             default_dark_theme_id: "apple-dark".into(),
+            visual_line_height: 1.75,
+            visual_font_size: 16,
+            visual_max_content_width: 820,
+            visual_ignore_max_width: false,
+            visual_adaptive_justification: false,
+            allow_table_column_resize: true,
+            source_font_size: 14,
+            source_font_family: "monospace".into(),
+            source_cjk_font_family: String::new(),
+            cjk_language_tag: "zh-Hans".into(),
             visual_cjk_auto_spacing: true,
+            show_code_highlight: true,
+            show_paragraph_block_handle: true,
             source_indent_width: 2,
+            exit_block_on_empty_enter: false,
+            use_shift_enter_hard_break: true,
+            escape_literal_symbols: false,
+            escape_markdown_literal_symbols: false,
+            code_block_spellcheck: false,
+            markdown_code_fence: "backtick".into(),
+            markdown_emphasis_marker: "asterisk".into(),
+            markdown_bullet_marker: "dash".into(),
             new_line_style: "lf".into(),
             default_encoding: "UTF-8".into(),
             snapshot_interval_seconds: 30,
@@ -256,8 +338,8 @@ pub fn load_settings(path: &Path) -> AppSettings {
     };
     match serde_json::from_str::<AppSettings>(&text) {
         Ok(mut settings) => {
-            // 导出选项里的非法值(未知格式/纸张、越界边距等)加载时拉回合法范围。
-            settings.export.normalize();
+            // 导出选项与编辑器设置的非法值加载时拉回合法范围。
+            settings.normalize();
             settings
         }
         Err(err) => {
@@ -300,6 +382,108 @@ mod tests {
         assert_eq!(settings.zoom_percent, 120);
         assert_eq!(settings.startup_action, crate::data::session::StartupAction::RestoreSession);
         assert_eq!((settings.last_folder.clone(), settings.last_file.clone()), (None, None));
+    }
+
+    #[test]
+    fn editor_settings_without_the_new_keys_get_the_desktop_defaults() {
+        let settings: AppSettings = serde_json::from_str(r#"{"zoomPercent":120}"#).expect("parse");
+        assert_eq!(settings.visual_line_height, 1.75);
+        assert_eq!(settings.visual_font_size, 16);
+        assert_eq!(settings.visual_max_content_width, 820);
+        assert!(!settings.visual_ignore_max_width);
+        assert!(!settings.visual_adaptive_justification);
+        assert!(settings.allow_table_column_resize);
+        assert_eq!(settings.source_font_size, 14);
+        assert_eq!(settings.source_font_family, "monospace");
+        assert!(settings.source_cjk_font_family.is_empty());
+        assert_eq!(settings.cjk_language_tag, "zh-Hans");
+        assert!(settings.show_code_highlight);
+        assert!(settings.show_paragraph_block_handle);
+        assert!(!settings.exit_block_on_empty_enter);
+        assert!(settings.use_shift_enter_hard_break);
+        assert!(!settings.escape_literal_symbols);
+        assert!(!settings.escape_markdown_literal_symbols);
+        assert!(!settings.code_block_spellcheck);
+        assert_eq!(settings.markdown_code_fence, "backtick");
+        assert_eq!(settings.markdown_emphasis_marker, "asterisk");
+        assert_eq!(settings.markdown_bullet_marker, "dash");
+    }
+
+    #[test]
+    fn editor_settings_use_the_desktop_names_and_round_trip() {
+        let settings: AppSettings = serde_json::from_str(
+            r#"{"visualLineHeight":2.1,"visualFontSize":19,"visualMaxContentWidth":900,"visualIgnoreMaxWidth":true,"visualAdaptiveJustification":true,"allowTableColumnResize":false,"sourceFontSize":17,"sourceFontFamily":"Test Mono","sourceCjkFontFamily":"Noto Sans CJK","cjkLanguageTag":"ja","showCodeHighlight":false,"showParagraphBlockHandle":false,"sourceIndentWidth":4,"exitBlockOnEmptyEnter":true,"useShiftEnterHardBreak":false,"escapeLiteralSymbols":true,"escapeMarkdownLiteralSymbols":true,"codeBlockSpellcheck":true,"markdownCodeFence":"tilde","markdownEmphasisMarker":"underscore","markdownBulletMarker":"plus"}"#,
+        )
+        .expect("parse");
+        assert_eq!(settings.visual_line_height, 2.1);
+        assert_eq!(settings.visual_font_size, 19);
+        assert_eq!(settings.visual_max_content_width, 900);
+        assert!(settings.visual_ignore_max_width);
+        assert!(settings.visual_adaptive_justification);
+        assert!(!settings.allow_table_column_resize);
+        assert_eq!(settings.source_font_size, 17);
+        assert_eq!(settings.source_font_family, "Test Mono");
+        assert_eq!(settings.source_cjk_font_family, "Noto Sans CJK");
+        assert_eq!(settings.cjk_language_tag, "ja");
+        assert!(!settings.show_code_highlight);
+        assert!(!settings.show_paragraph_block_handle);
+        assert_eq!(settings.source_indent_width, 4);
+        assert!(settings.exit_block_on_empty_enter);
+        assert!(!settings.use_shift_enter_hard_break);
+        assert!(settings.escape_literal_symbols);
+        assert!(settings.escape_markdown_literal_symbols);
+        assert!(settings.code_block_spellcheck);
+        assert_eq!(settings.markdown_code_fence, "tilde");
+        assert_eq!(settings.markdown_emphasis_marker, "underscore");
+        assert_eq!(settings.markdown_bullet_marker, "plus");
+
+        let text = serde_json::to_string(&settings).expect("serialize");
+        for key in [
+            "\"visualLineHeight\"", "\"visualFontSize\"", "\"visualMaxContentWidth\"", "\"visualIgnoreMaxWidth\"",
+            "\"visualAdaptiveJustification\"", "\"allowTableColumnResize\"", "\"sourceFontSize\"", "\"sourceFontFamily\"",
+            "\"sourceCjkFontFamily\"", "\"cjkLanguageTag\"", "\"showCodeHighlight\"", "\"showParagraphBlockHandle\"",
+            "\"sourceIndentWidth\"", "\"exitBlockOnEmptyEnter\"", "\"useShiftEnterHardBreak\"", "\"escapeLiteralSymbols\"",
+            "\"escapeMarkdownLiteralSymbols\"", "\"codeBlockSpellcheck\"", "\"markdownCodeFence\"",
+            "\"markdownEmphasisMarker\"", "\"markdownBulletMarker\"",
+        ] {
+            assert!(text.contains(key), "settings should use the desktop key {key}");
+        }
+    }
+
+    #[test]
+    fn editor_settings_are_normalized_to_the_desktop_ranges() {
+        let mut settings = AppSettings {
+            visual_line_height: f64::NAN,
+            visual_font_size: 2,
+            visual_max_content_width: 9_999,
+            source_font_size: 0,
+            source_indent_width: 99,
+            cjk_language_tag: "unknown".into(),
+            markdown_code_fence: "unknown".into(),
+            markdown_emphasis_marker: "unknown".into(),
+            markdown_bullet_marker: "unknown".into(),
+            source_font_family: "  Test Mono  ".into(),
+            source_cjk_font_family: "  Noto Sans CJK  ".into(),
+            ..AppSettings::default()
+        };
+        settings.normalize();
+        assert_eq!(settings.visual_line_height, 1.75);
+        assert_eq!(settings.visual_font_size, 12);
+        assert_eq!(settings.visual_max_content_width, 1_200);
+        assert_eq!(settings.source_font_size, 12);
+        assert_eq!(settings.source_indent_width, 8);
+        assert_eq!(settings.cjk_language_tag, "zh-Hans");
+        assert_eq!(settings.markdown_code_fence, "backtick");
+        assert_eq!(settings.markdown_emphasis_marker, "asterisk");
+        assert_eq!(settings.markdown_bullet_marker, "dash");
+        assert_eq!(settings.source_font_family, "Test Mono");
+        assert_eq!(settings.source_cjk_font_family, "Noto Sans CJK");
+
+        settings.visual_line_height = 99.0;
+        settings.source_font_family = String::new();
+        settings.normalize();
+        assert_eq!(settings.visual_line_height, 3.0);
+        assert_eq!(settings.source_font_family, "monospace");
     }
 
     #[test]

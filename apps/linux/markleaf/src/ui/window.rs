@@ -1980,9 +1980,10 @@ impl AppWindow {
             let apply = HostMessage::apply_styles(&frontend_id, this.apply_styles_payload());
             webview.post_to_editor(&apply);
         });
-        // stylesApplied → loadDocument(时序链第二拍)。
+        // stylesApplied → 设置下发 → loadDocument(时序链第二拍)。
         let webview = state.webview.clone();
         let state_for_styles = state.clone();
+        let this_for_settings = self.clone();
         let pending_styles: Rc<RefCell<bool>> = Rc::new(RefCell::new(true));
         let pending_styles_for_cb = pending_styles.clone();
         state.webview.connect_on_message_type(EditorMessageType::StylesApplied, move || {
@@ -1992,6 +1993,10 @@ impl AppWindow {
             }
             *flag = false;
             drop(flag);
+            // 文档还没载入,但编辑器已经建好:此刻下发字号、缩进、代码高亮、语言等设置,
+            // loadDocument 创建源码编辑器与文档视图时就会用上。消息走已有 command 通道,
+            // 不改协议;内核在 documentLoaded=false 时放行这些文档无关的设置。
+            this_for_settings.send_editor_settings(&state_for_styles);
             // 重启编辑器的回放:重启前记下的内容与状态原样放回去(脏的照旧脏,干净的照旧
             // 干净)。取走之后清掉,只管这一次载入。
             let restart = state_for_styles.document.borrow_mut().pending_restart.take();
@@ -6808,7 +6813,9 @@ impl AppWindow {
             .map(|theme| theme.css.as_str())
             .unwrap_or("");
         let active_style = self.settings.borrow().markdown_style.clone();
-        catalog.apply_styles_payload(&active_style, theme_css, false)
+        let mut payload = catalog.apply_styles_payload(&active_style, theme_css, false);
+        super::editor_settings::apply_host_style_overrides(&mut payload);
+        payload
     }
 
     /// 把当前样式目录与主题重新下发给所有标签(深浅切换时)。
@@ -6817,6 +6824,39 @@ impl AppWindow {
         for state in self.tab_states.borrow().iter() {
             let document_id = state.document.borrow().document_id.clone();
             state.webview.post_to_editor(&HostMessage::apply_styles(&document_id, payload.clone()));
+        }
+    }
+
+    /// 给一个已经 ready 的标签下发编辑器设置。视觉变量走页面入口,其余走内核命令。
+    fn send_editor_settings(self: &Rc<Self>, state: &TabState) {
+        let (script, commands) = {
+            let settings = self.settings.borrow();
+            let payload = super::editor_settings::visual_variables(&settings);
+            let lang = crate::l10n::resolve_language(&settings.display_language);
+            (
+                super::editor_settings::apply_visual_variables_script(&payload),
+                super::editor_settings::editor_commands(&settings, &lang),
+            )
+        };
+        state.webview.run_script(&script);
+        let document_id = state.document.borrow().document_id.clone();
+        for (command, text) in commands {
+            state.webview.post_to_editor(&HostMessage::command_with_request(
+                &document_id,
+                0,
+                serde_json::json!({ "command": command, "text": text }),
+                None,
+            ));
+        }
+    }
+
+    /// 设置变更后对所有已 ready 的标签重发(偏好设置与未来的设置窗口共用)。
+    /// 还没 ready 的标签会在 stylesApplied 的回调里拿到最新设置,不会漏。
+    pub fn apply_editor_settings(self: &Rc<Self>) {
+        for state in self.tab_states.borrow().iter() {
+            if !state.session.borrow().document_id().is_empty() {
+                self.send_editor_settings(state);
+            }
         }
     }
 }

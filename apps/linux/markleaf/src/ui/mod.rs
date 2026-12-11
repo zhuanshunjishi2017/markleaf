@@ -3,6 +3,7 @@ pub mod context_menu;
 pub mod dialogs;
 pub mod disposition;
 pub mod editor_restart;
+pub mod editor_settings;
 pub mod export_dialog;
 pub mod menu_model;
 pub mod menu_policy;

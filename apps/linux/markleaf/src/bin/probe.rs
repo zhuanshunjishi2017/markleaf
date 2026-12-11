@@ -152,6 +152,9 @@ mod menu_bar;
 // 未命名文档的问法、干净的窗口不问。
 #[path = "probe/close_confirm.rs"]
 mod close_confirm;
+// 编辑器设置下发:首次握手、运行时重发、新标签与源码缩进。
+#[path = "probe/editor_settings.rs"]
+mod editor_settings;
 
 const DEADLINE_SECONDS: u64 = 120;
 
@@ -188,6 +191,7 @@ fn main() {
         ("tab_menu", tab_menu::run),
         ("menu_bar", menu_bar::run),
         ("close_confirm", close_confirm::run),
+        ("editor_settings", editor_settings::run),
         ("state", state::run),
     ];
     let args: Vec<String> = std::env::args().skip(1).collect();
