@@ -247,7 +247,8 @@ pub fn run(session: &Rc<Session>) {
         .map(|index| {
             let path = scratch.path().join(format!("doc{index}.md"));
             // 每份文档的正文各不相同,等载入时好认。
-            let _ = std::fs::write(&path, format!("# 标题{index}\n\n第 {index} 个文档,正文只有一个段落。\n\n第二段是凑数的。\n"));
+            let tail = if index == 3 { "正文\n\n".repeat(60) + "## 末尾标题\n" } else { String::new() };
+            let _ = std::fs::write(&path, format!("# 标题{index}\n\n第 {index} 个文档,正文只有一个段落。\n\n第二段是凑数的。\n\n{tail}"));
             path
         })
         .collect();
@@ -300,7 +301,8 @@ pub fn run(session: &Rc<Session>) {
                 expect_tabs(session, window, "关闭空白文档", "closeCurrentTab", 2, 3, move |session, window| {
                     expect!(session, has_heading(&window), "关闭空白文档后未恢复原大纲");
                     expect!(session, super::widgets::find_button(window.gtk_window(), &count).is_some(), "原文档字数未恢复");
-                    focus_editor(session, webview, move |session| switching(session, window));
+                    activate_command(&window, "outlineTab");
+                    step(session, 600, move |session| click_outline(session, window, webview));
                 });
             });
         });
@@ -313,4 +315,29 @@ fn has_heading(window: &AppWindow) -> bool {
         .into_iter()
         .filter_map(|widget| widget.downcast::<gtk::TreeView>().ok()?.model())
         .any(|model| model.iter_first().is_some_and(|iter| model.get::<String>(&iter, 0) == "标题3"))
+}
+
+#[allow(deprecated)]
+fn click_outline(session: &Rc<Session>, window: Rc<AppWindow>, webview: Rc<webkit::WebView>) {
+    use super::x11::{Pointer, root_point};
+    let Some(pointer) = Pointer::open(&webview.display()) else {
+        focus_editor(session, webview, move |session| switching(session, window));
+        return;
+    };
+    let tree = super::widgets::find_all_of_type(window.gtk_window(), gtk::TreeView::static_type())
+        .into_iter()
+        .filter_map(|widget| widget.downcast::<gtk::TreeView>().ok())
+        .find(|tree| tree.is_mapped() && tree.model().is_some_and(|m| m.iter_n_children(None) == 2))
+        .expect("应显示两个标题");
+    let row = tree.background_area(Some(&gtk::TreePath::from_indices(&[1])), None);
+    let (x, y) = root_point(&pointer, tree.upcast_ref(), 50., f64::from(row.y() + row.height() / 2)).unwrap();
+    pointer.move_to(x, y);
+    pointer.main_button(true);
+    pointer.main_button(false);
+    step(session, 700, move |session| {
+        js(session, webview.clone(), "document.querySelector('.ProseMirror h2').getBoundingClientRect().top < innerHeight", move |session, visible| {
+            expect!(session, visible == true, "单击大纲后未跳转到末尾标题");
+            focus_editor(session, webview, move |session| switching(session, window));
+        });
+    });
 }

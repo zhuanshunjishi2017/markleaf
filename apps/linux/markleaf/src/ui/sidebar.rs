@@ -136,6 +136,7 @@ impl Sidebar {
         ]);
         let outline_view = gtk::TreeView::with_model(&outline_store);
         outline_view.set_headers_visible(false);
+        outline_view.set_activate_on_single_click(true);
         append_sidebar_column(&outline_view, 0, -1, 3);
         outline_view.add_css_class("markleaf-tree");
         install_sidebar_css();
@@ -244,7 +245,7 @@ impl Sidebar {
         });
 
         this.wire_outline_filter(&outline_filter_entry);
-        // 大纲双击 → 跳转(position + 标题文本交给窗口层;源码模式契约由窗口决定)。
+        // 大纲单击或回车 → 跳转(position + 标题文本交给窗口层;源码模式契约由窗口决定)。
         {
             let this_for_outline = Rc::clone(&this);
             let store_for_outline = this.outline_store.clone();
