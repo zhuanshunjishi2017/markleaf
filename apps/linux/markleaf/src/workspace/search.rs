@@ -19,7 +19,7 @@ pub struct SearchHit {
     pub excerpt: String,
 }
 
-fn scan_files(root: &Path) -> Vec<PathBuf> {
+fn scan_files(root: &Path, cancelled: &impl Fn() -> bool) -> Vec<PathBuf> {
     let mut files = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
@@ -27,6 +27,7 @@ fn scan_files(root: &Path) -> Vec<PathBuf> {
             continue;
         };
         for item in read.flatten() {
+            if cancelled() { return Vec::new(); }
             let Ok(file_type) = item.file_type() else {
                 continue;
             };
@@ -36,8 +37,7 @@ fn scan_files(root: &Path) -> Vec<PathBuf> {
             }
             if file_type.is_dir() {
                 stack.push(item.path());
-            } else if super::model::is_document(&name)
-            {
+            } else if super::model::is_document(&name) {
                 files.push(item.path());
             }
         }
@@ -47,12 +47,17 @@ fn scan_files(root: &Path) -> Vec<PathBuf> {
 }
 
 pub fn search_workspace(root: &Path, query: &str, mode: SearchMode) -> Vec<SearchHit> {
+    search_until_cancelled(root, query, mode, || false)
+}
+
+pub fn search_until_cancelled(root: &Path, query: &str, mode: SearchMode, cancelled: impl Fn() -> bool) -> Vec<SearchHit> {
     let query_lower = query.to_lowercase();
     let mut hits = Vec::new();
     if query_lower.is_empty() {
         return hits;
     }
-    for path in scan_files(root) {
+    for path in scan_files(root, &cancelled) {
+        if cancelled() { return Vec::new(); }
         match mode {
             SearchMode::Name => {
                 let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -70,6 +75,7 @@ pub fn search_workspace(root: &Path, query: &str, mode: SearchMode) -> Vec<Searc
                 };
                 let text = detect(&bytes).decoded;
                 for (index, line) in text.lines().enumerate() {
+                    if cancelled() { return Vec::new(); }
                     if line.to_lowercase().contains(&query_lower) {
                         let excerpt = line.trim().chars().take(120).collect();
                         hits.push(SearchHit {

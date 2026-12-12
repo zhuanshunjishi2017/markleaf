@@ -1204,9 +1204,16 @@ impl AppWindow {
         super::topmost::set(&this.window, this.settings.borrow().top_most_window);
         this.refresh_status_bar_visibility();
         this.schedule_maintenance();
-        // 文档目录的动静每 500ms 看一次。它自成一条:工作区的那个轮询只在打开了工作区时才有。
-        let poller = this.clone();
+        // 每个窗口只维护一个轮询源，切换工作区时只替换监视器。
+        let weak = Rc::downgrade(&this);
         glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
+            let Some(poller) = weak.upgrade() else { return glib::ControlFlow::Break };
+            if poller.closing.get() { return glib::ControlFlow::Break; }
+            if poller.needs_rescan.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                if let Some(root) = poller.workspace_root.borrow().clone() {
+                    poller.sidebar.set_workspace_root(Some(root));
+                }
+            }
             poller.poll_external_changes();
             glib::ControlFlow::Continue
         });
@@ -1343,6 +1350,12 @@ impl AppWindow {
             self.windows.borrow_mut().retain(|other| !Rc::ptr_eq(other, self));
         }
         self.closing.set(true);
+        self.sidebar.cancel_search();
+        self.watcher.borrow_mut().take();
+        self.document_watcher.borrow_mut().take();
+        if let Some(timer) = self.maintenance_source.borrow_mut().take() {
+            timer.remove();
+        }
         if let Some(observer) = self.close_observer.borrow_mut().take() {
             observer(true);
         }
@@ -3745,23 +3758,13 @@ impl AppWindow {
     /// (watcher 回调在 notify 线程,而 Rc<AppWindow> 非 Send,故用原子标志桥接)。
     fn start_workspace_watcher(self: &Rc<Self>, root: &Path) {
         *self.workspace_root.borrow_mut() = Some(root.to_path_buf());
+        self.watcher.borrow_mut().take();
         let needs_rescan = self.needs_rescan.clone();
         match crate::workspace::watcher::WorkspaceWatcher::new(root, 200, move || {
             needs_rescan.store(true, std::sync::atomic::Ordering::Relaxed);
         }) {
             Ok(watcher) => {
                 *self.watcher.borrow_mut() = Some(watcher);
-                let this = self.clone();
-                let flag = self.needs_rescan.clone();
-                glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
-                    if flag.swap(false, std::sync::atomic::Ordering::Relaxed) {
-                        let Some(root) = this.workspace_root.borrow().clone() else {
-                            return glib::ControlFlow::Continue;
-                        };
-                        this.sidebar.set_workspace_root(Some(root));
-                    }
-                    glib::ControlFlow::Continue
-                });
             }
             Err(err) => log::warn!("[workspace] 监视启动失败:{err}"),
         }

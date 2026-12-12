@@ -5,11 +5,12 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gtk::glib;
+use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 use gtk::prelude::*;
 use gtk::{Orientation, ScrolledWindow, SearchEntry, Stack};
 
 use crate::workspace::model::{scan_workspace, WorkspaceEntry, WorkspaceKind};
-use crate::workspace::search::{search_workspace, SearchMode, SearchHit};
+use crate::workspace::search::{search_until_cancelled, SearchMode, SearchHit};
 
 /// 按界面语言查文案(缺键回退原文)。
 fn tr(lang: &str, key: &str) -> String {
@@ -62,6 +63,8 @@ pub struct Sidebar {
     empty_state: gtk::Box,
     search_store: gtk::TreeStore,
     search_view: gtk::TreeView,
+    search_scroll: ScrolledWindow,
+    search_cancel: RefCell<Option<Arc<AtomicBool>>>,
     /// 大纲列表(第 0 列显示文本,第 1 列 position 字符串,第 2 列标题文本)。
     outline_store: gtk::TreeStore,
     outline_view: gtk::TreeView,
@@ -198,7 +201,8 @@ impl Sidebar {
         let search_scroll = ScrolledWindow::new();
         search_scroll.set_vexpand(true);
         search_scroll.set_child(Some(&search_view));
-        stack.add_named(&search_scroll, Some("search"));
+        search_scroll.set_visible(false);
+        workspace_page.append(&search_scroll);
         // 页签和菜单始终进入同一个工作区页，搜索框下方按根目录状态切换。
         empty_state.set_vexpand(true);
         empty_label.add_css_class("dim-label");
@@ -227,6 +231,8 @@ impl Sidebar {
             empty_state,
             search_store,
             search_view: search_view.clone(),
+            search_scroll,
+            search_cancel: RefCell::new(None),
             outline_store,
             outline_view: outline_view.clone(),
             outline_cache: RefCell::new(Vec::new()),
@@ -245,7 +251,6 @@ impl Sidebar {
             stack_pages: vec![
                 (workspace_page.clone().upcast::<gtk::Widget>(), "workspace"),
                 (outline_page.clone().upcast::<gtk::Widget>(), "outline"),
-                (search_scroll.clone().upcast::<gtk::Widget>(), "search"),
             ],
             outline_filter_entry: outline_filter_entry.clone(),
             empty_text: empty_label.clone(),
@@ -302,69 +307,32 @@ impl Sidebar {
 
         open_folder_button.set_action_name(Some("win.openFolder"));
 
-        // 搜索回车 → 内容搜索 → 结果页。
-        {
-            let root_for_search = this.current_workspace_root.clone();
-            let sidebar_for_search = Rc::clone(&this);
-            this.search_entry.connect_activate(move |entry| {
-                let query = entry.text().to_string();
-                let Some(root_dir) = root_for_search.borrow().clone() else {
-                    return;
-                };
-                if let Some(old) = sidebar_for_search.search_debounce.borrow_mut().take() {
-                    old.remove();
+        // 回车立即查内容，覆盖尚未执行或仍在后台运行的文件名搜索。
+        let weak = Rc::downgrade(&this);
+        this.search_entry.connect_activate(move |_| {
+            if let Some(sidebar) = weak.upgrade() {
+                sidebar.cancel_search();
+                sidebar.start_search(SearchMode::Content);
+            }
+        });
+        let weak = Rc::downgrade(&this);
+        this.search_entry.connect_changed(move |entry| {
+            let Some(sidebar) = weak.upgrade() else { return };
+            sidebar.cancel_search();
+            sidebar.search_store.clear();
+            let searching = !entry.text().is_empty();
+            sidebar.search_scroll.set_visible(searching);
+            sidebar.tree_scroll.set_visible(!searching && sidebar.current_workspace_root.borrow().is_some());
+            if !searching { return; }
+            let weak = Rc::downgrade(&sidebar);
+            let timeout = glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || {
+                if let Some(sidebar) = weak.upgrade() {
+                    sidebar.search_debounce.borrow_mut().take();
+                    sidebar.start_search(SearchMode::Name);
                 }
-                let hits = if query.is_empty() {
-                    Vec::new()
-                } else {
-                    search_workspace(&root_dir, &query, SearchMode::Content)
-                };
-                sidebar_for_search.show_search_results(&hits, &root_dir);
             });
-        }
-
-        // 搜索实时化:输入停顿 400ms → 文件名搜索(轻量);清空即回工作区页。
-        {
-            let entry_for_debounce = this.search_entry.clone();
-            let root_for_debounce = this.current_workspace_root.clone();
-            let sidebar_for_debounce = Rc::clone(&this);
-            this.search_entry.connect_changed(move |entry| {
-                let query = entry.text().to_string();
-                if let Some(old) = sidebar_for_debounce.search_debounce.borrow_mut().take() {
-                    old.remove();
-                }
-                if query.is_empty() {
-                    sidebar_for_debounce.search_store.clear();
-                    sidebar_for_debounce.stack.set_visible_child_name("workspace");
-                    return;
-                }
-                let entry_for_task = entry_for_debounce.clone();
-                let root_for_task = root_for_debounce.clone();
-                let sidebar_for_task = sidebar_for_debounce.clone();
-                let query_for_task = query.clone();
-                let timeout = glib::timeout_add_local(
-                    std::time::Duration::from_millis(400),
-                    move || {
-                        sidebar_for_task.search_debounce.borrow_mut().take();
-                        // 用户可能又输入了:以当前文本为准。
-                        let query = entry_for_task.text().to_string();
-                        if query.is_empty() {
-                            return glib::ControlFlow::Break;
-                        }
-                        if let Some(root_dir) = root_for_task.borrow().clone() {
-                            let hits = search_workspace(
-                                &root_dir,
-                                &query_for_task,
-                                SearchMode::Name,
-                            );
-                            sidebar_for_task.show_search_results(&hits, &root_dir);
-                        }
-                        glib::ControlFlow::Break
-                    },
-                );
-                *sidebar_for_debounce.search_debounce.borrow_mut() = Some(timeout);
-            });
-        }
+            *sidebar.search_debounce.borrow_mut() = Some(timeout);
+        });
 
         // 工作区右键菜单(button 3):文件夹行/文件行/背景三类(对齐桌面)。
         {
@@ -588,7 +556,11 @@ impl Sidebar {
         *self.current_workspace_root.borrow_mut() = root.clone();
         // 搜索框可用性联动(macOS syncSearchAvailability)。
         self.search_entry.set_sensitive(root.is_some());
-        self.tree_scroll.set_visible(root.is_some());
+        if !same_workspace {
+            self.cancel_search();
+            self.search_entry.set_text("");
+        }
+        self.tree_scroll.set_visible(root.is_some() && self.search_entry.text().is_empty());
         self.empty_state.set_visible(root.is_none());
         let Some(root_dir) = root else {
             self.tree_store.clear();
@@ -1029,6 +1001,36 @@ impl Sidebar {
         *self.on_context_command.borrow_mut() = Box::new(handler);
     }
 
+    pub(super) fn cancel_search(&self) {
+        if let Some(timer) = self.search_debounce.borrow_mut().take() {
+            timer.remove();
+        }
+        if let Some(cancel) = self.search_cancel.borrow_mut().take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn start_search(self: &Rc<Self>, mode: SearchMode) {
+        let query = self.search_entry.text().to_string();
+        if query.is_empty() { return; }
+        let Some(root) = self.current_workspace_root.borrow().clone() else { return };
+        let cancel = Arc::new(AtomicBool::new(false));
+        *self.search_cancel.borrow_mut() = Some(cancel.clone());
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let stop = cancel.clone();
+            let directory = root.clone();
+            let result = gtk::gio::spawn_blocking(move || {
+                search_until_cancelled(&directory, &query, mode, || stop.load(Ordering::Relaxed))
+            }).await;
+            if cancel.load(Ordering::Relaxed) { return; }
+            if let (Some(sidebar), Ok(hits)) = (weak.upgrade(), result) {
+                sidebar.search_cancel.borrow_mut().take();
+                sidebar.show_search_results(&hits, &root);
+            }
+        });
+    }
+
     fn show_search_results(&self, hits: &[SearchHit], root_dir: &std::path::Path) {
         self.search_store.clear();
         for hit in hits {
@@ -1038,11 +1040,10 @@ impl Sidebar {
                 .map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_else(|_| hit.path.to_string_lossy().into_owned());
             let iter = self.search_store.append(None);
-            let label = format!("{relative}:{} · {}", hit.line, hit.excerpt);
+            let label = if hit.line == 0 { relative } else { format!("{relative}:{} · {}", hit.line, hit.excerpt) };
             self.search_store.set_value(&iter, 0, &label.to_value());
             self.search_store.set_value(&iter, 1, &hit.path.to_string_lossy().to_value());
         }
-        self.stack.set_visible_child_name("search");
     }
 }
 
