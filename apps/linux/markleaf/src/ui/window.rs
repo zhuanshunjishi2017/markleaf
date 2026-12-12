@@ -9,7 +9,6 @@ use adw::prelude::*;
 use gtk::gio;
 use gtk::glib;
 use gtk::pango;
-use gtk::PopoverMenu;
 
 use crate::bridge::command_router::{route, CommandRoute};
 use crate::bridge::clipboard::{
@@ -415,8 +414,6 @@ pub struct AppWindow {
     mode_button: RefCell<gtk::Button>,
     zoom_button: RefCell<gtk::MenuButton>,
     settings: Rc<RefCell<AppSettings>>,
-    /// 上下文菜单浮层(每次请求重建内容后弹出)。
-    context_popover: RefCell<Option<PopoverMenu>>,
     /// 当前打开的右键菜单(防消息多播导致重复弹出;关闭时凭它认出被关的是不是当前菜单)。
     active_context_menu: RefCell<Option<context_menu::OpenMenu>>,
 
@@ -991,7 +988,6 @@ impl AppWindow {
             mode_button: RefCell::new(mode_button),
             zoom_button: RefCell::new(zoom_button),
             settings,
-            context_popover: RefCell::new(None),
             active_context_menu: RefCell::new(None),
             sidebar,
             paned: paned.clone(),
@@ -3343,14 +3339,18 @@ impl AppWindow {
     }
 
     fn dismiss_context_menu(&self) {
-        if let Some(popover) = self.context_popover.take() {
-            popover.popdown();
+        let menu = self.active_context_menu.borrow().clone();
+        if let Some(menu) = menu {
+            menu.close();
         }
     }
 
     /// 右键菜单与块句柄菜单:结构由 ui::context_menu::build 按命令状态算出,
     /// 这里只负责定位、弹出、把点击的命令分派出去,以及在菜单关闭时结束内核的右键会话。
     fn show_context_menu(self: &Rc<Self>, state: &Rc<TabState>, message: &EditorMessage) {
+        if !state.page.is_selected() {
+            return;
+        }
         let (x, y) = (
             message.payload.as_ref().and_then(|p| p.get("clientX")).and_then(|v| v.as_f64()).unwrap_or(0.0),
             message.payload.as_ref().and_then(|p| p.get("clientY")).and_then(|v| v.as_f64()).unwrap_or(0.0),
@@ -3369,7 +3369,10 @@ impl AppWindow {
 
         // 剪贴板里有能粘贴的东西(文件、图片、文本或 HTML)才算有内容。
         let clipboard_has_content = clipboard_kinds(&self.window.clipboard()).has_content();
-        let entries = context_menu::build(&state.command_state.borrow(), &self.lang(), clipboard_has_content, read_only);
+        let mut entries = context_menu::build(&state.command_state.borrow(), &self.lang(), clipboard_has_content, read_only);
+
+        let shortcuts = crate::app::shortcuts(&self.settings.borrow());
+        context_menu::set_shortcuts(&mut entries, &|command| shortcuts.accel_for(command));
 
         // 消息多播会让本函数在一次右键里被调用多次:弹新前关旧,只留一个。
         // 先从字段里取走再关:旧菜单的关闭回调只认「窗口记着的那个菜单」,
@@ -3383,6 +3386,7 @@ impl AppWindow {
                 window.dispatch_command(command);
             }
         });
+        let session_id = message.payload.as_ref().and_then(|p| p.get("menuSessionId")).cloned();
         let closed_state = state.clone();
         let window = Rc::downgrade(self);
         let on_closed: Rc<dyn Fn(&context_menu::OpenMenu)> = Rc::new(move |menu| {
@@ -3402,7 +3406,7 @@ impl AppWindow {
             closed_state.webview.post_to_editor(&HostMessage::command(
                 &document_id,
                 0,
-                serde_json::json!({ "command": "endContextMenu" }),
+                serde_json::json!({ "command": "endContextMenu", "menuSessionId": session_id }),
             ));
         });
         let open = context_menu::present(state.webview.widget(), &entries, &rect, on_command, on_closed);
@@ -6668,10 +6672,10 @@ impl AppWindow {
         let position = self.tabs.borrow().page_position(page).max(0) as usize;
         let menu_state = self.menu_state_for(&state);
         // 条目旁的快捷键提示与主菜单同源:取此刻的快捷键表(默认表经用户自定义覆盖之后的),
-        // 写成给人看的 `Ctrl+S`,而不是表里的 `<Control>s`。
+        // GTK 根据当前语言显示修饰键。
         let shortcuts = crate::app::shortcuts(&self.settings.borrow());
         let entries = tab_menu::build(&menu_state, position, &self.lang(), &|command| {
-            shortcuts.accel_for(command).as_deref().map(tab_menu::shortcut_text)
+            shortcuts.accel_for(command)
         });
         // 浮层开着的时候又右键了另一个标签:先把上一次的收掉,只留一个。
         if let Some(previous) = self.tab_menu_popover.take() {

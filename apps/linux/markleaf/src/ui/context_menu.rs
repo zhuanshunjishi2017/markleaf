@@ -268,6 +268,7 @@ impl<'a> Menu<'a> {
 
 // ---- GTK 侧:把结构画成 Popover ----
 use std::cell::Cell;
+use gtk::gio;
 
 use adw::prelude::*;
 
@@ -295,9 +296,6 @@ impl OpenMenu {
 /// `parent` 应当是菜单关闭后需要拿回键盘焦点的控件(编辑器 WebView):GTK 在浮层收起时
 /// 把焦点交还给它的父控件;挂在窗口上的话,焦点会落到窗口里第一个可聚焦的控件上。
 ///
-/// 点任何条目(含子菜单里的)都先收起整个菜单,再把命令名交给 `on_command`——GTK 自己不会
-/// 因为点了条目而收起菜单,子菜单里的条目更是连父菜单一起留着。
-///
 /// 菜单关闭(隐藏)是同步的;摘掉浮层与通知 `on_closed` 放在下一轮主循环,并带上菜单本身。
 /// 延后一轮有两个原因:popdown 发完 closed 才把键盘焦点交还给父控件;菜单命令要先于
 /// 「结束右键会话」到达内核(各桌面端一致的顺序),而 closed 是在 popdown 里同步触发的。
@@ -308,18 +306,9 @@ pub fn present(
     on_command: std::rc::Rc<dyn Fn(&str)>,
     on_closed: std::rc::Rc<dyn Fn(&OpenMenu)>,
 ) -> OpenMenu {
-    let popover = gtk::Popover::new();
-    let on_command = {
-        let popover = popover.clone();
-        std::rc::Rc::new(move |command: &str| {
-            popover.popdown();
-            on_command(command);
-        }) as std::rc::Rc<dyn Fn(&str)>
-    };
-    let menu_box = menu_box(entries, &on_command);
+    let popover = native_menu(entries, on_command);
     popover.set_has_arrow(false);
     popover.set_pointing_to(Some(pointing_to));
-    popover.set_child(Some(&menu_box));
     {
         let notified = Cell::new(false);
         let weak = popover.downgrade();
@@ -345,69 +334,65 @@ pub fn present(
     OpenMenu { popover }
 }
 
-/// 把 `entries` 画成一个竖排的盒子(给浮层当内容)。点一个条目就把它的命令名交给 `on_command`。
-/// 右键菜单与标签的右键菜单(ui::tab_menu)共用:两者的条目长得一样。
-pub(crate) fn menu_box(entries: &[Entry], on_command: &std::rc::Rc<dyn Fn(&str)>) -> gtk::Box {
-    let menu_box = new_menu_box();
-    fill(&menu_box, entries, on_command);
-    menu_box
-}
-
-/// 条目容器的统一内边距(顶层与各层子菜单一致)。
-fn new_menu_box() -> gtk::Box {
-    let menu_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    menu_box.set_margin_top(6);
-    menu_box.set_margin_bottom(6);
-    menu_box.set_margin_start(4);
-    menu_box.set_margin_end(4);
-    menu_box
-}
-
-fn fill(menu_box: &gtk::Box, entries: &[Entry], on_command: &std::rc::Rc<dyn Fn(&str)>) {
+pub(crate) fn set_shortcuts(entries: &mut [Entry], accel: &dyn Fn(&str) -> Option<String>) {
     for entry in entries {
         match entry {
-            Entry::Separator => menu_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal)),
-            Entry::Item { label, command, enabled, shortcut } => {
-                let builder = gtk::Button::builder().has_frame(false).halign(gtk::Align::Fill).sensitive(*enabled);
-                let button = match shortcut {
-                    None => builder.label(label).build(),
-                    Some(shortcut) => {
-                        // 标题在左、快捷键提示在右,与主菜单的条目同一个布局。
-                        let button = builder.build();
-                        let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-                        let text = gtk::Label::builder().label(label).hexpand(true).halign(gtk::Align::Start).build();
-                        let hint = gtk::Label::new(Some(shortcut));
-                        hint.add_css_class("dim-label");
-                        row.append(&text);
-                        row.append(&hint);
-                        button.set_child(Some(&row));
-                        button
-                    }
-                };
-                let on_command = on_command.clone();
-                let command = command.clone();
-                button.connect_clicked(move |_| on_command(&command));
-                menu_box.append(&button);
-            }
-            Entry::Submenu { label, children } => {
-                let sub_box = new_menu_box();
-                fill(&sub_box, children, on_command);
-                let button = gtk::MenuButton::builder()
-                    .label(label)
-                    .has_frame(false)
-                    .halign(gtk::Align::Fill)
-                    .build();
-                button.set_popover(Some(&popover_from_box(&sub_box)));
-                menu_box.append(&button);
-            }
+            Entry::Item { command, shortcut, .. } => *shortcut = accel(command),
+            Entry::Submenu { children, .. } => set_shortcuts(children, accel),
+            Entry::Separator => {}
         }
     }
 }
 
-fn popover_from_box(child: &gtk::Box) -> gtk::Popover {
-    let popover = gtk::Popover::new();
-    popover.set_child(Some(child));
-    popover
+/// 和主菜单使用相同的 GTK 分组、快捷键和级联子菜单。动作只在当前浮层有效。
+pub(crate) fn native_menu(entries: &[Entry], on_command: std::rc::Rc<dyn Fn(&str)>) -> gtk::Popover {
+    let actions = gio::SimpleActionGroup::new();
+    let model = menu_model(entries, &actions, &on_command, &mut 0);
+    let menu = gtk::PopoverMenu::from_model_full(&model, gtk::PopoverMenuFlags::NESTED);
+    menu.insert_action_group("popup", Some(&actions));
+    menu.upcast()
+}
+
+fn menu_model(
+    entries: &[Entry],
+    actions: &gio::SimpleActionGroup,
+    on_command: &std::rc::Rc<dyn Fn(&str)>,
+    next: &mut usize,
+) -> gio::Menu {
+    let model = gio::Menu::new();
+    let mut section = gio::Menu::new();
+    for entry in entries {
+        match entry {
+            Entry::Separator => {
+                if section.n_items() > 0 {
+                    model.append_section(None, &section);
+                    section = gio::Menu::new();
+                }
+            }
+            Entry::Item { label, command, enabled, shortcut } => {
+                let name = format!("item{next}");
+                *next += 1;
+                let action = gio::SimpleAction::new(&name, None);
+                action.set_enabled(*enabled);
+                let command = command.clone();
+                let dispatch = on_command.clone();
+                action.connect_activate(move |_, _| dispatch(&command));
+                actions.add_action(&action);
+                let item = gio::MenuItem::new(Some(&label.replace('_', "__")), Some(&format!("popup.{name}")));
+                if let Some(accel) = shortcut {
+                    item.set_attribute_value("accel", Some(&accel.to_variant()));
+                }
+                section.append_item(&item);
+            }
+            Entry::Submenu { label, children } => {
+                section.append_submenu(Some(&label.replace('_', "__")), &menu_model(children, actions, on_command, next));
+            }
+        }
+    }
+    if section.n_items() > 0 {
+        model.append_section(None, &section);
+    }
+    model
 }
 
 #[cfg(test)]

@@ -18,7 +18,7 @@ use markleaf::editor::webview::build_context;
 use markleaf::ui::window::AppWindow;
 
 use super::widgets::{
-    click_menu_item, find_all_of_type, find_button, find_editor, find_menu_button, find_menu_item, focused_name, js,
+    click_menu_item, find_all_of_type, find_button, find_editor, find_menu_item, focused_name, js,
     popovers_under, select, step, wait_closed, wait_focus_on, with_dialog,
 };
 use super::Session;
@@ -85,18 +85,18 @@ fn pick_nested_item(session: &Rc<Session>, window: Rc<AppWindow>, webview: Rc<we
                 STATE,
                 move |session, state| {
                     expect!(session, state["session"] == true, "菜单打开期间内核应在右键会话里:{state}");
-                    let submenu = find_menu_button(webview.as_ref(), "段落");
+                    let submenu = find_menu_item(webview.as_ref(), "段落");
                     expect!(session, submenu.is_some(), "普通段落的右键菜单里没有「段落」子菜单");
-                    submenu.expect("上面已断言").set_active(true);
+                    submenu.expect("上面已断言").emit_by_name::<()>("clicked", &[]);
                     step(
                         session,
                         300,
                         move |session| {
-                            let item = find_button(webview.as_ref(), "重复该段");
+                            let item = find_menu_item(webview.as_ref(), "重复该段");
                             expect!(session, item.is_some(), "「段落」子菜单里没有「重复该段」");
                             // 启用态取自内核的 actions 表:普通段落里的「重复该段」应当可用。
                             expect!(session, item.as_ref().is_some_and(|button| button.is_sensitive()), "「重复该段」不该是灰的");
-                            item.expect("上面已断言").emit_clicked();
+                            item.expect("上面已断言").emit_by_name::<()>("clicked", &[]);
 
                             // 点的瞬间:整个菜单(连子菜单)已隐藏。
                             expect!(
@@ -350,6 +350,50 @@ pub fn run(session: &Rc<Session>) {
         session,
         webview.clone(),
         40,
-        move |session| pick_nested_item(session, window.clone(), webview.clone()),
+        move |session| select(session, webview.clone(), "第一段正文", 0, 5, move |session| {
+            pointer_menu(session, window, webview, 0)
+        }),
     );
+}
+
+// 经 WebKit 的实际鼠标路径检查正文、空白处以及关闭后再次右键。
+fn pointer_menu(session: &Rc<Session>, window: Rc<AppWindow>, webview: Rc<webkit::WebView>, index: usize) {
+    use super::x11::{Pointer, root_point};
+    let points = [(120., 70.), (12., 12.), (180., 280.), (120., 70.)];
+    let Some(pointer) = Pointer::open(&webview.display()) else {
+        pick_nested_item(session, window, webview);
+        return;
+    };
+    let (x, y) = points[index];
+    let (sx, sy) = root_point(&pointer, webview.upcast_ref(), x, y).unwrap();
+    pointer.move_to(sx, sy);
+    pointer.secondary_button(true);
+    pointer.secondary_button(false);
+    step(session, 450, move |session| {
+        let menus = popovers_under(webview.as_ref());
+        expect!(session, menus.len() == 1 && menus[0].is_mapped(), "右键 ({x},{y}) 后应显示一个菜单,实际 {}", menus.len());
+        expect!(session, find_menu_item(&menus[0], "段落").is_some(), "未显示编辑器菜单");
+        if index % 2 == 1 {
+            pointer.tap_key(0xff1b); // Escape
+        } else {
+            pointer.move_to(sx - 5, sy - 5);
+            pointer.main_button(true);
+            pointer.main_button(false);
+        }
+        step(session, 300, move |session| {
+            expect!(session, popovers_under(webview.as_ref()).is_empty(), "菜单未关闭");
+            if index + 1 < points.len() {
+                pointer_menu(session, window, webview, index + 1);
+            } else {
+                pointer.tap_key(u64::from(b'x'));
+                step(session, 250, move |session| {
+                    js(session, webview.clone(), STATE, move |session, state| {
+                        expect!(session, state["paragraphs"].to_string().contains('x'), "Esc 后无法输入:{state}");
+                        pointer.tap_key(0xff08); // BackSpace
+                        step(session, 250, move |session| pick_nested_item(session, window, webview));
+                    });
+                });
+            }
+        });
+    });
 }

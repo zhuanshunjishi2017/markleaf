@@ -65,14 +65,21 @@ impl EditorWebView {
             .build();
         // Ctrl+滚轮开关要能及时阻止内核的 wheel 监听器,否则关掉之后既不缩放,
         // 也不能正常滚动。捕获阶段只吞掉这个组合,普通滚轮与捏合手势不受影响。
-        let wheel_preference = r#"
+        // 可视化正文会通知宿主，但未阻止 WebKit 同时创建默认菜单。
+        // 仅取消默认动作，仍让编辑器处理选区、坐标和菜单会话。
+        let editor_events = r#"
+document.addEventListener('contextmenu', function (event) {
+  if (event.target instanceof Element && event.target.closest('#editor, #source-editor')) {
+    event.preventDefault();
+  }
+}, true);
 window.__markleafLinuxCtrlWheelZoom = true;
 document.addEventListener('wheel', function (event) {
   if (event.ctrlKey && window.__markleafLinuxCtrlWheelZoom === false) event.stopImmediatePropagation();
 }, true);
 "#;
         content_manager.add_script(&webkit::UserScript::new(
-            wheel_preference,
+            editor_events,
             webkit::UserContentInjectedFrames::AllFrames,
             webkit::UserScriptInjectionTime::Start,
             &[],

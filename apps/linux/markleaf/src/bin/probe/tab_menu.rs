@@ -268,7 +268,7 @@ struct Menu {
 }
 
 enum Line {
-    Item { button: gtk::Button, title: String, enabled: bool, hint: Option<String> },
+    Item { button: gtk::Widget, title: String, enabled: bool, hint: Option<String> },
     Separator,
 }
 
@@ -308,31 +308,26 @@ impl Menu {
             _ => None,
         });
         match found {
-            Some(button) => button.emit_clicked(),
+            Some(button) => button.emit_by_name::<()>("clicked", &[]),
             None => session.fail(format!("标签右键菜单里没有「{title}」:{}", self.describe().join(" | "))),
         }
     }
 }
 
-/// 浮层里的条目,自上而下。条目是无边框按钮:没有快捷键的,文字是按钮自己的 label;
-/// 有快捷键的,文字在按钮里的第一个标签上,提示在第二个标签上。
+/// 读取实际显示的 GTK 菜单项和分组。
 fn read_lines(popover: &gtk::Popover) -> Vec<Line> {
     let mut lines = Vec::new();
-    let Some(child) = popover.child() else { return lines };
-    let mut widget = child.first_child();
-    while let Some(current) = widget {
-        if let Some(button) = current.downcast_ref::<gtk::Button>() {
-            let labels = find_all_matching(&current, &|node| node.type_() == gtk::Label::static_type());
-            let label_text = |index: usize| {
-                labels.get(index).and_then(|label| label.downcast_ref::<gtk::Label>()).map(|label| label.text().to_string())
-            };
-            let hint = if button.label().is_none() { label_text(1) } else { None };
-            let title = button.label().map(|label| label.to_string()).or_else(|| label_text(0)).unwrap_or_default();
-            lines.push(Line::Item { button: button.clone(), title, enabled: button.is_sensitive(), hint });
-        } else if current.type_() == gtk::Separator::static_type() {
+    for button in find_all_matching(popover, &|node| {
+        node.is_mapped() && (node.type_().name() == "GtkModelButton" || node.is::<gtk::Separator>())
+    }) {
+        if button.is::<gtk::Separator>() {
             lines.push(Line::Separator);
+        } else {
+            let title = button.property::<String>("text");
+            let enabled = button.is_sensitive();
+            let hint = button.property::<Option<String>>("accel").map(|accel| accel_label(&accel));
+            lines.push(Line::Item { button, title, enabled, hint });
         }
-        widget = current.next_sibling();
     }
     lines
 }

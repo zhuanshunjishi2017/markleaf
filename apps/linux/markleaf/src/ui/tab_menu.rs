@@ -214,16 +214,7 @@ pub fn present(
     guard: &SelectionGuard,
     on_command: Rc<dyn Fn(&str)>,
 ) -> gtk::Popover {
-    let popover = gtk::Popover::new();
-    // 点了条目先收起菜单再执行命令(GTK 不会因为点了条目自己收起)。
-    let click: Rc<dyn Fn(&str)> = {
-        let popover = popover.clone();
-        Rc::new(move |command: &str| {
-            popover.popdown();
-            on_command(command);
-        })
-    };
-    popover.set_child(Some(&super::context_menu::menu_box(entries, &click)));
+    let popover = super::context_menu::native_menu(entries, on_command);
     popover.set_has_arrow(false);
     popover.set_pointing_to(Some(pointing_to));
     (guard.arm)();
@@ -258,7 +249,7 @@ pub fn present(
 fn menu_is_open(bar: &adw::TabBar) -> bool {
     let mut child = bar.upcast_ref::<gtk::Widget>().first_child();
     while let Some(widget) = child {
-        if widget.type_() == gtk::Popover::static_type() && widget.is_visible() {
+        if widget.is::<gtk::Popover>() && widget.is_visible() {
             return true;
         }
         child = widget.next_sibling();

@@ -126,6 +126,22 @@ impl Pointer {
         self.fake_button(3, press);
     }
 
+    /// 用当前键盘映射按下并松开指定的 X11 keysym。
+    pub fn tap_key(&self, keysym: u64) {
+        let keycode: unsafe extern "C" fn(*mut XDisplay, u64) -> u8 =
+            need(&["libX11.so.6"], "XKeysymToKeycode").expect("XKeysymToKeycode");
+        let key: unsafe extern "C" fn(*mut XDisplay, u32, i32, u64) -> i32 =
+            need(&["libXtst.so.6"], "XTestFakeKeyEvent").expect("XTestFakeKeyEvent");
+        // SAFETY: 和合成鼠标事件一样，使用 GDK 主线程持有的显示连接。
+        unsafe {
+            let code = u32::from(keycode(self.display, keysym));
+            assert_ne!(code, 0);
+            key(self.display, code, 1, 0);
+            key(self.display, code, 0, 0);
+            (self.flush)(self.display);
+        }
+    }
+
     /// 按下或松开 X11 的 `button` 号(1 是主键,3 是右键)。
     fn fake_button(&self, button: u32, press: bool) {
         // SAFETY: 同上。

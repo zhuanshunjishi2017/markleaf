@@ -407,10 +407,8 @@ impl Sidebar {
                     .take();
                 if let Some(old) = old_popover {
                     old.popdown();
-                    old.unparent();
                 }
-                let menu_box = this_for_menu.build_context_menu(&target);
-                let popover = gtk::Popover::new();
+                let popover = this_for_menu.build_context_menu(&target);
                 popover.set_has_arrow(false);
                 popover.set_pointing_to(Some(&gdk::Rectangle::new(
                     x as i32,
@@ -418,13 +416,13 @@ impl Sidebar {
                     1,
                     1,
                 )));
-                popover.set_child(Some(&menu_box));
                 popover.set_parent(&view);
                 *this_for_menu.active_workspace_popover.borrow_mut() = Some(popover.clone());
                 let this_for_closed = this_for_menu.clone();
                 popover.connect_closed(move |popover| {
-                    popover.unparent();
                     this_for_closed.active_workspace_popover.take();
+                    let popover = popover.clone();
+                    glib::idle_add_local_once(move || popover.unparent());
                 });
                 popover.popup();
             });
@@ -922,91 +920,83 @@ impl Sidebar {
 
     /// 右键菜单(对齐桌面三类结构);视图/排序类命令 sidebar 自消化,
     /// 其余经 on_context_command 回调交窗口层(对话框/文件系统/剪贴板)。
-    fn build_context_menu(self: &Rc<Self>, target: &ContextTarget) -> gtk::Box {
-        let list = gtk::Box::new(Orientation::Vertical, 0);
-        list.set_margin_top(6);
-        list.set_margin_bottom(6);
-        list.set_margin_start(4);
-        list.set_margin_end(4);
-        let root_dir = self.current_workspace_root.borrow().clone();
+    fn build_context_menu(self: &Rc<Self>, target: &ContextTarget) -> gtk::Popover {
+        use super::context_menu::Entry;
+        let mut list = Vec::new();
         let lang = self.lang.borrow().clone();
-
-        let add_item = |menu_box: &gtk::Box, label: &str, action: &str, context_relative: &str| {
-            let item = gtk::Button::builder().label(tr(&lang, label)).has_frame(false).build();
-            item.set_halign(gtk::Align::Fill);
-            let menu_box_weak = menu_box.downgrade();
-            let sidebar = self.clone();
-            let action = action.to_string();
-            let context_relative = context_relative.to_string();
-            let target = target.clone();
-            item.connect_clicked(move |_| {
-                if let Some(menu_box) = menu_box_weak.upgrade() {
-                    if let Some(popover) = menu_box.parent().and_then(|parent| parent.downcast::<gtk::Popover>().ok()) {
-                        popover.popdown();
-                    }
-                }
-                // 视图/排序类:sidebar 自消化。
-                match action.as_str() {
-                    "switchTree" => {
-                        sidebar.view_list_mode.set(false);
-                        sidebar.refresh_entries();
-                    }
-                    "switchList" => {
-                        sidebar.view_list_mode.set(true);
-                        sidebar.refresh_entries();
-                    }
-                    "sortAsc" => {
-                        sidebar.sort_ascending.set(true);
-                        sidebar.refresh_entries();
-                    }
-                    "sortDesc" => {
-                        sidebar.sort_ascending.set(false);
-                        sidebar.refresh_entries();
-                    }
-                    _ => {
-                        (sidebar.on_context_command.borrow())(&target, &action, &context_relative);
-                    }
-                }
+        let add_item = |list: &mut Vec<Entry>, label: &str, action: &str| {
+            list.push(Entry::Item {
+                label: tr(&lang, label),
+                command: action.to_owned(),
+                enabled: true,
+                shortcut: None,
             });
-            menu_box.append(&item);
         };
-
+        let context_relative = match target {
+            ContextTarget::Folder(path) | ContextTarget::File(path) => path.clone(),
+            ContextTarget::Root => String::new(),
+        };
         match target {
-            ContextTarget::Folder(relative) => {
-                add_item(&list, "新建 Markdown 文档", "newMarkdown", relative);
-                add_item(&list, "新建纯文本文件", "newPlainText", relative);
-                add_item(&list, "新建文件夹", "newFolder", relative);
-                list.append(&gtk::Separator::new(Orientation::Horizontal));
-                add_item(&list, "复制文件夹路径", "copyPath", relative);
-                add_item(&list, "重命名", "rename", relative);
-                add_item(&list, "删除", "delete", relative);
+            ContextTarget::Folder(_) => {
+                add_item(&mut list, "新建 Markdown 文档", "newMarkdown");
+                add_item(&mut list, "新建纯文本文件", "newPlainText");
+                add_item(&mut list, "新建文件夹", "newFolder");
+                list.push(Entry::Separator);
+                add_item(&mut list, "复制文件夹路径", "copyPath");
+                add_item(&mut list, "重命名", "rename");
+                add_item(&mut list, "删除", "delete");
             }
-            ContextTarget::File(relative) => {
-                add_item(&list, "打开", "open", relative);
-                add_item(&list, "复制文件路径", "copyPath", relative);
-                add_item(&list, "复制文件内容", "copyContent", relative);
-                list.append(&gtk::Separator::new(Orientation::Horizontal));
-                add_item(&list, "重命名", "rename", relative);
-                add_item(&list, "删除", "delete", relative);
+            ContextTarget::File(_) => {
+                add_item(&mut list, "打开", "open");
+                add_item(&mut list, "复制文件路径", "copyPath");
+                add_item(&mut list, "复制文件内容", "copyContent");
+                list.push(Entry::Separator);
+                add_item(&mut list, "重命名", "rename");
+                add_item(&mut list, "删除", "delete");
             }
             ContextTarget::Root => {
-                add_item(&list, "新建 Markdown 文档", "newMarkdown", "");
-                add_item(&list, "新建纯文本文件", "newPlainText", "");
-                add_item(&list, "新建文件夹…", "newFolder", "");
-                list.append(&gtk::Separator::new(Orientation::Horizontal));
-                add_item(&list, "树状视图", "switchTree", "");
-                add_item(&list, "列表视图", "switchList", "");
-                list.append(&gtk::Separator::new(Orientation::Horizontal));
-                add_item(&list, "按名称升序", "sortAsc", "");
-                add_item(&list, "按名称降序", "sortDesc", "");
-                list.append(&gtk::Separator::new(Orientation::Horizontal));
-                add_item(&list, "刷新工作区", "refresh", "");
-                if root_dir.is_some() {
-                    add_item(&list, "关闭工作区", "closeWorkspace", "");
+                add_item(&mut list, "新建 Markdown 文档", "newMarkdown");
+                add_item(&mut list, "新建纯文本文件", "newPlainText");
+                add_item(&mut list, "新建文件夹…", "newFolder");
+                list.push(Entry::Separator);
+                add_item(&mut list, "树状视图", "switchTree");
+                add_item(&mut list, "列表视图", "switchList");
+                list.push(Entry::Separator);
+                add_item(&mut list, "按名称升序", "sortAsc");
+                add_item(&mut list, "按名称降序", "sortDesc");
+                list.push(Entry::Separator);
+                add_item(&mut list, "刷新工作区", "refresh");
+                if self.current_workspace_root.borrow().is_some() {
+                    add_item(&mut list, "关闭工作区", "closeWorkspace");
                 }
             }
         }
-        list
+        let sidebar = self.clone();
+        let target = target.clone();
+        super::context_menu::native_menu(&list, Rc::new(move |action| {
+            // 视图/排序类:sidebar 自消化。
+            match action {
+                "switchTree" => {
+                    sidebar.view_list_mode.set(false);
+                    sidebar.refresh_entries();
+                }
+                "switchList" => {
+                    sidebar.view_list_mode.set(true);
+                    sidebar.refresh_entries();
+                }
+                "sortAsc" => {
+                    sidebar.sort_ascending.set(true);
+                    sidebar.refresh_entries();
+                }
+                "sortDesc" => {
+                    sidebar.sort_ascending.set(false);
+                    sidebar.refresh_entries();
+                }
+                _ => {
+                    (sidebar.on_context_command.borrow())(&target, action, &context_relative);
+                }
+            }
+        }))
     }
 
     /// 重扫当前工作区并按视图/排序重建(右键视图/排序/刷新命令的落点)。

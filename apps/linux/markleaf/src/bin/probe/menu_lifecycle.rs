@@ -12,7 +12,7 @@ use gtk::prelude::*;
 
 use markleaf::ui::context_menu::{present, Entry, OpenMenu};
 
-use super::widgets::{find_button, find_menu_button, popovers_under, step};
+use super::widgets::{find_menu_item, popovers_under, step};
 use super::Session;
 
 /// 探针观察到的事件,按发生顺序。
@@ -133,9 +133,9 @@ pub fn run(session: &Rc<Session>) {
         let popovers = popovers_under(harness.entry.as_ref());
         expect!(session, popovers.len() == 1 && popovers[0].is_mapped(), "弹出后输入框下应有 1 个已映射的菜单,实际 {} 个", popovers.len());
         let popover = popovers[0].clone();
-        let item = find_button(harness.entry.as_ref(), "甲");
+        let item = find_menu_item(harness.entry.as_ref(), "甲");
         expect!(session, item.is_some(), "菜单里找不到条目「甲」");
-        item.expect("上面已断言").emit_clicked();
+        item.expect("上面已断言").emit_by_name::<()>("clicked", &[]);
 
         // 点的瞬间:命令已分派、菜单已隐藏、焦点已回到输入框,关闭通知还没到。
         expect!(session, harness.events() == [Event::Command("a".to_string())], "点条目后应只有命令事件:{}", log(&harness.events));
@@ -153,15 +153,15 @@ pub fn run(session: &Rc<Session>) {
             expect!(session, popover.parent().is_none(), "关闭通知到达时浮层应已从输入框上摘下");
 
             harness.open_menu(2);
-            let submenu = find_menu_button(harness.entry.as_ref(), "子");
+            let submenu = find_menu_item(harness.entry.as_ref(), "子");
             expect!(session, submenu.is_some(), "菜单里找不到子菜单「子」");
-            submenu.expect("上面已断言").set_active(true);
+            submenu.expect("上面已断言").emit_by_name::<()>("clicked", &[]);
 
             let harness = harness.clone();
             step(session, 300, move |session| {
-                let item = find_button(harness.entry.as_ref(), "乙");
+                let item = find_menu_item(harness.entry.as_ref(), "乙");
                 expect!(session, item.is_some(), "子菜单「子」里找不到条目「乙」");
-                item.expect("上面已断言").emit_clicked();
+                item.expect("上面已断言").emit_by_name::<()>("clicked", &[]);
 
                 // 点的是子菜单里的条目:最外层的菜单也要收起,否则会一直留在屏幕上。
                 expect!(session, harness.shown_menus() == 0, "点子菜单里的条目后整个菜单应收起");

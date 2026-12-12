@@ -52,10 +52,6 @@ fn button_labeled(widget: &gtk::Widget, label: &str) -> bool {
     widget.clone().downcast::<gtk::Button>().ok().is_some_and(|button| button.label().as_deref() == Some(label))
 }
 
-fn menu_button_labeled(widget: &gtk::Widget, label: &str) -> bool {
-    widget.clone().downcast::<gtk::MenuButton>().ok().is_some_and(|button| button.label().as_deref() == Some(label))
-}
-
 /// 按 label 找普通按钮(递归;子菜单浮层里的也算)。
 pub fn find_button(root: &impl IsA<gtk::Widget>, label: &str) -> Option<gtk::Button> {
     find_widget(root.upcast_ref::<gtk::Widget>(), &|widget| button_labeled(widget, label))
@@ -82,12 +78,6 @@ pub fn pick_status_choice(button: &gtk::MenuButton, item: &str) -> bool {
     button.popup();
     hit.emit_clicked();
     true
-}
-
-/// 按 label 找带弹出菜单的按钮。
-pub fn find_menu_button(root: &impl IsA<gtk::Widget>, label: &str) -> Option<gtk::MenuButton> {
-    find_widget(root.upcast_ref::<gtk::Widget>(), &|widget| menu_button_labeled(widget, label))
-        .and_then(|widget| widget.downcast::<gtk::MenuButton>().ok())
 }
 
 /// 按类型找第一个该类型的控件(递归)。
