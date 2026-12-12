@@ -141,7 +141,7 @@ fn outline_rows(window: &AppWindow) -> Option<usize> {
 
 /// 侧栏此刻展开着没有:分隔条的位置大于 0 就是展开(窗口自己也是按这个判断的,
 /// 见 ui::window 的 collect_menu_snapshot)。窗口里只有一个水平分隔条,侧栏在它的左边。
-fn sidebar_is_open(window: &AppWindow) -> Option<bool> {
+fn sidebar_width(window: &AppWindow) -> Option<i32> {
     let paned = super::widgets::find_all_matching(window.gtk_window(), &|widget| {
         widget.type_() == gtk::Paned::static_type()
             && widget.downcast_ref::<gtk::Paned>().is_some_and(|paned| paned.orientation() == gtk::Orientation::Horizontal)
@@ -149,7 +149,11 @@ fn sidebar_is_open(window: &AppWindow) -> Option<bool> {
     .into_iter()
     .next()?;
     let position = paned.downcast_ref::<gtk::Paned>()?.position();
-    Some(position > 0)
+    Some(position)
+}
+
+fn sidebar_is_open(window: &AppWindow) -> Option<bool> {
+    sidebar_width(window).map(|width| width > 0)
 }
 
 fn zoom_label(window: &AppWindow) -> Option<String> {
@@ -249,8 +253,14 @@ fn structure(session: &Rc<Session>, context: Rc<Context>) {
             // 逐层弹出:进了侧栏设置之后,上面两层(主菜单的「视图」、视图层的条目)还显示着。
             let stacked = menu_item_is_shown(window.gtk_window(), "视图") && menu_item_is_shown(window.gtk_window(), "显示侧栏");
             expect!(session, stacked, "进了侧栏设置之后,上面两层的条目应还显示着");
+            let before = sidebar_width(&window).unwrap();
             expect!(session, click_menu_item(window.gtk_window(), "工作区"), "点不到「工作区」");
-            step(session, 500, move |session| sidebar_workspace_chosen(session, context.clone()));
+            step(session, 500, move |session| {
+                let after = sidebar_width(&context.window).unwrap();
+                println!("[probe] 大纲 → 工作区: {before} → {after}");
+                expect!(session, before == after, "切换工作区后侧栏宽度变化");
+                sidebar_workspace_chosen(session, context.clone());
+            });
         });
     });
 }
@@ -287,9 +297,10 @@ fn sidebar_workspace_chosen(session: &Rc<Session>, context: Rc<Context>) {
                         println!("[probe] 大纲刷新之后:工作区 {workspace:?} 大纲 {outline:?}");
                         expect!(session, workspace.is_some_and(|look| look.checked), "大纲刷新之后「工作区」应仍打勾:{workspace:?}");
                         expect!(session, outline.is_some_and(|look| !look.checked), "大纲刷新之后「大纲」不该打勾:{outline:?}");
-                        // 选回大纲:侧栏跟着切回去。
+                        let before = sidebar_width(&window).unwrap();
                         expect!(session, click_menu_item(window.gtk_window(), "大纲"), "点不到「大纲」");
                         step(session, 500, move |session| {
+                            expect!(session, sidebar_width(&window) == Some(before), "切回大纲后侧栏宽度变化");
                             expect!(session, !sidebar_shows_empty_state(&window), "选了「大纲」之后侧栏不该再显示空态页");
                             open_view_menu(session, window.clone(), move |session| {
                                 let outline = look(&window, "大纲");

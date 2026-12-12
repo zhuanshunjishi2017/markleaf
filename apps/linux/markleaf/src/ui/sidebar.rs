@@ -154,6 +154,7 @@ impl Sidebar {
 
         // 头部:StackSwitcher(工作区/大纲)+ 新建按钮,对齐 macOS 侧栏头部。
         let switcher = gtk::StackSwitcher::new();
+        switcher.add_css_class("markleaf-sidebar-switcher");
         switcher.set_stack(Some(&stack));
         switcher.set_halign(gtk::Align::Fill);
         switcher.set_hexpand(true);
@@ -1107,6 +1108,12 @@ fn install_sidebar_css() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         let css = "
+            /* 让页签按文字宽度收缩，工作区的新增按钮不再撑宽分隔栏。 */
+            .markleaf-sidebar-switcher button {
+                min-width: 0;
+                padding-left: 6px;
+                padding-right: 6px;
+            }
             .markleaf-tree { background: transparent; }
             .markleaf-tree treeview.view { background: transparent; }
             .markleaf-tree treeview.view:selected { font-weight: 700; }
