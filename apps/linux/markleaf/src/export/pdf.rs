@@ -315,14 +315,14 @@ pub fn print_html(
     bay: &Rc<RenderBay>,
     parent: &impl IsA<gtk::Window>,
     html: String,
-    done: Done<()>,
+    done: Done<bool>,
 ) {
     let html = inject_style(&inject_style(&html, PRINT_BACKGROUNDS_CSS), PRINT_FRIENDLY_CSS);
     let view = bay.spawn(context, 794);
     let view_for_remove = view.clone();
     let bay = Rc::clone(bay);
     let done = Rc::new(RefCell::new(Some(done)));
-    let deliver: Rc<dyn Fn(Result<(), String>)> = Rc::new(move |result: Result<(), String>| {
+    let deliver: Rc<dyn Fn(Result<bool, String>)> = Rc::new(move |result: Result<bool, String>| {
         bay.release(&view_for_remove);
         if let Some(done) = done.borrow_mut().take() {
             done(result);
@@ -337,9 +337,10 @@ pub fn print_html(
         let for_failed = deliver.clone();
         operation.connect_failed(move |_, error| for_failed(Err(crate::l10n::tf("打印失败：%@", &[&error.message()]))));
         let for_finished = deliver.clone();
-        operation.connect_finished(move |_| for_finished(Ok(())));
-        operation.run_dialog(Some(&parent));
-        // 取消对话框时不会有 finished:回到主循环后若还没回调,按取消(成功)收尾。
-        glib::idle_add_local_once(move || deliver(Ok(())));
+        operation.connect_finished(move |_| for_finished(Ok(true)));
+        // 打印任务异步完成，只有取消时才没有 finished 信号。
+        if operation.run_dialog(Some(&parent)) != webkit::PrintOperationResponse::Print {
+            deliver(Ok(false));
+        }
     });
 }

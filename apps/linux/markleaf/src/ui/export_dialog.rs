@@ -122,8 +122,12 @@ pub fn print_active(window: &Rc<AppWindow>) {
         let lang_print = lang_request.clone();
         let parent = this.clone();
         crate::export::pdf::print_html(&context, &bay, this.gtk_window(), html, Box::new(move |outcome| match outcome {
-            Ok(()) => for_status.set_status(&tr(&lang_print, "已发送到打印机")),
-            Err(reason) => present_alert(parent.gtk_window(), &lang_print, &reason),
+            Ok(true) => for_status.set_status(&tr(&lang_print, "已发送到打印机")),
+            Ok(false) => for_status.set_status(""),
+            Err(reason) => {
+                for_status.set_status("");
+                present_alert(parent.gtk_window(), &lang_print, &reason);
+            }
         }));
     }));
 }
