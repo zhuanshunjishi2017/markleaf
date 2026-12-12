@@ -403,8 +403,8 @@ impl Dialog {
 
         let window = adw::Window::builder()
             .title(tr(&lang, "导出文档"))
-            .default_width(1000)
-            .default_height(700)
+            .default_width(880)
+            .default_height(600)
             .modal(true)
             .transient_for(owner.gtk_window())
             .build();
@@ -517,6 +517,8 @@ impl Dialog {
         buttons.append(&cancel_button);
         buttons.append(bay.widget());
         let left = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        // 不继承滚动区和按钮间隔的横向扩展，剩余空间始终交给预览。
+        left.set_hexpand(false);
         left.set_width_request(380);
         left.set_margin_top(6);
         left.set_margin_end(12);
@@ -528,13 +530,15 @@ impl Dialog {
         let status = dim_label(gtk::Label::builder().halign(gtk::Align::End).margin_end(12).ellipsize(gtk::pango::EllipsizeMode::End));
         let preview = webkit::WebView::builder().web_context(&source.context).hexpand(true).vexpand(true).build();
         let right = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        right.set_hexpand(true);
+        right.set_width_request(320);
         right.append(&status);
         right.append(&preview);
 
         let content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         content.append(&left);
         content.append(&right);
-        content.set_size_request(960, 620);
+        content.set_height_request(440);
         let toolbar = adw::ToolbarView::new();
         toolbar.add_top_bar(&adw::HeaderBar::new());
         toolbar.set_content(Some(&content));
