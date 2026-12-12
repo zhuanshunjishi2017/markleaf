@@ -28,21 +28,34 @@ pub fn render_image(
     path: PathBuf,
     done: Done<ImageOutput>,
 ) {
+    let format = options.image_format;
+    let quality = options.image_jpeg_quality as u8;
+    snapshot_image(context, bay, html, options, f64::from(options.image_scale), Box::new(move |result| {
+        done(result.and_then(|texture| write_image(&texture, format, quality, &path)
+            .map_err(|reason| crate::l10n::tf("图像导出失败：%@", &[&reason]))));
+    }));
+}
+
+pub(super) fn snapshot_image(
+    context: &webkit::WebContext,
+    bay: &Rc<RenderBay>,
+    html: String,
+    options: &ExportOptions,
+    scale: f64,
+    done: Done<gdk::Texture>,
+) {
     // 控件宽度按设备像素预留完整的图片宽度,缩放倍率除掉窗口的设备缩放,
     // 这样在 HiDPI 屏上输出的像素尺寸也和倍率一致。
     let device_scale = f64::from(bay.widget().scale_factor()).max(1.0);
-    let scale = f64::from(options.image_scale);
-    let width_px = options.image_output_width() as i32;
+    let width_px = (f64::from(options.image_content_width + 112) * scale).ceil() as i32;
     // 整篇页面很高,滚动条会占掉一截宽度:隐藏它,但保留滚动范围(快照按文档高度取);
     // 文档宽度由样式强制,不依赖离屏视图分到多宽。
     let html = inject_style(&inject_style(&html, HIDDEN_SCROLLBARS_CSS), IMAGE_DOCUMENT_WIDTH_CSS);
     let view = bay.spawn(context, width_px);
-    let image_format = options.image_format;
-    let quality = options.image_jpeg_quality as u8;
     let bay = Rc::clone(bay);
     let view_for_remove = view.clone();
     let done = Rc::new(RefCell::new(Some(done)));
-    let deliver = move |result: Result<ImageOutput, String>| {
+    let deliver = move |result: Result<gdk::Texture, String>| {
         bay.release(&view_for_remove);
         if let Err(reason) = &result {
             log::warn!("[export] 长图失败:{reason}");
@@ -61,17 +74,14 @@ pub fn render_image(
             webkit::SnapshotOptions::empty(),
             None::<&gtk::gio::Cancellable>,
             move |outcome| match outcome {
-                Ok(texture) => match write_image(&texture, image_format, quality, &path) {
-                    Ok(output) => deliver(Ok(output)),
-                    Err(reason) => deliver(Err(crate::l10n::tf("图像导出失败：%@", &[&reason]))),
-                },
+                Ok(texture) => deliver(Ok(texture)),
                 Err(err) => deliver(Err(crate::l10n::tf("图像导出失败：%@", &[&err.message()]))),
             },
         );
     });
 }
 
-fn write_image(
+pub(super) fn write_image(
     texture: &gdk::Texture,
     image_format: ImageFormat,
     quality: u8,

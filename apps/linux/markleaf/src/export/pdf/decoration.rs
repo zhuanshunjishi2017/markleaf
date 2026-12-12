@@ -35,6 +35,8 @@ impl Text {
             "page-center" => ("{page}", Alignment::Center),
             "page-right" => ("{page}", Alignment::Right),
             "page-total-center" => ("{page}/{pages}", Alignment::Center),
+            "custom-center" => (custom.trim(), Alignment::Center),
+            "custom-right" => (custom.trim(), Alignment::Right),
             "custom" => (custom.trim(), Alignment::Left),
             _ => ("", Alignment::Left),
         };

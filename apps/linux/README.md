@@ -48,6 +48,30 @@ GTK4 + libadwaita + WebKitGTK 6.0 原生壳,与 Windows/macOS/Android/VS Code �
 
 - 帮助菜单提供欢迎页、更新内容、12 篇共享示例、快捷键、Markdown 教程和在线帮助。欢迎页在独立窗口只读打开，更新内容默认只读，示例可编辑并保存到个人副本。升级后首次启动自动打开更新内容。
 
+## 命令行导出
+
+```sh
+markleaf export 笔记.md --format html -o 笔记.html
+markleaf --open 笔记.md --export-pdf 笔记.pdf
+markleaf --export-config job.json
+```
+
+命令行任务使用独立的 WebKit 窗口，不改变桌面会话和首选项。需要图形环境，无桌面时用 `xvfb-run -a markleaf export ...`。支持 `pdf`、`html`、`png`、`jpg`。不传配置文件和格式时使用上次导出设置。默认拒绝覆盖已有文件，显式传入 `--overwrite` 也不能覆盖输入文档。
+
+`job.json` 可使用 Windows 的配置字段。配置中的路径相对于该文件，命令行的输入和 `-o` 相对于工作目录，优先于配置。示例可用 `markleaf export -c job.json` 运行。
+
+```json
+{
+  "input": "笔记.md", "output": "exports/", "format": "pdf",
+  "paper": { "size": "A4", "orientation": "portrait", "margin": { "top": 18, "bottom": 18, "left": 15, "right": 15 } },
+  "footer": { "text": "{page}/{pages}", "alignment": "center" },
+  "image": { "contentWidth": 1200, "scale": 1.5, "maxHeight": 12000, "jpegQuality": 90 },
+  "runtime": { "timeoutSeconds": 120 }, "report": "result.json", "overwrite": false
+}
+```
+
+图片超过指定高度时按 `-01`、`-02` 依次分段，图形界面仍导出一张长图。成功时标准输出和可选报告中的 `outputs` 列出实际文件。退出码 0 表示成功，1 表示参数或配置错误，5 表示导出失败，7 表示渲染超时。
+
 ## 构建(开发机为 macOS 时经容器)
 
 ```bash

@@ -71,6 +71,13 @@ pub fn run() -> glib::ExitCode {
         return glib::ExitCode::SUCCESS;
     }
 
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|arg| arg == "export" || arg == "--export-config" || arg == "--export-pdf")
+        || (args.first().is_some_and(|arg| arg == "--open") && args.iter().any(|arg| arg == "--export-pdf"))
+    {
+        return crate::export::cli::run(&args);
+    }
+
     crate::data::logs::init();
 
     #[cfg(debug_assertions)]
