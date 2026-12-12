@@ -82,6 +82,40 @@ fn menu_bar_position(popover: &gtk::PopoverMenu) -> Option<usize> {
     Some(index)
 }
 
+// 固定图形，避免系统主题把「保存」画成下载箭头。颜色沿用 GTK 按钮前景。
+fn header_symbol(save: bool) -> gtk::DrawingArea {
+    let icon = gtk::DrawingArea::builder().content_width(16).content_height(16)
+        .halign(gtk::Align::Center).valign(gtk::Align::Center).build();
+    icon.set_draw_func(move |area, cr, _, _| {
+        let ink = area.color();
+        cr.set_source_rgba(ink.red().into(), ink.green().into(), ink.blue().into(), ink.alpha().into());
+        cr.set_line_width(1.5);
+        cr.set_line_join(cairo::LineJoin::Round);
+        cr.set_line_cap(cairo::LineCap::Round);
+        if save {
+            cr.move_to(1.5, 1.5);
+            cr.line_to(11.5, 1.5);
+            cr.line_to(14.5, 4.5);
+            cr.line_to(14.5, 14.5);
+            cr.line_to(1.5, 14.5);
+            cr.close_path();
+            cr.rectangle(4.5, 1.5, 5.5, 4.0);
+            cr.rectangle(4.5, 9.0, 7.0, 5.5);
+        } else {
+            cr.move_to(4.0, 4.5);
+            cr.line_to(1.0, 8.0);
+            cr.line_to(4.0, 11.5);
+            cr.move_to(9.5, 2.0);
+            cr.line_to(6.5, 14.0);
+            cr.move_to(12.0, 4.5);
+            cr.line_to(15.0, 8.0);
+            cr.line_to(12.0, 11.5);
+        }
+        let _ = cr.stroke();
+    });
+    icon
+}
+
 fn install_tab_bar_actions(tab_bar: &adw::TabBar, view: &adw::TabView, lang: &str) -> (gtk::Button, gtk::MenuButton) {
     let new_tab_label = tr_text(lang, "新建标签");
     let new_tab = gtk::Button::from_icon_name("list-add-symbolic");
@@ -388,6 +422,8 @@ pub struct AppWindow {
     tab_menu_popover: RefCell<Option<gtk::Popover>>,
     /// 标题栏:主菜单显示成菜单栏时,它的标题控件换成菜单栏(见 apply_menu_bar_form)。
     header: gtk::HeaderBar,
+    source_button: gtk::Button,
+    save_action: gio::SimpleAction,
     /// 主菜单的汉堡按钮;显示成菜单栏时隐藏。
     hamburger: gtk::MenuButton,
     /// 菜单栏形态的主菜单(见 install_menu_bar):顶层菜单只建一次,每个顶层菜单弹出时把它
@@ -916,9 +952,11 @@ impl AppWindow {
         // HeaderBar:打开/保存/菜单/源码切换/缩放。
         let header = gtk::HeaderBar::new();
         let open_button = gtk::Button::from_icon_name("document-open-symbolic");
-        let save_button = gtk::Button::from_icon_name("document-save-symbolic");
-        let source_button = gtk::ToggleButton::new();
-        source_button.set_icon_name("view-reveal-symbolic");
+        let save_button = gtk::Button::new();
+        save_button.set_child(Some(&header_symbol(true)));
+        save_button.add_css_class("image-button");
+        let source_button = gtk::Button::new();
+        source_button.add_css_class("image-button");
         let menu_button = gtk::MenuButton::new();
         menu_button.set_icon_name("open-menu-symbolic");
         let workspace_root: Rc<RefCell<Option<PathBuf>>> = Rc::new(RefCell::new(None));
@@ -926,10 +964,12 @@ impl AppWindow {
         // 见 guard_main_menu。
         let tr_open = tr_text(&lang, "打开");
         let tr_save = tr_text(&lang, "保存");
-        let tr_source = tr_text(&lang, "源码模式");
+        open_button.set_action_name(Some("win.open"));
+        save_button.set_action_name(Some("win.save"));
+        source_button.set_action_name(Some("win.sourceMode"));
         open_button.set_tooltip_text(Some(&tr_open));
         save_button.set_tooltip_text(Some(&tr_save));
-        source_button.set_tooltip_text(Some(&tr_source));
+        save_button.update_property(&[gtk::accessible::Property::Label(&tr_save)]);
         header.pack_start(&open_button);
         header.pack_start(&save_button);
         header.pack_start(&source_button);
@@ -971,6 +1011,8 @@ impl AppWindow {
             close_queue: RefCell::new(Vec::new()),
             tab_menu_popover: RefCell::new(None),
             header,
+            source_button,
+            save_action: gio::SimpleAction::new("save", None),
             hamburger: menu_button.clone(),
             menu_bar: gtk::PopoverMenuBar::from_model(None::<&gio::MenuModel>),
             menu_bar_loaded: std::cell::Cell::new(false),
@@ -3755,6 +3797,9 @@ impl AppWindow {
     fn update_tab_title(self: &Rc<Self>, state: &Rc<TabState>) {
         let document = state.document.borrow();
         let name = self.tab_display_name(&document);
+        if state.page.is_selected() {
+            self.save_action.set_enabled(menu_policy::is_save_enabled(&self.menu_state_for(state)));
+        }
         let marker = if document.dirty { " •" } else { "" };
         // 只读的文档标题后面带「只读」(macOS 是标签上的状态标记)。
         let read_only = if document.read_only.read_only { self.tr_text("只读") } else { String::new() };
@@ -4415,6 +4460,7 @@ impl AppWindow {
     fn refresh_selected_tab_ui(self: &Rc<Self>) {
         self.refresh_status_bar_visibility();
         if let Some(state) = self.active_tab() {
+            self.save_action.set_enabled(menu_policy::is_save_enabled(&self.menu_state_for(&state)));
             self.restore_outline(&state);
             self.render_editor_status(&state);
             self.refresh_status_bar_content(&state);
@@ -4424,6 +4470,8 @@ impl AppWindow {
                 self.set_status(&self.external_change_notice(change));
             }
         } else {
+            self.save_action.set_enabled(false);
+            self.refresh_source_button(false, false);
             self.sidebar.set_outline(&[]);
             self.character_count_button.borrow().set_label("");
             self.block_type_label.borrow().set_text("");
@@ -4433,6 +4481,23 @@ impl AppWindow {
             self.mode_button.borrow().set_sensitive(false);
             self.zoom_button.borrow().set_sensitive(false);
         }
+    }
+
+    fn refresh_source_button(&self, source: bool, enabled: bool) {
+        let button = &self.source_button;
+        button.set_sensitive(enabled);
+        let target = self.tr_text(if source { "可视化" } else { "源码模式" });
+        if button.tooltip_text().as_deref() == Some(target.as_str()) {
+            return;
+        }
+        if source {
+            button.set_icon_name("view-reveal-symbolic");
+        } else {
+            button.set_child(Some(&header_symbol(false)));
+            button.add_css_class("image-button");
+        }
+        button.set_tooltip_text(Some(&target));
+        button.update_property(&[gtk::accessible::Property::Label(&target)]);
     }
 
     /// 刷新状态栏中依赖当前标签的文本(编码/换行/模式/缩放)。
@@ -4452,6 +4517,7 @@ impl AppWindow {
         } else {
             "可视化"
         }));
+        self.refresh_source_button(state.source_mode.get(), document.document_type != "plainText");
         self.mode_button.borrow().set_sensitive(document.document_type != "plainText");
         let replace = crate::ui::find::replace_enabled(document.read_only.read_only, &self.find_entry.text());
         for button in [&self.find_replace_one, &self.find_replace_all] {
@@ -4531,7 +4597,7 @@ impl AppWindow {
         self.window.add_action(&share_action);
 
         let this = self.clone();
-        let save_action = gio::SimpleAction::new("save", None);
+        let save_action = self.save_action.clone();
         save_action.connect_activate(move |_, _| this.save_active_tab());
         self.window.add_action(&save_action);
 

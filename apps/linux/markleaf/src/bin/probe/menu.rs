@@ -350,10 +350,43 @@ pub fn run(session: &Rc<Session>) {
         session,
         webview.clone(),
         40,
-        move |session| select(session, webview.clone(), "第一段正文", 0, 5, move |session| {
-            pointer_menu(session, window, webview, 0)
-        }),
+        move |session| header_buttons(session, window, webview, 0),
     );
+}
+
+fn header_buttons(session: &Rc<Session>, window: Rc<AppWindow>, webview: Rc<webkit::WebView>, index: usize) {
+    use super::widgets::{click_file_chooser_response, wait_file_chooser_closed, with_file_chooser};
+    if index == 4 {
+        select(session, webview.clone(), "第一段正文", 0, 5, move |session| {
+            pointer_menu(session, window, webview, 0)
+        });
+        return;
+    }
+    let action_name = ["win.open", "win.save", "win.sourceMode", "win.sourceMode"][index];
+    let button = super::widgets::find_all_matching(window.gtk_window(), &|w| {
+        w.is_mapped() && w.downcast_ref::<gtk::Button>().is_some_and(|b| b.action_name().as_deref() == Some(action_name))
+    }).into_iter().next().unwrap().downcast::<gtk::Button>().unwrap();
+    expect!(session, button.is_sensitive(), "标题栏按钮不可用:{action_name}");
+    button.emit_clicked();
+    if index < 2 {
+        with_file_chooser(session, 25, move |session, dialog| {
+            let action = if index == 0 { gtk::FileChooserAction::Open } else { gtk::FileChooserAction::Save };
+            expect!(session, dialog.action() == action, "文件选择框类型不符");
+            click_file_chooser_response(session, &dialog, gtk::ResponseType::Cancel);
+            wait_file_chooser_closed(session, 20, move |session| header_buttons(session, window, webview, index + 1));
+        });
+    } else {
+        step(session, 700, move |session| {
+            js(session, webview.clone(), "!document.querySelector('#source-editor').hidden", move |session, value| {
+                let source = index == 2;
+                let target = if source { "可视化" } else { "源码模式" };
+                let eye = button.child().and_then(|c| c.downcast::<gtk::Image>().ok())
+                    .is_some_and(|image| image.icon_name().as_deref() == Some("view-reveal-symbolic"));
+                expect!(session, value == source && eye == source && button.tooltip_text().as_deref() == Some(target), "源码模式与按钮不一致");
+                header_buttons(session, window, webview, index + 1);
+            });
+        });
+    }
 }
 
 // 经 WebKit 的实际鼠标路径检查正文、空白处以及关闭后再次右键。
