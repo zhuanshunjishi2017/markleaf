@@ -25,18 +25,16 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
 
       - uses: pnpm/action-setup@v4
-        with:
-          version: 11.9.0
 
       # 只比对生成文件与 L10n.swift,不依赖任何原生库:放在最前面,不同步时尽早失败。
       - name: Linux UI strings are in sync with the macOS tables
-        run: corepack pnpm check:linux-l10n
+        run: pnpm check:linux-l10n
 
       - name: Optional font catalogs are in sync
-        run: corepack pnpm check:optional-fonts
+        run: pnpm check:optional-fonts
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -52,10 +50,10 @@ jobs:
 
       - name: Build editor web bundle
         run: |
-          corepack pnpm --dir packages/editor-core install --frozen-lockfile
-          corepack pnpm --dir packages/editor-web install --frozen-lockfile
-          corepack pnpm --dir packages/editor-core build:renderer
-          corepack pnpm --dir packages/editor-web build
+          pnpm --dir packages/editor-core install --frozen-lockfile
+          pnpm --dir packages/editor-web install --frozen-lockfile
+          pnpm --dir packages/editor-core build:renderer
+          pnpm --dir packages/editor-web build
 
       - name: Assemble editor resources
         run: MARKLEAF_USE_BUILT_EDITOR_WEB=1 apps/linux/script/prepare_resources.sh

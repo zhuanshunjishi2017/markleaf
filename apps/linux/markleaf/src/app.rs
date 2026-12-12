@@ -1,6 +1,5 @@
 // GtkApplication 装配:单实例、文件打开、会话恢复/保存、设置持久化。
 use std::cell::RefCell;
-use std::fs;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -74,7 +73,12 @@ pub fn run() -> glib::ExitCode {
 
     crate::data::logs::init();
 
-    ensure_desktop_integration();
+    #[cfg(debug_assertions)]
+    if std::env::var("MARKLEAF_DEV_DESKTOP").as_deref() == Ok("1") {
+        if let Err(error) = install_dev_desktop() {
+            log::warn!("[desktop] could not register the development launcher: {error}");
+        }
+    }
 
     let app = adw::Application::builder()
         .application_id(APP_ID)
@@ -99,7 +103,7 @@ pub fn run() -> glib::ExitCode {
         let launch_settings = launch_settings.clone();
         app.connect_startup(move |_app| {
             log::info!("MarkLeaf {} starting", env!("CARGO_PKG_VERSION"));
-            gtk::Window::set_default_icon_name("markleaf");
+            gtk::Window::set_default_icon_name(APP_ID);
             let path = settings_path();
             launch_settings.set(Some(path.is_file()));
             *settings.borrow_mut() = load_settings(&path);
@@ -472,75 +476,41 @@ pub fn styles_root() -> PathBuf {
     manifest_dir.join("../../../packages/styles")
 }
 
-/// 桌面集成(开发跑法免安装):把 resources/icon 的多尺寸图标装进用户
-/// hicolor theme,并把 .desktop 写入用户 applications 目录(Exec 指向当前
-/// 二进制,任务栏/启动器即可显示图标并可固定启动)。幂等:已存在则跳过。
-fn ensure_desktop_integration() {
-    let Ok(exe) = std::env::current_exe() else {
-        return;
-    };
-    let Ok(home) = std::env::var("HOME") else {
-        return;
-    };
-    let icon_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/icon");
-    let hicolor = PathBuf::from(home.clone()).join(".local/share/icons/hicolor");
+/// The development launcher is opt-in and has a separate desktop filename.
+#[cfg(debug_assertions)]
+fn install_dev_desktop() -> std::io::Result<()> {
+    use std::fs;
 
-    let sizes = [
-        ("16x16", "16"),
-        ("24x24", "24"),
-        ("32x32", "32"),
-        ("48x48", "48"),
-        ("64x64", "64"),
-        ("128x128", "128"),
-        ("256x256", "256"),
-        ("512x512", "512"),
-        ("scalable", "1024"),
-    ];
-    let mut installed = false;
-    for (dir_size, file_size) in sizes {
-        let source = icon_root.join(format!("markleaf-{file_size}.png"));
-        let Ok(bytes) = fs::read(&source) else {
-            continue;
-        };
-        let target_dir = hicolor.join(format!("{dir_size}/apps"));
-        if fs::create_dir_all(&target_dir).is_err() {
-            continue;
-        }
-        let target = target_dir.join("markleaf.png");
-        match fs::read(&target) {
-            Ok(existing) if existing == bytes => {}
-            _ => {
-                if fs::write(&target, bytes).is_ok() {
-                    installed = true;
-                }
+    let executable = std::env::current_exe()?;
+    let home = glib::user_data_dir();
+    let applications = home.join("applications");
+    let icons = home.join("icons/hicolor/scalable/apps");
+    fs::create_dir_all(&applications)?;
+    fs::create_dir_all(&icons)?;
+    fs::write(
+        icons.join(format!("{APP_ID}.svg")),
+        include_bytes!("../data/com.markleaf.MarkLeaf.svg"),
+    )?;
+
+    // The Desktop Entry parser unescapes the value before splitting quoted Exec arguments.
+    let executable = executable.to_string_lossy().replace('%', "%%");
+    let mut quoted = String::new();
+    for character in executable.chars() {
+        match character {
+            '\\' => quoted.push_str(r"\\\\"),
+            '"' | '$' | '`' => {
+                quoted.push_str(r"\\");
+                quoted.push(character);
             }
+            '\n' | '\r' => return Err(std::io::Error::other("newline in executable path")),
+            _ => quoted.push(character),
         }
     }
-
-    let desktop_target = PathBuf::from(home.clone())
-        .join(".local/share/applications/com.markleaf.MarkLeaf.desktop");
-    let desktop_source =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/icon/com.markleaf.MarkLeaf.desktop");
-    if let Ok(template) = fs::read_to_string(&desktop_source) {
-        let exe_line = format!("Exec={}", exe.display());
-        let rendered = template
-            .lines()
-            .map(|line| if line.starts_with("Exec=") { exe_line.as_str() } else { line })
-            .collect::<Vec<_>>()
-            .join("\n");
-        let needs_write = fs::read_to_string(&desktop_target)
-            .map(|existing| existing != rendered)
-            .unwrap_or(true);
-        if needs_write && fs::write(&desktop_target, rendered).is_ok() {
-            installed = true;
-        }
-    }
-
-    if installed {
-        // 刷新 icon theme 缓存(失败不致命;GTK 会在 theme 目录变化后自行重扫)。
-        let _ = fs::create_dir_all(PathBuf::from(&home).join(".local/share/applications"));
-        eprintln!("[desktop] 已安装 MarkLeaf 图标与 .desktop 到用户目录");
-    }
+    let template = include_str!("../data/com.markleaf.MarkLeaf.desktop");
+    let launcher = template
+        .replace("Name=MarkLeaf\n", "Name=MarkLeaf (Development)\n")
+        .replace("Exec=markleaf %F", &format!("Exec=\"{quoted}\" %F"));
+    fs::write(applications.join(format!("{APP_ID}-Development.desktop")), launcher)
 }
 
 /// 默认快捷键表 + 设置中的自定义映射(供窗口注册加速键)。

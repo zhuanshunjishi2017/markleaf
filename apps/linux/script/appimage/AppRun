@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+appdir="$(cd "$(dirname "$0")" && pwd)"
+export XDG_DATA_DIRS="$appdir/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+exec "$appdir/usr/bin/markleaf" "$@"

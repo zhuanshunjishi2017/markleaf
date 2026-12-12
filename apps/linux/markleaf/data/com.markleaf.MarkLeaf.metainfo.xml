@@ -3,18 +3,20 @@
   <id>com.markleaf.MarkLeaf</id>
   <name>MarkLeaf</name>
   <summary>轻量化 Markdown 可视化编辑器(Linux 版)</summary>
-  <developer_name>MarkLeaf Contributors</developer_name>
+  <developer id="com.markleaf"><name>MarkLeaf Contributors</name></developer>
+  <url type="homepage">https://github.com/zhuanshunjishi2017/markleaf</url>
+  <url type="bugtracker">https://github.com/zhuanshunjishi2017/markleaf/issues</url>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
   <description>
     <p>MarkLeaf 是追求简洁界面与排版的 Markdown 可视化编辑器。Linux 版为 GTK4 + WebKitGTK 原生壳,与其他平台共享同一编辑内核:完整 CommonMark/GFM、LaTeX 公式、Mermaid 图表、多排版样式与配色主题、工作区、多标签页、源码模式与导出。</p>
-    <p>已知限制:PDF 导出暂不支持页眉页脚/页码/大纲书签,导出窗口里的 PDF 预览为不分页的排版预览加页数;应用以 --filesystem=home 沙箱权限支持"打开文件夹作为工作区"。</p>
+    <p>PDF 导出支持自定义页眉页脚、页码和大纲书签。长图可保存为单个 PNG 或 JPEG 文件。Flatpak 需要访问主目录，以便打开文件夹并编辑其中的文档。</p>
   </description>
   <launchable type="desktop-id">com.markleaf.MarkLeaf.desktop</launchable>
   <content_rating type="oars-1.1"/>
   <releases>
-    <release version="1.2.2" date="2026-10-28">
-      <description><p>首个 Linux 版本(与桌面端共享内核,M1-M5 里程碑)。</p></description>
+    <release version="1.7.10" date="2026-12-12">
+      <description><p>加入 PDF 页眉页脚与书签、整张长图导出，以及 Linux 桌面文件关联。</p></description>
     </release>
   </releases>
 </component>

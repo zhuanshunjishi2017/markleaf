@@ -1,11 +1,12 @@
 id: com.markleaf.MarkLeaf
 runtime: org.gnome.Platform
-runtime-version: "48"
+runtime-version: "50"
 sdk: org.gnome.Sdk
 command: markleaf
 finish-args:
-  # 工作区语义:打开文件夹作为工作区(--filesystem=home 与 VS Code Flatpak 同级取舍)
+  # Workspace folders and documents live in the user's home directory.
   - --filesystem=home
+  - --share=network
   - --device=dri
   - --share=ipc
   - --socket=wayland
@@ -15,18 +16,7 @@ modules:
   - name: markleaf
     buildsystem: simple
     build-commands:
-      # Sdk 沙箱无 Rust 工具链:二进制由 CI 先构建(cargo build --release),
-      # 此处仅安装;editor 资源经 prepare_resources.sh 预装配进 sources 目录。
-      - install -Dm755 apps/linux/target/release/markleaf /app/bin/markleaf
-      - install -Dm644 apps/linux/markleaf/data/com.markleaf.MarkLeaf.desktop /app/share/applications/com.markleaf.MarkLeaf.desktop
-      - install -Dm644 apps/linux/markleaf/data/com.markleaf.MarkLeaf.svg /app/share/icons/hicolor/scalable/apps/com.markleaf.MarkLeaf.svg
-      - install -Dm644 apps/linux/markleaf/data/com.markleaf.MarkLeaf.appdata.xml /app/share/metainfo/com.markleaf.MarkLeaf.appdata.xml
-      # 编辑器资源(markleaf:// 与 markleaf-asset:// scheme 服务的数据源)
-      - mkdir -p /app/share/markleaf
-      - cp -R apps/linux/markleaf/resources/editor /app/share/markleaf/editor
-      # 共享样式目录(base.css / 排版样式 / 配色主题;编辑器与导出共用)
-      - cp -R apps/linux/markleaf/resources/styles /app/share/markleaf/styles
-      - cp -R apps/linux/markleaf/resources/help /app/share/markleaf/help
+      - cp -a bin share /app/
     sources:
       - type: dir
-        path: ../../../..
+        path: app-files
