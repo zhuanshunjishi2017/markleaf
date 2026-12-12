@@ -746,6 +746,12 @@ fn block_type_display_name(lang: &str, block_type: &str) -> String {
         "paragraph" => tr_text(lang, "段落"),
         "codeBlock" => tr_text(lang, "代码块"),
         "heading" => tr_text(lang, "标题"),
+        "heading1" => tr_text(lang, "标题 1"),
+        "heading2" => tr_text(lang, "标题 2"),
+        "heading3" => tr_text(lang, "标题 3"),
+        "heading4" => tr_text(lang, "标题 4"),
+        "heading5" => tr_text(lang, "标题 5"),
+        "heading6" => tr_text(lang, "标题 6"),
         "blockquote" => tr_text(lang, "引用"),
         "listItem" | "bulletList" | "orderedList" | "taskList" => tr_text(lang, "列表"),
         "table" => tr_text(lang, "表格"),
@@ -7376,6 +7382,23 @@ fn open_uri(uri: &str) {
 mod tests {
     use super::*;
     use crate::documents::mermaid_export::{DiagramFormat, ExportError};
+
+    #[test]
+    fn status_bar_localizes_all_heading_levels() {
+        for (language, name) in [
+            ("zh-Hans", "标题"),
+            ("zh-Hant", "標題"),
+            ("en-US", "Heading"),
+            ("ja-JP", "見出し"),
+        ] {
+            for level in 1..=6 {
+                assert_eq!(
+                    block_type_display_name(language, &format!("heading{level}")),
+                    format!("{name} {level}"),
+                );
+            }
+        }
+    }
 
     #[test]
     fn diagram_format_buttons_show_the_format_names() {
