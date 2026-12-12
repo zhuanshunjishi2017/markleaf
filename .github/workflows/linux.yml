@@ -106,7 +106,7 @@ jobs:
           WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: '1'
           GDK_BACKEND: x11
         run: |
-          for scenario in images lifecycle menu dialogs insert_image objects clipboard drop readonly save_conflict encoding external_change mermaid_save menu_state tabs view_menu restart_editor session_restore tab_menu menu_bar close_confirm editor_settings preferences find_replace shortcuts theme_settings help_documents optional_fonts code_formatters; do
+          for scenario in images lifecycle menu dialogs insert_image objects clipboard drop readonly save_conflict encoding external_change mermaid_save menu_state tabs view_menu workspace_click restart_editor session_restore tab_menu menu_bar close_confirm editor_settings preferences find_replace shortcuts theme_settings help_documents optional_fonts code_formatters; do
             xvfb-run -a -s "-screen 0 1024x768x24" cargo run --bin probe -- "$scenario"
           done
 

@@ -1,5 +1,5 @@
 // 侧栏:工作区树(ListView)+ 搜索面板 + 大纲。
-// 数据源:workspace::model 扫描 / outlineChanged 消息;双击打开文档。
+// 数据源:workspace::model 扫描 / outlineChanged 消息;单击打开文档。
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -74,7 +74,7 @@ pub struct Sidebar {
     outline_filter: RefCell<String>,
     /// 大纲条目激活回调(窗口注入;参数 = position, 标题文本)。
     on_outline_activate: RefCell<Box<dyn Fn(i64, String)>>,
-    /// 双击打开回调(窗口注入)。
+    /// 单击打开回调(窗口注入)。
     on_open_path: RefCell<OpenPathHandler>,
     /// 当前工作区根(扫描/搜索基准;None = 无工作区)。
     current_workspace_root: RefCell<Option<PathBuf>>,
@@ -120,6 +120,7 @@ impl Sidebar {
         ]);
         let tree_view = gtk::TreeView::with_model(&tree_store);
         tree_view.set_headers_visible(false);
+        tree_view.set_activate_on_single_click(true);
         append_sidebar_column(&tree_view, 0, 2, 3);
         tree_view.add_css_class("markleaf-tree");
         install_sidebar_css();
@@ -195,7 +196,8 @@ impl Sidebar {
         let search_store = gtk::TreeStore::new(&[glib::Type::STRING, glib::Type::STRING]);
         let search_view = gtk::TreeView::with_model(&search_store);
         search_view.set_headers_visible(false);
-        append_sidebar_column(&search_view, 0, -1, 3);
+        search_view.set_activate_on_single_click(true);
+        append_sidebar_column(&search_view, 0, -1, -1);
         search_view.add_css_class("markleaf-tree");
         install_sidebar_css();
         let search_scroll = ScrolledWindow::new();
@@ -282,23 +284,25 @@ impl Sidebar {
                 });
         }
 
-        // 工作区树双击 → 打开。
-        {
-            let this = this.clone();
-            let store_for_activate = this.tree_store.clone();
-            let root_for_activate = this.current_workspace_root.clone();
-            let open_for_activate = Rc::clone(&this);
-            this.tree_view.connect_row_activated(move |_view, path, _column| {
-                let store = store_for_activate.clone();
-                if let Some(iter) = store.iter(path) {
-                    let value = store.get_value(&iter, 1);
-                    let relative = value.get::<String>().unwrap_or_default();
-                    if let Some(root_dir) = root_for_activate.borrow().clone() {
-                        (open_for_activate.on_open_path.borrow())(&root_dir.join(relative));
-                    }
+        // 激活时读取当前工作区。克隆 RefCell 会把构造时的空路径固定下来。
+        let weak = Rc::downgrade(&this);
+        this.tree_view.connect_row_activated(move |view, path, _| {
+            let Some(sidebar) = weak.upgrade() else { return };
+            let Some(iter) = sidebar.tree_store.iter(path) else { return };
+            let Ok(relative) = sidebar.tree_store.get_value(&iter, 1).get::<String>() else { return };
+            if sidebar.cached_entries.borrow().iter().any(|e| e.relative == relative && e.kind == WorkspaceKind::Folder) {
+                if view.row_expanded(path) {
+                    view.collapse_row(path);
+                } else {
+                    view.expand_row(path, false);
                 }
-            });
-        }
+                return;
+            }
+            let root = sidebar.current_workspace_root.borrow().clone();
+            if let Some(root) = root {
+                (sidebar.on_open_path.borrow())(&root.join(relative));
+            }
+        });
 
         // 还没有工作区时侧栏停在大纲页:工作区页这会儿只有一棵空树。原先是大纲第一次刷新时
         // 跳过去,现在刷新不再切页,改在这里定下起始页。打开工作区时 set_workspace_root
@@ -521,7 +525,7 @@ impl Sidebar {
             this_for_drop.tree_view.add_controller(drop_target);
         }
 
-        // 搜索结果双击 → 打开命中文件。
+        // 搜索结果单击 → 打开命中文件。
         {
             let store_for_hit = this.search_store.clone();
             let open_for_hit = Rc::clone(&this);
@@ -588,8 +592,14 @@ impl Sidebar {
         entries.sort_by(|a, b| {
             let folder_a = a.kind == WorkspaceKind::Folder;
             let folder_b = b.kind == WorkspaceKind::Folder;
+            // 文件夹总是先建立上层节点，降序也不能让子文件夹脱离父节点。
             folder_b
                 .cmp(&folder_a)
+                .then_with(|| if folder_a && folder_b {
+                    a.relative.matches('/').count().cmp(&b.relative.matches('/').count())
+                } else {
+                    std::cmp::Ordering::Equal
+                })
                 .then_with(|| {
                     if ascending {
                         a.relative.cmp(&b.relative)
@@ -692,10 +702,11 @@ impl Sidebar {
                 } else {
                     "—".into()
                 };
-                let preview = entry.preview.clone();
+                let directory = glib::markup_escape_text(&directory);
+                let preview = glib::markup_escape_text(&entry.preview);
                 let markup = format!(
                     "<b>{}</b>\n<small>{directory} · {time_text}</small>\n<small>{preview}</small>",
-                    entry.display_name()
+                    glib::markup_escape_text(entry.display_name())
                 );
                 let iter = self.tree_store.append(None);
                 self.tree_store.set_value(&iter, 0, &markup.to_value());
@@ -1041,7 +1052,7 @@ impl Sidebar {
                 .unwrap_or_else(|_| hit.path.to_string_lossy().into_owned());
             let iter = self.search_store.append(None);
             let label = if hit.line == 0 { relative } else { format!("{relative}:{} · {}", hit.line, hit.excerpt) };
-            self.search_store.set_value(&iter, 0, &label.to_value());
+            self.search_store.set_value(&iter, 0, &glib::markup_escape_text(&label).to_value());
             self.search_store.set_value(&iter, 1, &hit.path.to_string_lossy().to_value());
         }
     }
@@ -1077,7 +1088,9 @@ fn append_sidebar_column(
     text.set_ypad(5);
     column.pack_start(&text, true);
     column.add_attribute(&text, "markup", text_col);
-    column.add_attribute(&text, "weight", weight_col);
+    if weight_col >= 0 {
+        column.add_attribute(&text, "weight", weight_col);
+    }
     view.append_column(&column);
 }
 
