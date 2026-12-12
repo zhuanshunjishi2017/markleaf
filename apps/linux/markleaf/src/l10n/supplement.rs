@@ -6,6 +6,7 @@
 
 /// Linux 专有词条。
 pub const ENTRIES: &[(&str, &str, &str, &str)] = &[
+    ("当前桌面不支持应用直接置顶，请查看系统窗口菜单。", "目前桌面不支援應用程式直接置頂，請查看系統視窗選單。", "This desktop controls window stacking. Check the system window menu.", "このデスクトップではアプリから最前面に固定できません。システムのウィンドウメニューをご確認ください。"),
     ("比较版本", "比較版本", "Compare Versions", "バージョンを比較"),
     ("− 磁盘版本    + 当前编辑", "− 磁碟版本    + 目前編輯", "− On disk    + Current edits", "− ディスク上の内容    + 編集中の内容"),
     ("两个版本的正文相同", "兩個版本的正文相同", "Both versions have the same text", "両バージョンの本文は同じです"),

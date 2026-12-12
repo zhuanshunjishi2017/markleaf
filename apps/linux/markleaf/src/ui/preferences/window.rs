@@ -302,10 +302,16 @@ fn appearance_page(lang: &str, owner: &Rc<AppWindow>, settings: &AppSettings) ->
         commit(&owner_for_menu);
     }));
     let owner_for_top = owner.clone();
-    window.add(&tr_switch(lang, "将窗口置于顶层", settings.top_most_window, move |on| {
+    let available = crate::ui::topmost::supported(&gtk::prelude::WidgetExt::display(owner.gtk_window()));
+    let above = tr_switch(lang, "将窗口置于顶层", available && settings.top_most_window, move |on| {
         owner_for_top.settings().borrow_mut().top_most_window = on;
         commit(&owner_for_top);
-    }));
+    });
+    if !available {
+        above.set_sensitive(false);
+        above.set_subtitle(&tr(lang, "当前桌面不支持应用直接置顶，请查看系统窗口菜单。"));
+    }
+    window.add(&above);
     page.add(&window);
 
     let status = tr_group(lang, "状态栏");

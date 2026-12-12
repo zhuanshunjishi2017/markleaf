@@ -1201,7 +1201,12 @@ impl AppWindow {
         this.apply_menu_bar_form();
         this.apply_shortcuts(app);
         this.follow_dark_mode();
-        super::topmost::set(&this.window, this.settings.borrow().top_most_window);
+        let settings = this.settings.clone();
+        this.window.connect_map(move |window| {
+            if settings.borrow().top_most_window {
+                super::topmost::set(window, true);
+            }
+        });
         this.refresh_status_bar_visibility();
         this.schedule_maintenance();
         // 每个窗口只维护一个轮询源，切换工作区时只替换监视器。

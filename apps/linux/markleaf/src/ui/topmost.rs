@@ -1,5 +1,7 @@
-// 窗口置顶:GTK4 没有公开的 keep-above API。X11 下直接写 EWMH 的
-// _NET_WM_STATE_ABOVE;Wayland 由合成器决定,不越过安全边界去改它的状态。
+// X11 的置顶是 _NET_WM_STATE 集合中的一项。已映射窗口通过 ClientMessage
+// 请求窗口管理器增删该项，直接写属性既不会置顶，也可能破坏最大化等其他状态。
+use std::ffi::{c_long, c_ulong};
+use std::sync::OnceLock;
 // Xlib 符号从进程已加载的库里取,不给 Linux 宿主新增链接依赖。
 use std::ffi::{c_char, c_void, CString};
 
@@ -18,7 +20,11 @@ struct XDisplay {
 
 unsafe extern "C" {
     fn g_module_open(file_name: *const c_char, flags: u32) -> *mut GModule;
-    fn g_module_symbol(module: *mut GModule, symbol: *const c_char, symbol_ptr: *mut *mut c_void) -> i32;
+    fn g_module_symbol(
+        module: *mut GModule,
+        symbol: *const c_char,
+        symbol_ptr: *mut *mut c_void,
+    ) -> i32;
 }
 
 const BIND_LAZY: u32 = 1;
@@ -40,73 +46,121 @@ unsafe fn lookup<T>(library: &str, symbol: &str) -> Option<T> {
 }
 
 type GetDisplay = unsafe extern "C" fn(*mut c_void) -> *mut XDisplay;
-type SurfaceXid = unsafe extern "C" fn(*mut c_void) -> u64;
-type InternAtom = unsafe extern "C" fn(*mut XDisplay, *const c_char, i32) -> u64;
-type ChangeProperty = unsafe extern "C" fn(*mut XDisplay, u64, u64, u64, i32, i32, *const u8, i32) -> i32;
-type DeleteProperty = unsafe extern "C" fn(*mut XDisplay, u64, u64) -> i32;
+type Xid = c_ulong;
+type SurfaceXid = unsafe extern "C" fn(*mut c_void) -> Xid;
+type InternAtom = unsafe extern "C" fn(*mut XDisplay, *const c_char, i32) -> Xid;
+type SendEvent = unsafe extern "C" fn(*mut XDisplay, Xid, i32, c_long, *mut XEvent) -> i32;
 type Flush = unsafe extern "C" fn(*mut XDisplay) -> i32;
+type GetScreen = unsafe extern "C" fn(*mut c_void) -> *mut c_void;
+type Supports = unsafe extern "C" fn(*mut c_void, *const c_char) -> i32;
 
-/// 设置置顶状态。X11 下返回是否写进了 EWMH 属性;Wayland 或尚未映射时返回 false。
-pub fn set(window: &impl IsA<gtk::Window>, above: bool) -> bool {
-    let Some(display) = gtk::gdk::Display::default() else { return false };
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct ClientMessage {
+    kind: i32,
+    serial: c_ulong,
+    send_event: i32,
+    display: *mut XDisplay,
+    window: Xid,
+    message_type: Xid,
+    format: i32,
+    data: [c_long; 5],
+}
+
+// Xlib defines XEvent as a union padded to 24 longs.
+#[repr(C)]
+union XEvent {
+    message: ClientMessage,
+    pad: [c_long; 24],
+}
+
+struct Api {
+    display: GetDisplay,
+    screen: GetScreen,
+    supports: Supports,
+    root: SurfaceXid,
+    xid: SurfaceXid,
+    intern: InternAtom,
+    send: SendEvent,
+    flush: Flush,
+}
+
+fn api() -> Option<&'static Api> {
+    static API: OnceLock<Option<Api>> = OnceLock::new();
+    // SAFETY: signatures match GDK X11 and Xlib; lookup keeps the modules loaded.
+    API.get_or_init(|| unsafe {
+        let gtk = "libgtk-4.so.1";
+        let x = "libX11.so.6";
+        Some(Api {
+            display: lookup(gtk, "gdk_x11_display_get_xdisplay")?,
+            screen: lookup(gtk, "gdk_x11_display_get_screen")?,
+            supports: lookup(gtk, "gdk_x11_screen_supports_net_wm_hint")?,
+            root: lookup(gtk, "gdk_x11_display_get_xrootwindow")?,
+            xid: lookup(gtk, "gdk_x11_surface_get_xid")?,
+            intern: lookup(x, "XInternAtom")?,
+            send: lookup(x, "XSendEvent")?,
+            flush: lookup(x, "XFlush")?,
+        })
+    })
+    .as_ref()
+}
+
+pub fn supported(display: &gtk::gdk::Display) -> bool {
     if display.type_().name() != "GdkX11Display" {
         return false;
     }
-    let Some(native) = window.as_ref().native() else {
-        schedule_after_map(window.as_ref().downgrade(), above);
-        return false;
-    };
-    let Some(surface) = native.surface() else {
-        schedule_after_map(window.as_ref().downgrade(), above);
-        return false;
-    };
-    write_x11_property(&display, &surface, above)
-}
-
-fn schedule_after_map(window: gtk::glib::WeakRef<gtk::Window>, above: bool) {
-    gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(80), move || {
-        if let Some(window) = window.upgrade() {
-            set(&window, above);
-        }
-    });
-}
-
-fn write_x11_property(display: &gtk::gdk::Display, surface: &gtk::gdk::Surface, above: bool) -> bool {
-    const GDK_LIBRARIES: [&str; 2] = ["libgdk-4.so.1", "libgtk-4.so.1"];
-    let get_display = unsafe {
-        GDK_LIBRARIES.iter().find_map(|library| lookup::<GetDisplay>(library, "gdk_x11_display_get_xdisplay"))
-    };
-    let surface_xid = unsafe {
-        GDK_LIBRARIES.iter().find_map(|library| lookup::<SurfaceXid>(library, "gdk_x11_surface_get_xid"))
-    };
-    let (Some(get_display), Some(surface_xid)) = (get_display, surface_xid) else { return false };
-    let intern = unsafe { lookup::<InternAtom>("libX11.so.6", "XInternAtom") };
-    let change = unsafe { lookup::<ChangeProperty>("libX11.so.6", "XChangeProperty") };
-    let delete = unsafe { lookup::<DeleteProperty>("libX11.so.6", "XDeleteProperty") };
-    let flush = unsafe { lookup::<Flush>("libX11.so.6", "XFlush") };
-    let (Some(intern), Some(change), Some(delete), Some(flush)) = (intern, change, delete, flush) else { return false };
-    let name = CString::new("_NET_WM_STATE_ABOVE").expect("static atom name");
-    let xa_atom = CString::new("ATOM").expect("static atom name");
-    let raw_display: *mut gtk::gdk::ffi::GdkDisplay = display.to_glib_none().0;
-    let raw_surface: *mut gtk::gdk::ffi::GdkSurface = surface.to_glib_none().0;
-    // SAFETY: 两个 GDK 对象由 GTK 保活;Xlib 调用与 GDK 在同一主线程。
+    let Some(api) = api() else { return false };
+    let raw: *mut gtk::gdk::ffi::GdkDisplay = display.to_glib_none().0;
+    // SAFETY: the X11 display owns the screen for the duration of this call.
     unsafe {
-        let xdisplay = get_display(raw_display.cast());
-        if xdisplay.is_null() {
-            return false;
-        }
-        let xid = surface_xid(raw_surface.cast());
-        let atom = intern(xdisplay, name.as_ptr(), 0);
-        if atom == 0 {
-            return false;
-        }
-        if above {
-            let state = [atom].map(u64::from);
-            change(xdisplay, xid, atom, intern(xdisplay, xa_atom.as_ptr(), 0), 32, 0, state.as_ptr().cast(), 1);
-        } else {
-            delete(xdisplay, xid, atom);
-        }
-        flush(xdisplay);
+        let screen = (api.screen)(raw.cast());
+        !screen.is_null() && (api.supports)(screen, c"_NET_WM_STATE_ABOVE".as_ptr()) != 0
     }
-    true
+}
+
+pub fn set(window: &impl IsA<gtk::Window>, above: bool) -> bool {
+    let window = window.as_ref();
+    if !window.is_mapped() {
+        return false;
+    }
+    let Some(surface) = window.surface() else {
+        return false;
+    };
+    let display = surface.display();
+    if !supported(&display) {
+        return false;
+    }
+    let Some(api) = api() else { return false };
+    let raw: *mut gtk::gdk::ffi::GdkDisplay = display.to_glib_none().0;
+    let raw_surface: *mut gtk::gdk::ffi::GdkSurface = surface.to_glib_none().0;
+    // SAFETY: the surface belongs to this live X11 display on the GTK main thread.
+    unsafe {
+        let d = (api.display)(raw.cast());
+        if d.is_null() {
+            return false;
+        }
+        let root = (api.root)(raw.cast());
+        let xid = (api.xid)(raw_surface.cast());
+        let state = (api.intern)(d, c"_NET_WM_STATE".as_ptr(), 0);
+        let atom = (api.intern)(d, c"_NET_WM_STATE_ABOVE".as_ptr(), 0);
+        if root == 0 || xid == 0 || state == 0 || atom == 0 {
+            return false;
+        }
+        let mut event = XEvent { pad: [0; 24] };
+        event.message = ClientMessage {
+            kind: 33, // ClientMessage
+            serial: 0,
+            send_event: 0,
+            display: d,
+            window: xid,
+            message_type: state,
+            format: 32,
+            // REMOVE/ADD, property, unused property, source = normal application.
+            data: [above.into(), atom as c_long, 0, 1, 0],
+        };
+        let mask = (1 << 19) | (1 << 20); // SubstructureNotifyMask | SubstructureRedirectMask
+        let sent = (api.send)(d, root, 0, mask, &mut event);
+        (api.flush)(d);
+        sent != 0
+    }
 }
