@@ -1272,8 +1272,7 @@ impl AppWindow {
     /// windowShouldClose:红绿灯关的是窗口本身,里面的标签先走保存确认),一次问一个;
     /// 点了取消就到此为止,窗口留着。全部处置完再关。
     ///
-    /// 关窗本身(`close_now`):处置之后还有脏标签的话(不该有——「不保存」的已经不脏、
-    /// 「保存」的写出去了),先向它们各要一份快照落盘再关;没有就直接关。
+    /// 关窗时先收集阅读位置和仍需落盘的恢复快照。
     ///
     /// 真正要关的时候(`finish_close`):趁窗口和标签都还完好采下会话记录,移出窗口表。
     ///
@@ -1303,21 +1302,19 @@ impl AppWindow {
         }
     }
 
-    /// 真的关窗(未保存的修改都处置过了)。还有脏标签的话先拦一下:它们的恢复快照是 3 秒
-    /// 防抖写的,改完就关窗的话最后这几秒还没落盘——会话恢复取回的就是上一次写下的内容。
-    /// 所以先向每个脏标签要一份快照(回包即落盘),到齐再关;页面卡住、回包不来,看门狗
-    /// 到点照关(最坏是关窗慢一秒,不会关不掉)。
-    ///
-    /// 返回窗口是不是已经可以关了:没有脏标签时立刻放行;要等快照时由这边自己关,
-    /// 调用方把这次的关闭请求拦下。
+    /// 干净的文档也可能滚动过。关窗时更新已载入标签的阅读位置，只有脏标签写恢复文件。
     fn close_now(self: &Rc<Self>) -> bool {
-        let dirty: Vec<Rc<TabState>> = self.tab_states.borrow().iter().filter(|state| state.document.borrow().dirty).cloned().collect();
-        if dirty.is_empty() {
+        let archive = self.session_archive.borrow().is_some();
+        let pending: Vec<_> = self.tab_states.borrow().iter().filter(|state| {
+            let doc = state.document.borrow();
+            doc.dirty || (archive && doc.path.is_some() && !state.startup_cover.is_visible())
+        }).cloned().collect();
+        if pending.is_empty() {
             self.finish_close();
             return true;
         }
-        self.close_snapshots.set(dirty.len());
-        for state in &dirty {
+        self.close_snapshots.set(pending.len());
+        for state in &pending {
             // 回包在 handle_snapshot: requestId 是 CLOSE_SNAPSHOT_REQUEST,落盘并减计数。
             let document_id = state.document.borrow().document_id.clone();
             state.webview.post_to_editor(&HostMessage::request_snapshot(&document_id, 0, CLOSE_SNAPSHOT_REQUEST));
@@ -1325,6 +1322,7 @@ impl AppWindow {
         let weak = Rc::downgrade(self);
         let watchdog = glib::timeout_add_local(std::time::Duration::from_millis(CLOSE_SNAPSHOT_TIMEOUT_MS), move || {
             if let Some(window) = weak.upgrade() {
+                window.close_watchdog.borrow_mut().take();
                 log::warn!("[close] snapshot replies did not arrive in time; closing anyway");
                 window.finish_close();
                 window.window.close();
@@ -1435,8 +1433,9 @@ impl AppWindow {
         for state in &pending {
             self.discard_unsaved(state);
         }
-        // 问过了每个脏标签:答「保存」的写出去了,答「不保存」的不再脏,这里没有要等快照的。
-        self.close_now();
+        if self.close_now() {
+            self.window.close();
+        }
     }
 
     /// 用户点了取消(或者保存没存成):关窗中止,窗口留着。答了「不保存」的修改照旧是

@@ -234,7 +234,7 @@ fn print_page_status(webview: &EditorWebView) {
     );
 }
 
-/// 校验快照结果:尺寸 > 0 且 10×10 网格像素非均匀(空白页全同色判失败)。
+/// 校验快照结果:尺寸 > 0 且 像素非均匀(空白页全同色判失败)。
 fn check_snapshot(result: Result<gdk::Texture, glib::Error>) -> bool {
     let texture = match result {
         Ok(texture) => texture,
@@ -253,30 +253,21 @@ fn check_snapshot(result: Result<gdk::Texture, glib::Error>) -> bool {
     let stride = (width as usize) * 4;
     let mut pixels = vec![0u8; stride * (height as usize)];
     texture.download(&mut pixels, stride);
-    let mut distinct: std::collections::HashSet<[u8; 4]> = std::collections::HashSet::new();
-    for row in 0..10 {
-        for col in 0..10 {
-            let y = ((height as usize - 1) * row / 9).min(height as usize - 1);
-            let x = ((width as usize - 1) * col / 9).min(width as usize - 1);
-            let offset = y * stride + x * 4;
-            let pixel: [u8; 4] = pixels[offset..offset + 4].try_into().expect("RGBA8 像素");
-            distinct.insert(pixel);
-        }
-    }
-    if distinct.len() < 2 {
+    // 固定网格容易漏掉短文档。像素已下载，找到第一个不同的像素就能返回。
+    let (rgba, _) = pixels.as_chunks::<4>();
+    if rgba.iter().all(|pixel| pixel == &rgba[0]) {
         // 无 GPU 环境(容器/xvfb)的 WebKitGTK 快照可能整帧空白,而功能链路
         // (ready/documentLoaded/JS 内容/outline)完好:像素断言默认降级为告警,
         // MARKLEAF_SMOKE_STRICT_PIXEL=1 时强制失败(供支持像素快照的环境使用)。
         if std::env::var("MARKLEAF_SMOKE_STRICT_PIXEL").as_deref() == Ok("1") {
-            eprintln!("[smoke] FAIL 快照像素均匀({} 种),疑似空白页", distinct.len());
+            eprintln!("[smoke] FAIL 快照像素均匀,疑似空白页");
             return false;
         }
         eprintln!(
-            "[smoke] WARN 快照像素均匀({} 种):该环境快照可能为空白,功能断言已通过;设 MARKLEAF_SMOKE_STRICT_PIXEL=1 强制像素断言",
-            distinct.len()
+            "[smoke] WARN 快照像素均匀:该环境快照可能为空白,功能断言已通过;设 MARKLEAF_SMOKE_STRICT_PIXEL=1 强制像素断言"
         );
         return true;
     }
-    println!("[smoke] 采样 {} 种像素色,通过", distinct.len());
+    println!("[smoke] 快照包含不同像素色,通过");
     true
 }

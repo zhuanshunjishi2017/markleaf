@@ -74,7 +74,12 @@ impl Viewport {
     /// requestSnapshot 的回包:更新滚动位置与阅读锚点,选区不动。
     /// 回包里没有滚动位置、或它不合规:什么都不改(内核给的值一直是对的,这一步只是防御)。
     pub fn note_position(&mut self, payload: Option<&Value>) {
-        let Some(top) = payload.and_then(|payload| payload.get("scrollTop")).and_then(Value::as_f64).and_then(scroll_top_of) else {
+        let top = payload.and_then(|payload| payload.get("scrollTop")).and_then(Value::as_f64);
+        if top == Some(0.0) {
+            self.note_loaded();
+            return;
+        }
+        let Some(top) = top.and_then(scroll_top_of) else {
             return;
         };
         self.scroll_top = top;
@@ -171,6 +176,14 @@ mod tests {
         assert_eq!(viewport.scroll_top, 900.0);
         assert_eq!(viewport.reading_anchor.as_ref().map(|a| a.kind.as_str()), Some("source"));
         assert_eq!(viewport.source_selection, Some(SelectionRange { from: 100, to: 110 }));
+    }
+
+    #[test]
+    fn scrolling_back_to_the_top_clears_the_previous_reading_anchor() {
+        let mut viewport = recorded();
+        viewport.note_position(Some(&json!({ "scrollTop": 0 })));
+        assert_eq!(viewport.scroll_top, 0.0);
+        assert!(viewport.reading_anchor.is_none());
     }
 
     #[test]
