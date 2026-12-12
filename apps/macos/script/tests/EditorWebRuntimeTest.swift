@@ -52,7 +52,7 @@ window.addEventListener('securitypolicyviolation', e => window.__runtimeErrors.p
 let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 900, height: 650), configuration: configuration)
 var typographyWindow: NSWindow?
 var typographyFrameTimer: Timer?
-if CommandLine.arguments.count > 2, ["typography", "table-width"].contains(CommandLine.arguments[2]) {
+if CommandLine.arguments.count > 2, ["typography", "table-width", "ime-boundary"].contains(CommandLine.arguments[2]) {
     // A detached WKWebView can suspend requestAnimationFrame indefinitely.
     typographyWindow = NSWindow(contentRect: NSRect(x: 40, y: 40, width: 1100, height: 800), styleMask: [.titled, .closable], backing: .buffered, defer: false)
     typographyWindow?.contentView = webView
@@ -111,6 +111,50 @@ let snapshot = recorder.messages.last { $0["type"] as? String == "snapshot" }?["
 expect((snapshot?["markdown"] as? String)?.contains("**Native edit**") == true, "snapshot must contain the real edit")
 expect((snapshot?["markdown"] as? String)?.contains("Replaced") == true, "snapshot must include the native replacement")
 print("PASS: document load, visual render, native find/replace, edit and snapshot round trip")
+
+if CommandLine.arguments.count > 2, CommandLine.arguments[2] == "ime-boundary" {
+    let unspecifiedRange = NSRange(location: NSNotFound, length: 0)
+    send("loadDocument", payload: ["markdown": "**ABC**123abc\n", "readOnly": false])
+    expect(waitUntil { evaluate("document.querySelector('#editor p')?.textContent") as? String == "ABC123abc" }, "IME fixture must load")
+    typographyWindow?.makeFirstResponder(webView)
+    _ = evaluate("""
+    (() => {
+      const editor = document.querySelector('.ProseMirror').editor
+      editor.view.focus()
+      getSelection().collapse(editor.view.dom.querySelector('p').lastChild, 3)
+    })()
+    """)
+    expect(waitUntil { evaluate("document.querySelector('.ProseMirror').editor.state.selection.from") as? Int == 7 }, "caret must start after 123")
+    guard let input = typographyWindow?.firstResponder as? NSTextInputClient else {
+        fatalError("WKWebView first responder does not implement NSTextInputClient")
+    }
+    for index in (0..<3).reversed() {
+        input.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
+        let expectedText = "ABC" + String("123".prefix(index)) + "abc"
+        expect(waitUntil { evaluate("document.querySelector('.ProseMirror').editor.state.doc.textContent") as? String == expectedText }, "native Backspace must remove one digit")
+    }
+    let documentHTML = "document.querySelector('.ProseMirror').editor.getHTML()"
+    func composePinyin(suffix: String) {
+        for pinyin in ["w", "wo", "wo men"] {
+            input.setMarkedText(pinyin, selectedRange: NSRange(location: pinyin.utf16.count, length: 0), replacementRange: unspecifiedRange)
+            expect(waitUntil { evaluate("document.querySelector('#editor p').textContent") as? String == "ABC\(pinyin)\(suffix)" }, "native IME must update marked text without duplicating it")
+            expect(evaluate(documentHTML) as? String == "<p><strong>ABC</strong>\(suffix)</p>", "unconfirmed pinyin must stay out of the document model")
+        }
+        input.insertText("我们", replacementRange: unspecifiedRange)
+    }
+    composePinyin(suffix: "abc")
+    expect(waitUntil { evaluate(documentHTML) as? String == "<p><strong>ABC</strong>我们abc</p>" }, "native IME must commit plain text after deleting back to bold")
+
+    send("loadDocument", payload: ["markdown": "**ABC**123abc\n", "readOnly": false])
+    expect(waitUntil { evaluate(documentHTML) as? String == "<p><strong>ABC</strong>123abc</p>" }, "IME fixture must reload")
+    _ = evaluate("getSelection().collapse(document.querySelector('#editor strong').firstChild, 2); void 0")
+    expect(waitUntil { evaluate("document.querySelector('.ProseMirror').editor.state.selection.from") as? Int == 3 }, "caret must start inside the bold text")
+    input.doCommand(by: #selector(NSResponder.moveRight(_:)))
+    expect(waitUntil { evaluate("document.querySelector('.ProseMirror').editor.state.selection.from") as? Int == 4 }, "native Right Arrow must reach the end of bold text")
+    composePinyin(suffix: "123abc")
+    expect(waitUntil { evaluate(documentHTML) as? String == "<p><strong>ABC我们</strong>123abc</p>" }, "native IME must retain bold when approaching from bold text")
+    print("PASS: native IME commits with the expected style on both sides of the bold boundary")
+}
 
 if CommandLine.arguments.count > 2, CommandLine.arguments[2] == "typography" {
     let sample = "这是一段用于检查中文与英文混排时的全局断行效果。MarkLeaf 正在尝试处理整段最优断行，而不是只把字符填满一行。观察这里的中英边界、标点、数字与英文单词能否保持自然间距。The quick brown fox jumps over the lazy dog."

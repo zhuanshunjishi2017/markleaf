@@ -68,6 +68,7 @@ export const ContinuousInlineInput = Extension.create({
   priority: 10,
   addProseMirrorPlugins() {
     let composing = false
+    let interruptedRun: InputRun | null | undefined
     const reset = (view: EditorView) => {
       view.dispatch(view.state.tr.setMeta(inputRunKey, null).setMeta('addToHistory', false))
       return false
@@ -90,20 +91,31 @@ export const ContinuousInlineInput = Extension.create({
           mousedown: reset,
           paste: reset,
           drop: reset,
-          compositionstart: view => { composing = true; return reset(view) },
-          compositionend: view => { composing = false; return reset(view) },
+          compositionstart(view) {
+            composing = true
+            // These handlers run before ProseMirror's. A view update here can
+            // remove its mark cursor and discard the native composition before
+            // ProseMirror reads it, even for a metadata-only transaction.
+            interruptedRun = inputRunKey.getState(view.state)
+            return false
+          },
+          compositionend() {
+            composing = false
+            return false
+          },
         },
         handleTextInput: (view, from, to, text) => {
+          if (composing || view.composing) return false
           const { state } = view
           const $from = state.doc.resolve(from)
-          if (composing || view.composing || !view.editable || from !== to || !state.selection.empty
+          if (!view.editable || from !== to || !state.selection.empty
             || !$from.parent.isTextblock || $from.parent.type.spec.code || $from.parent.type.spec.atom
             || (state.storedMarks ?? $from.marks()).some(mark => mark.type.spec.code)) {
             reset(view)
             return false
           }
           const previous = inputRunKey.getState(state)
-          const run = { from: previous?.to === from ? previous.from : from, to: from + text.length }
+          const run = { from: previous !== interruptedRun && previous?.to === from ? previous.from : from, to: from + text.length }
           view.dispatch(state.tr.insertText(text, from, to).setMeta(inputRunKey, run).scrollIntoView())
           // Keep the literal closing marker in history, then make the format
           // transform its own undo step. Undo restores syntax, not earlier text.
