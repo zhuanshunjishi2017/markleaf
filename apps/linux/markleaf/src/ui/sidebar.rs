@@ -311,6 +311,9 @@ impl Sidebar {
                 let Some(root_dir) = root_for_search.borrow().clone() else {
                     return;
                 };
+                if let Some(old) = sidebar_for_search.search_debounce.borrow_mut().take() {
+                    old.remove();
+                }
                 let hits = if query.is_empty() {
                     Vec::new()
                 } else {
@@ -325,7 +328,7 @@ impl Sidebar {
             let entry_for_debounce = this.search_entry.clone();
             let root_for_debounce = this.current_workspace_root.clone();
             let sidebar_for_debounce = Rc::clone(&this);
-            this.search_entry.connect_search_changed(move |entry| {
+            this.search_entry.connect_changed(move |entry| {
                 let query = entry.text().to_string();
                 if let Some(old) = sidebar_for_debounce.search_debounce.borrow_mut().take() {
                     old.remove();
@@ -342,6 +345,7 @@ impl Sidebar {
                 let timeout = glib::timeout_add_local(
                     std::time::Duration::from_millis(400),
                     move || {
+                        sidebar_for_task.search_debounce.borrow_mut().take();
                         // 用户可能又输入了:以当前文本为准。
                         let query = entry_for_task.text().to_string();
                         if query.is_empty() {
@@ -1102,8 +1106,8 @@ fn install_sidebar_css() {
     use std::sync::Once;
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
+        // 让页签按文字宽度收缩，工作区的新增按钮不再撑宽分隔栏。
         let css = "
-            /* 让页签按文字宽度收缩，工作区的新增按钮不再撑宽分隔栏。 */
             .markleaf-sidebar-switcher button {
                 min-width: 0;
                 padding-left: 6px;

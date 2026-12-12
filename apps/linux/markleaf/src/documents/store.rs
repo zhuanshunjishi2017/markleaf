@@ -91,10 +91,51 @@ pub fn write_document_as(path: &Path, bytes: &[u8]) -> Result<(), WriteError> {
 
 /// temp + rename 原子替换(同目录保证同文件系统)。
 fn replace_file(path: &Path, bytes: &[u8]) -> Result<(), WriteError> {
-    let temp_path = path.with_extension("markleaf-tmp");
-    fs::write(&temp_path, bytes).map_err(WriteError::Io)?;
-    fs::rename(&temp_path, path).map_err(|err| {
-        let _ = fs::remove_file(&temp_path);
-        WriteError::Io(err)
-    })
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+
+    // 写回符号链接指向的文档，保留链接本身。断链不覆盖。
+    let target = if path.is_symlink() {
+        fs::canonicalize(path).map_err(WriteError::Io)?
+    } else {
+        path.to_owned()
+    };
+    let directory = target.parent().unwrap_or_else(|| Path::new("."));
+    let mut temp = tempfile::NamedTempFile::new_in(directory).map_err(WriteError::Io)?;
+    temp.write_all(bytes).map_err(WriteError::Io)?;
+    match fs::metadata(&target) {
+        Ok(meta) => {
+            let permissions = fs::Permissions::from_mode(meta.permissions().mode() & 0o777);
+            temp.as_file().set_permissions(permissions).map_err(WriteError::Io)?;
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => return Err(WriteError::Io(err)),
+    }
+    temp.as_file().sync_all().map_err(WriteError::Io)?;
+    temp.persist(target).map_err(|err| WriteError::Io(err.error))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    #[test]
+    fn saving_preserves_permissions_links_and_unrelated_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.md");
+        let sibling = file.with_extension("markleaf-tmp");
+        let link = dir.path().join("link.md");
+        fs::write(&file, "old").unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+        fs::write(&sibling, "other").unwrap();
+        symlink(&file, &link).unwrap();
+        write_document(&file, b"first", &read_document(&file).unwrap()).unwrap();
+        write_document(&link, b"new", &read_document(&link).unwrap()).unwrap();
+        assert!(link.is_symlink());
+        assert_eq!(fs::read(&file).unwrap(), b"new");
+        assert_eq!(fs::read(&sibling).unwrap(), b"other");
+        assert_eq!(fs::metadata(file).unwrap().permissions().mode() & 0o777, 0o600);
+    }
 }

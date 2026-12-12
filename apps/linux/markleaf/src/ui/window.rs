@@ -2858,7 +2858,6 @@ impl AppWindow {
         }
         // 保存会话:按原编码与换行回写。
         let normalized = apply_newline(&markdown, newline);
-        let bytes = encoding.encode(&normalized);
         // 另存为到别的路径:不比对基线(要不要替换是保存对话框问过了的)。
         // 标志进来就取走,无论这次成败都不留给下一次保存。
         let saving_as = state.document.borrow_mut().saving_as;
@@ -2868,16 +2867,19 @@ impl AppWindow {
         // 「转换并保存为此编码」:当前内容里有目标编码写不进去的字符就不写——写进去的话
         // 那些字符会被换成数字字符引用,文件里多出原文没有的东西。编码退回原来的。
         let converting = state.document.borrow_mut().encoding_before_conversion.take();
-        if let Some(previous) = converting.filter(|_| !encoding.can_encode_losslessly(&markdown)) {
+        if !encoding.can_encode_losslessly(&normalized) {
             let name = encoding.display_name();
             // 编码退回原来的(连同 BOM 等标记)。文档原来干不干净还那样:这里的 dirty 从没动过
             // (对齐 macOS:转换失败不改 isDirty)。
-            state.document.borrow_mut().encoding = previous;
+            if let Some(previous) = converting {
+                state.document.borrow_mut().encoding = previous;
+            }
             self.set_status(&self.tr_fmt("当前内容无法无损转换为 %@。", &[&name]));
             self.refresh_status_bar_content(state);
             self.after_save_attempt(state, false);
             return;
         }
+        let bytes = encoding.encode(&normalized);
         let save_target = path.clone();
         let result = match &save_target {
             Some(path) if saving_as => write_document_as(path, &bytes).map(|_| path.clone()),
@@ -2967,7 +2969,7 @@ impl AppWindow {
             }
         }
         // 「保存后转只读」:保存失败(冲突等)就不转,内容原样留着等用户处置。
-        if saved && state.read_only_after_save.replace(false) {
+        if state.read_only_after_save.replace(false) && saved {
             self.apply_read_only(state, true);
         }
         // 关窗确认里选了「保存」:存成了接着问下一个未保存的标签,没存成就中止关窗。

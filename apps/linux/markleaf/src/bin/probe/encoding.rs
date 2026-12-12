@@ -419,21 +419,36 @@ fn step_reopen(session: &Rc<Session>, context: Rc<Context>) {
                     activate(&context.window, "toggleItalic");
                     wait_state(session, context.clone(), "倾斜生效", |state| state["italic"] == serde_json::json!(["第二"]), 40, move |session, context| {
                         expect!(session, tab_title(&context).contains("•"), "倾斜之后文档应是未保存的:{}", tab_title(&context));
-                        ask_encoding(session, context.clone(), "GB18030", move |session, dialog| {
-                            press(session, &dialog, "按此编码重新打开");
-                            // 不该弹风险框:直接重读。判据是事实——倾斜没了(读的是磁盘内容)、文字还是原文、标题干净。
-                            wait_state(session, context.clone(), "按 GB18030 重读", |state| state["italic"].as_array().is_some_and(Vec::is_empty), 60, move |session, context| {
-                                expect!(session, super::widgets::no_message_dialog_open(), "GBK 的字节按 GB18030 读不该报乱码风险");
-                                expect!(session, !tab_title(&context).contains("•"), "按新编码重读之后文档应是干净的:{}", tab_title(&context));
-                                expect!(session, encoding_label(&context) == "GB18030", "重读之后编码应是 GB18030:{}", encoding_label(&context));
-                                expect!(session, std::fs::read(&context.document).is_ok_and(|bytes| bytes == before), "重新打开只读不写,文件不该变");
-                                wait_status(session, context.clone(), "已重新加载", 20, move |session, context| {
-                                    step_unrepresentable(session, context);
+                        // 普通保存也必须保护原编码，不能把新输入的字符替换成 HTML 实体。
+                        let editor = Rc::new(find_active_editor(context.window.gtk_window()).expect("active editor"));
+                        js(session, editor, r#"JSON.stringify(document.execCommand("insertText", false, "😀"))"#, move |session, _| {
+                            wait_state(session, context.clone(), "输入表情", |state| state["text"].as_str().is_some_and(|s| s.contains('😀')), 40, move |session, context| {
+                                activate(&context.window, "save");
+                                wait_status(session, context.clone(), "当前内容无法无损转换为 GBK。", 40, move |session, context| {
+                                    expect!(session, tab_title(&context).contains("•"), "保存失败不应清除未保存标记");
+                                    expect!(session, std::fs::read(&context.document).unwrap() == before, "保存失败不应修改文件");
+                                    reopen_gb18030(session, context, before);
                                 });
                             });
                         });
                     });
                 });
+            });
+        });
+    });
+}
+
+fn reopen_gb18030(session: &Rc<Session>, context: Rc<Context>, before: Vec<u8>) {
+    ask_encoding(session, context.clone(), "GB18030", move |session, dialog| {
+        press(session, &dialog, "按此编码重新打开");
+        // 不该弹风险框:直接重读。判据是事实——倾斜没了(读的是磁盘内容)、文字还是原文、标题干净。
+        wait_state(session, context.clone(), "按 GB18030 重读", |state| state["italic"].as_array().is_some_and(Vec::is_empty), 60, move |session, context| {
+            expect!(session, super::widgets::no_message_dialog_open(), "GBK 的字节按 GB18030 读不该报乱码风险");
+            expect!(session, !tab_title(&context).contains("•"), "按新编码重读之后文档应是干净的:{}", tab_title(&context));
+            expect!(session, encoding_label(&context) == "GB18030", "重读之后编码应是 GB18030:{}", encoding_label(&context));
+            expect!(session, std::fs::read(&context.document).is_ok_and(|bytes| bytes == before), "重新打开只读不写,文件不该变");
+            wait_status(session, context.clone(), "已重新加载", 20, move |session, context| {
+                step_unrepresentable(session, context);
             });
         });
     });

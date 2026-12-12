@@ -273,7 +273,7 @@ pub fn can_encode_losslessly(text: &str, encoding: &'static Encoding, ascii_only
     if ascii_only {
         return text.is_ascii();
     }
-    if encoding == encoding_rs::UTF_16LE || encoding == encoding_rs::UTF_16BE {
+    if encoding == encoding_rs::UTF_8 || encoding == encoding_rs::UTF_16LE || encoding == encoding_rs::UTF_16BE {
         return true;
     }
     // encode 的第三个值是「有没有字符被替换掉」,decode 的第三个值是「有没有解不出来的字节」。
