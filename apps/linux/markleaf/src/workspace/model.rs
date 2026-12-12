@@ -36,7 +36,12 @@ pub struct WorkspaceDelta {
 }
 
 fn is_markdown(name: &str) -> bool {
-    name.to_ascii_lowercase().ends_with(".md")
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".md") || lower.ends_with(".markdown")
+}
+
+pub fn is_document(name: &str) -> bool {
+    is_markdown(name) || is_plain_text(name)
 }
 
 fn is_plain_text(name: &str) -> bool {

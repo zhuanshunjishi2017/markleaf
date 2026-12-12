@@ -26,10 +26,11 @@ pub fn save_target<'a>(document: Option<&'a Path>, target: &'a Path, baseline: &
     }
 }
 
-/// 两个路径指向同一个文件。绝对化之后逐段比较,不解析符号链接(与 Windows 的
-/// PathEquals 一样是路径层面的比较)。
+/// 同名路径和指向同一文件的链接都不能绕过只读与覆盖检查。
 pub fn same_file(a: &Path, b: &Path) -> bool {
-    normalize(a) == normalize(b)
+    use std::os::unix::fs::MetadataExt;
+    normalize(a) == normalize(b) || matches!((a.metadata(), b.metadata()),
+        (Ok(x), Ok(y)) if x.dev() == y.dev() && x.ino() == y.ino())
 }
 
 fn normalize(path: &Path) -> PathBuf {
@@ -165,6 +166,17 @@ mod tests {
         assert!(matches!(save_target(Some(Path::new("/notes/a.md")), Path::new("/notes/b.md"), &baseline), SaveTarget::Other));
         // 未命名文档第一次保存:同样不算冲突。
         assert!(matches!(save_target(None, Path::new("/notes/new.md"), &DocumentSnapshot::default()), SaveTarget::Other));
+    }
+
+    #[test]
+    fn aliases_are_not_new_save_targets() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("doc.md");
+        let link = dir.path().join("link.md");
+        std::fs::write(&path, "text").unwrap();
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        assert!(same_file(&path, &link));
+        assert!(matches!(save_target(Some(&path), &link, &DocumentSnapshot::default()), SaveTarget::Own { .. }));
     }
 
     #[test]

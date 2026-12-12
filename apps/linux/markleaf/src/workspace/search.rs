@@ -36,8 +36,7 @@ fn scan_files(root: &Path) -> Vec<PathBuf> {
             }
             if file_type.is_dir() {
                 stack.push(item.path());
-            } else if name.to_ascii_lowercase().ends_with(".md")
-                || name.to_ascii_lowercase().ends_with(".txt")
+            } else if super::model::is_document(&name)
             {
                 files.push(item.path());
             }

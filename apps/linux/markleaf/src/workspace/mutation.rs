@@ -197,7 +197,7 @@ pub fn delete_entry(root: &Path, relative: &str) -> std::io::Result<()> {
 
 /// 读取文本文件内容(复制文件内容用)。
 pub fn read_text(root: &Path, relative: &str) -> std::io::Result<String> {
-    fs::read_to_string(resolve(root, relative))
+    fs::read(resolve(root, relative)).map(|bytes| crate::documents::encoding::detect(&bytes).decoded)
 }
 
 #[cfg(test)]
@@ -336,5 +336,22 @@ mod tests {
         assert!(create_folder(root.path(), "", "../folder").is_err());
         assert!(!root.path().parent().unwrap().join("folder").exists());
         assert_eq!(create_folder(root.path(), "", "folder").expect("新建文件夹"), root.path().join("folder"));
+    }
+}
+
+#[cfg(test)]
+mod file_tests {
+    use super::*;
+    use crate::workspace::{model::scan_workspace, search::{SearchMode, search_workspace}};
+
+    #[test]
+    fn imported_markdown_is_listed_searchable_and_copied_with_its_encoding() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let name = "abc.MARKDOWN";
+        fs::write(root.join(name), [0xd6, 0xd0, 0xce, 0xc4]).unwrap();
+        assert_eq!(scan_workspace(root)[0].relative, name);
+        assert_eq!(read_text(root, name).unwrap(), "中文");
+        assert_eq!(search_workspace(root, "中文", SearchMode::Content).len(), 1);
     }
 }

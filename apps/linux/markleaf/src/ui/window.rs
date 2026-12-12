@@ -372,7 +372,7 @@ struct TabDocument {
     /// (见 bridge::read_only)。
     read_only: crate::bridge::read_only::ReadOnlyState,
     /// 另存为选好了落点、内容还没写出去:写盘时不比对基线(conflict::save_target)。
-    saving_as: bool,
+    save_as_path: Option<PathBuf>,
     /// 会话恢复出来的标签上次是在源码模式:首次载入时随 loadDocument 交下去,内核载入后
     /// 直接进源码模式。只在建标签后的那一次载入里读(stylesApplied 的回调只触发一次;
     /// 重启编辑器的回放自带源码模式,不走这里)。
@@ -397,7 +397,7 @@ impl Default for TabDocument {
             pending_restart: None,
             untitled_sequence: None,
             read_only: Default::default(),
-            saving_as: false,
+            save_as_path: None,
             restored_source_mode: false,
             encoding_before_conversion: None,
         }
@@ -1446,6 +1446,7 @@ impl AppWindow {
             let mut document = state.document.borrow_mut();
             document.dirty = false;
             document.pending_save = false;
+            document.save_as_path = None;
             document.document_id.clone()
         };
         let (_config, state_dir) = crate::app::storage_dirs();
@@ -2214,7 +2215,7 @@ impl AppWindow {
             pending_restart: None,
             untitled_sequence,
             read_only,
-            saving_as: false,
+            save_as_path: None,
             restored_source_mode: restore.source_mode,
             encoding_before_conversion: None,
         };
@@ -2853,8 +2854,7 @@ impl AppWindow {
         let normalized = apply_newline(&markdown, newline);
         // 另存为到别的路径:不比对基线(要不要替换是保存对话框问过了的)。
         // 标志进来就取走,无论这次成败都不留给下一次保存。
-        let saving_as = state.document.borrow_mut().saving_as;
-        state.document.borrow_mut().saving_as = false;
+        let destination = state.document.borrow_mut().save_as_path.take();
         // 这次保存请求到此为止,无论成不成。
         state.document.borrow_mut().pending_save = false;
         // 「转换并保存为此编码」:当前内容里有目标编码写不进去的字符就不写——写进去的话
@@ -2873,9 +2873,9 @@ impl AppWindow {
             return;
         }
         let bytes = encoding.encode(&normalized);
-        let save_target = path.clone();
+        let save_target = destination.clone().or(path);
         let result = match &save_target {
-            Some(path) if saving_as => write_document_as(path, &bytes).map(|_| path.clone()),
+            Some(path) if destination.is_some() => write_document_as(path, &bytes).map(|_| path.clone()),
             Some(path) => write_document(path, &bytes, &disk_snapshot).map(|_| path.clone()),
             None => Err(WriteError::Io(std::io::Error::other(crate::l10n::t("无目标路径")))),
         };
@@ -2988,6 +2988,18 @@ impl AppWindow {
 
     /// 写盘成功后的收尾:磁盘基线、markSaved、文档类型、清恢复快照、状态栏、标题。
     fn finish_save(self: &Rc<Self>, state: &Rc<TabState>, path: &Path, document_id: &str, revision: i64, saved: &str) {
+        // 只有写盘成功才提交路径、监视器和只读状态的变更。
+        if state.document.borrow().path.as_deref() != Some(path) {
+            {
+                let mut doc = state.document.borrow_mut();
+                doc.path = Some(path.to_owned());
+                doc.disk = DocumentSnapshot::default();
+                doc.untitled_sequence = None;
+            }
+            self.refresh_read_only_after_move(state);
+            self.sync_image_root(state);
+            self.refresh_document_watcher();
+        }
         // 更新磁盘基线,回 markSaved,清恢复快照。
         if let Ok(fresh) = read_document(path) {
             state.document.borrow_mut().disk = fresh;
@@ -3231,6 +3243,7 @@ impl AppWindow {
                 document.disk = snapshot;
                 document.dirty = false;
                 document.pending_save = false;
+                document.save_as_path = None;
             }
             // 基线已经更新:之后的检查拿新基线比,自己的这次载入不会再引出追问。
             state.external_change_ui.set(ExternalChangeUi::Idle);
@@ -3252,14 +3265,16 @@ impl AppWindow {
         });
     }
 
+    fn save_as_name(&self, doc: &TabDocument) -> String {
+        doc.path.as_deref().and_then(Path::file_name)
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| self.tr_text(if doc.document_type == "plainText" { "未命名.txt" } else { "未命名.md" }))
+    }
+
     /// 用现成的内容另存为:不再向内核要快照(冲突时的「另存为」,内容就在手里)。
     fn save_bytes_as(self: &Rc<Self>, state: &Rc<TabState>, document_id: String, revision: i64, bytes: Vec<u8>, markdown: String) {
         let dialog = gtk::FileDialog::new();
-        let initial_name = self.tr_text(if state.document.borrow().document_type == "plainText" {
-            "未命名.txt"
-        } else {
-            "未命名.md"
-        });
+        let initial_name = self.save_as_name(&state.document.borrow());
         dialog.set_initial_name(Some(&initial_name));
         let this = self.clone();
         let state = state.clone();
@@ -3268,14 +3283,15 @@ impl AppWindow {
                 this.after_save_attempt(&state, false);
                 return;
             };
-            {
-                let mut document = state.document.borrow_mut();
-                document.path = Some(path.clone());
-                document.disk = DocumentSnapshot::default();
+            if !this.tab_is_open(&state) || state.document.borrow().document_id != document_id {
+                this.after_save_attempt(&state, false);
+                return;
             }
-            this.refresh_read_only_after_move(&state);
-            this.sync_image_root(&state);
-            this.refresh_document_watcher();
+            if state.document.borrow().path.as_deref().is_some_and(|old| crate::documents::conflict::same_file(old, &path)) {
+                this.set_status(&this.tr_text("文件已在外部修改"));
+                this.after_save_attempt(&state, false);
+                return;
+            }
             match write_document_as(&path, &bytes) {
                 Ok(()) => {
                     this.finish_save(&state, &path, &document_id, revision, &markdown);
@@ -3296,11 +3312,18 @@ impl AppWindow {
 
 
     fn save_tab(self: &Rc<Self>, state: &Rc<TabState>) {
-        let needs_path = state.document.borrow().path.is_none();
-        if needs_path {
+        if state.document.borrow().path.is_none() || state.document.borrow().read_only.read_only {
             self.run_save_as_dialog(state);
             return;
         }
+        self.request_save(state, None);
+    }
+
+    fn request_save(self: &Rc<Self>, state: &Rc<TabState>, destination: Option<PathBuf>) {
+        if state.document.borrow().pending_save {
+            return;
+        }
+        state.document.borrow_mut().save_as_path = destination;
         state.document.borrow_mut().pending_save = true;
         let document_id = state.document.borrow().document_id.clone();
         state
@@ -3325,11 +3348,7 @@ impl AppWindow {
 
     fn run_save_as_dialog(self: &Rc<Self>, state: &Rc<TabState>) {
         let dialog = gtk::FileDialog::new();
-        let initial_name = self.tr_text(if state.document.borrow().document_type == "plainText" {
-            "未命名.txt"
-        } else {
-            "未命名.md"
-        });
+        let initial_name = self.save_as_name(&state.document.borrow());
         dialog.set_initial_name(Some(&initial_name));
         let this = self.clone();
         let state = state.clone();
@@ -3349,17 +3368,21 @@ impl AppWindow {
                 this.save_did_not_happen(&state);
                 return;
             };
-            // 另存:切换目标路径后走保存闭环。只读文档从此能保存了(对齐两端:只读文档只能另存为不同的文件)。
-            {
-                let mut document = state.document.borrow_mut();
-                document.path = Some(path);
-                document.disk = DocumentSnapshot::default();
-                document.saving_as = true;
+            if !this.tab_is_open(&state) {
+                this.after_save_attempt(&state, false);
+                return;
             }
-            this.refresh_read_only_after_move(&state);
-            this.sync_image_root(&state);
-            this.refresh_document_watcher();
-            this.save_tab(&state);
+            let own = {
+                let doc = state.document.borrow();
+                matches!(crate::documents::conflict::save_target(doc.path.as_deref(), &path, &doc.disk),
+                    crate::documents::conflict::SaveTarget::Own { .. })
+            };
+            if own && state.document.borrow().read_only.read_only {
+                this.set_status(&this.tr_text("只读文档只能另存为不同的文件"));
+                this.after_save_attempt(&state, false);
+                return;
+            }
+            this.request_save(&state, (!own).then_some(path));
         });
     }
 
@@ -3865,6 +3888,7 @@ impl AppWindow {
                             let mut document = closing.document.borrow_mut();
                             document.dirty = false;
                             document.pending_save = false;
+                            document.save_as_path = None;
                             document.document_id.clone()
                         };
                         let (_config, state_dir) = crate::app::storage_dirs();
@@ -4339,6 +4363,7 @@ impl AppWindow {
             // 读出来的是磁盘上的内容:文档是干净的。
             document.dirty = false;
             document.pending_save = false;
+            document.save_as_path = None;
         }
         self.update_tab_title(state);
         let document_id = state.document.borrow().document_id.clone();
@@ -4829,13 +4854,24 @@ impl AppWindow {
                 self.copy_text_to_clipboard(&root.join(relative).to_string_lossy());
                 self.set_status(&self.tr_text("路径已复制"));
             }
-            "copyContent" => match crate::workspace::mutation::read_text(&root, relative) {
-                Ok(text) => {
-                    self.copy_text_to_clipboard(&text);
-                    self.set_status(&self.tr_text("已复制"));
+            "copyContent" => {
+                let path = root.join(relative);
+                for window in self.windows.borrow().iter() {
+                    if let Some(state) = window.tab_states.borrow().iter().find(|state| {
+                        state.document.borrow().path.as_ref() == Some(&path)
+                    }) {
+                        window.copy_tab_contents(state);
+                        return;
+                    }
                 }
-                Err(err) => self.set_status(&self.tr_fmt("读取失败：%@", &[&err])),
-            },
+                match crate::workspace::mutation::read_text(&root, relative) {
+                    Ok(text) => {
+                        self.copy_text_to_clipboard(&text);
+                        self.set_status(&self.tr_text("已复制"));
+                    }
+                    Err(err) => self.set_status(&self.tr_fmt("读取失败：%@", &[&err])),
+                }
+            }
             "refresh" => {
                 refresh();
             }
@@ -6628,6 +6664,10 @@ impl AppWindow {
     /// 复制当前标签文件内容到剪贴板(请求内核快照,requestId=copy-contents)。
     fn copy_active_file_contents(self: &Rc<Self>) {
         let Some(state) = self.active_tab() else { return };
+        self.copy_tab_contents(&state);
+    }
+
+    fn copy_tab_contents(&self, state: &Rc<TabState>) {
         let document_id = state.document.borrow().document_id.clone();
         state
             .webview
