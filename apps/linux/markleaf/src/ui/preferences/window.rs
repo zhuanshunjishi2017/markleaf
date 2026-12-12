@@ -353,6 +353,8 @@ fn general_page(lang: &str, owner: &Rc<AppWindow>, settings: &AppSettings) -> ad
     storage.add(&tr_action(lang, "打开设置/缓存目录…", || open_directory(&crate::app::storage_dirs().0)));
     page.add(&storage);
 
+    page.add(&super::logs::group(lang, owner));
+
     let advanced = tr_group(lang, "高级");
     let owner_for_shortcuts = owner.clone();
     advanced.add(&tr_action(lang, "快捷键…", move || crate::ui::shortcuts_window::show(owner_for_shortcuts.clone())));

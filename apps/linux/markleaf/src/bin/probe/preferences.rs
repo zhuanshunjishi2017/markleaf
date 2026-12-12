@@ -533,37 +533,83 @@ fn language_switch(session: &Rc<Session>, context: Rc<Context>) {
     wait_for(session, "偏好窗口", 60, || preferences_window().is_some(), move |session| {
         let window = preferences_window().expect("偏好窗口");
         window.set_visible_page_name("general");
-        let Some(update) = find_switch(&window, "自动检查更新") else {
-            session.fail("通用页里找不到「自动检查更新」");
-            return;
-        };
-        expect!(session, update.is_active(), "自动检查更新默认打开");
-        expect!(session, find_action(&window, "检查更新…").is_some(), "通用页应提供手动检查");
-        update.set_active(false);
-        expect!(session, !markleaf::data::settings::load_settings(&context.settings_path).auto_check_for_updates,
-            "关闭自动更新检查后应立即保存");
-        let Some(combo) = find_combo(&window, "显示语言") else {
-            session.fail("通用页里找不到「显示语言」");
-            return;
-        };
-        combo.set_selected(3);
-        let settings_path = context.settings_path.clone();
-        wait_for(session, "语言写入设置文件", 60, move || {
-            std::fs::read_to_string(&settings_path).is_ok_and(|text| text.contains("\"displayLanguage\": \"en-US\""))
-        }, move |session| {
-            wait_for(session, "偏好窗口按英文重建", 80, || {
-                preferences_window().is_some_and(|window| window.title().is_some_and(|title| title == "Preferences…"))
-            }, move |session| {
-                let window = preferences_window().expect("偏好窗口");
-                expect_eq!(session, visible_page_name(&window), "general", "重建后仍停在通用页");
-                let page_title = window
-                    .visible_page()
-                    .map(|page| page.title().to_string())
-                    .unwrap_or_default();
-                expect_eq!(session, page_title, "General", "页面标题是英文");
-                println!("[probe] 偏好设置:全部通过");
-                session.finish(Ok(()));
+        verify_log_actions(session, &window, move |session, window| switch_language_in_window(session, window, context));
+    });
+}
+
+fn verify_log_actions(
+    session: &Rc<Session>,
+    window: &adw::PreferencesWindow,
+    next: impl FnOnce(&Rc<Session>, adw::PreferencesWindow) + 'static,
+) {
+    use super::widgets::{open_message_dialog, wait_message_dialogs_closed};
+
+    expect!(session, find_action(window, "打开日志目录…").is_some(), "通用页应提供日志目录入口");
+    let Some(clear) = find_action(window, "清除日志") else {
+        session.fail("通用页应提供清除日志入口");
+        return;
+    };
+    let folder = markleaf::app::storage_dirs().1.join("logs");
+    std::fs::create_dir_all(&folder).expect("建测试日志目录");
+    let active = folder.join("markleaf.log");
+    let archived = folder.join("markleaf.log.1");
+    let other = folder.join("keep.log");
+    for path in [&active, &archived, &other] {
+        std::fs::write(path, "日志样本").expect("写测试日志");
+    }
+
+    clear.emit_activate();
+    let window = window.clone();
+    let heading = "确定要清除日志吗？";
+    wait_for(session, "清除日志确认框", 40, move || open_message_dialog(heading).is_some(), move |session| {
+        open_message_dialog(heading).unwrap().response("cancel");
+        wait_message_dialogs_closed(session, 30, move |session| {
+            expect!(session, active.is_file() && archived.is_file(), "取消后日志应保留");
+            clear.emit_activate();
+            wait_for(session, "再次打开清除日志确认框", 40, move || open_message_dialog(heading).is_some(), move |session| {
+                open_message_dialog(heading).unwrap().response("clear");
+                wait_for(session, "日志清除完成", 40, || open_message_dialog("日志已清除").is_some(), move |session| {
+                    expect!(session, !active.exists() && !archived.exists(), "当前与归档日志应一起清除");
+                    expect!(session, other.is_file(), "清除日志时不能删除无关文件");
+                    open_message_dialog("日志已清除").unwrap().response("close");
+                    wait_message_dialogs_closed(session, 30, move |session| next(session, window));
+                });
             });
+        });
+    });
+}
+
+fn switch_language_in_window(session: &Rc<Session>, window: adw::PreferencesWindow, context: Rc<Context>) {
+    let Some(update) = find_switch(&window, "自动检查更新") else {
+        session.fail("通用页里找不到「自动检查更新」");
+        return;
+    };
+    expect!(session, update.is_active(), "自动检查更新默认打开");
+    expect!(session, find_action(&window, "检查更新…").is_some(), "通用页应提供手动检查");
+    update.set_active(false);
+    expect!(session, !markleaf::data::settings::load_settings(&context.settings_path).auto_check_for_updates,
+        "关闭自动更新检查后应立即保存");
+    let Some(combo) = find_combo(&window, "显示语言") else {
+        session.fail("通用页里找不到「显示语言」");
+        return;
+    };
+    combo.set_selected(3);
+    let settings_path = context.settings_path.clone();
+    wait_for(session, "语言写入设置文件", 60, move || {
+        std::fs::read_to_string(&settings_path).is_ok_and(|text| text.contains("\"displayLanguage\": \"en-US\""))
+    }, move |session| {
+        wait_for(session, "偏好窗口按英文重建", 80, || {
+            preferences_window().is_some_and(|window| window.title().is_some_and(|title| title == "Preferences…"))
+        }, move |session| {
+            let window = preferences_window().expect("偏好窗口");
+            expect_eq!(session, visible_page_name(&window), "general", "重建后仍停在通用页");
+            let page_title = window
+                .visible_page()
+                .map(|page| page.title().to_string())
+                .unwrap_or_default();
+            expect_eq!(session, page_title, "General", "页面标题是英文");
+            println!("[probe] 偏好设置:全部通过");
+            session.finish(Ok(()));
         });
     });
 }

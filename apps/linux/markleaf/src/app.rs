@@ -72,7 +72,7 @@ pub fn run() -> glib::ExitCode {
         return glib::ExitCode::SUCCESS;
     }
 
-    let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).try_init();
+    crate::data::logs::init();
 
     ensure_desktop_integration();
 
@@ -98,6 +98,7 @@ pub fn run() -> glib::ExitCode {
         let app_for_startup = app.clone();
         let launch_settings = launch_settings.clone();
         app.connect_startup(move |_app| {
+            log::info!("MarkLeaf {} starting", env!("CARGO_PKG_VERSION"));
             gtk::Window::set_default_icon_name("markleaf");
             let path = settings_path();
             launch_settings.set(Some(path.is_file()));

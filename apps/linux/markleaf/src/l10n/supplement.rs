@@ -6,6 +6,8 @@
 
 /// Linux 专有词条。
 pub const ENTRIES: &[(&str, &str, &str, &str)] = &[
+    ("无法打开日志目录", "無法開啟日誌目錄", "Unable to open the log folder", "ログフォルダを開けません"),
+    ("清除日志失败", "清除日誌失敗", "Unable to clear the logs", "ログを消去できません"),
     ("可选择本机已安装的格式化器。留空时，MarkLeaf 会自动查找。", "可選擇本機已安裝的格式化工具。留空時，MarkLeaf 會自動尋找。", "Choose an installed formatter. Leave the path blank to let MarkLeaf find it automatically.", "インストール済みのフォーマッタを選択します。空欄にすると MarkLeaf が自動で探します。"),
     ("可执行文件路径", "執行檔路徑", "Executable Path", "実行ファイルのパス"),
     ("格式化请求无效。", "格式化要求無效。", "The formatting request is invalid.", "整形リクエストが無効です。"),

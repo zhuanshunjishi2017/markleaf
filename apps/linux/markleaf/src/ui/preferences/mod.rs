@@ -1,5 +1,6 @@
 mod fonts;
 mod form;
+mod logs;
 mod markdown;
 mod model;
 mod subwindow;
