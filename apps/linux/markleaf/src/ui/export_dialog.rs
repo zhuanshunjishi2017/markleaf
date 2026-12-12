@@ -1,6 +1,6 @@
 // 「导出文档」窗口(对齐 macOS ExportWindowController / Windows ExportDialog):左栏切换
 // PDF / HTML / 图像并设置选项,右栏实时预览,底部「按上次设置导出 / 导出… / 取消」。
-// PDF 与图像使用连续 HTML 预览，页数与图片大小另行计算。
+// PDF 逐页显示实际导出结果，图像与 HTML 使用连续预览。
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -321,8 +321,9 @@ pub(crate) struct Dialog {
     debounce: RefCell<Option<glib::SourceId>>,
     /// 每次预览请求递增;回包时已过期的直接丢弃。
     generation: Cell<u64>,
-    /// 最近一次载入预览的导出 HTML(PDF 页数统计用同一份)。
-    preview_html: RefCell<String>,
+    pdf_dir: RefCell<Option<Rc<tempfile::TempDir>>>,
+    pdf_page_number: gtk::SpinButton,
+    raster_busy: Cell<bool>,
 
     stack: adw::ViewStack,
     paper: adw::ComboRow,
@@ -536,7 +537,14 @@ impl Dialog {
         let right = gtk::Box::new(gtk::Orientation::Vertical, 0);
         right.set_hexpand(true);
         right.set_width_request(320);
-        right.append(&status);
+        let pdf_page_number = gtk::SpinButton::with_range(1.0, 1.0, 1.0);
+        pdf_page_number.set_numeric(true);
+        pdf_page_number.set_visible(false);
+        let bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        bar.set_halign(gtk::Align::End);
+        bar.append(&pdf_page_number);
+        bar.append(&status);
+        right.append(&bar);
         right.append(&preview);
 
         let content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -558,7 +566,9 @@ impl Dialog {
             options: RefCell::new(options),
             debounce: RefCell::new(None),
             generation: Cell::new(0),
-            preview_html: RefCell::new(String::new()),
+            pdf_dir: RefCell::new(None),
+            pdf_page_number,
+            raster_busy: Cell::new(false),
             stack,
             paper,
             orientation,
@@ -684,6 +694,9 @@ impl Dialog {
     }
 
     fn schedule_preview(self: &Rc<Self>) {
+        self.generation.set(self.generation.get() + 1);
+        self.pdf_dir.borrow_mut().take();
+        self.pdf_page_number.set_sensitive(false);
         // 已触发过的定时器不能再次 remove(glib 会 panic):触发时先把槽位清空。
         if let Some(previous) = self.debounce.borrow_mut().take() {
             previous.remove();
@@ -701,6 +714,7 @@ impl Dialog {
 
     /// 请求导出 HTML 并载入预览;选项又变了之后才到的回包直接丢弃。
     fn refresh_preview(self: &Rc<Self>) {
+        self.pdf_page_number.set_visible(false);
         let generation = self.generation.get() + 1;
         self.generation.set(generation);
         let options = self.options.borrow().clone();
@@ -716,11 +730,14 @@ impl Dialog {
         let for_reply = options.clone();
         request_html(&owner, &options, source, Box::new(move |result| {
             let Some(dialog) = weak.upgrade() else { return };
+            if generation != dialog.generation.get() {
+                return;
+            }
             match result {
                 Ok(html) => dialog.show_preview(generation, &for_reply, html),
                 Err(reason) => {
                     log::warn!("[export] 预览失败:{reason}");
-                    dialog.status.set_text(&tr(&dialog.lang, "预览失败（仍可导出）"));
+                    dialog.preview_failed();
                 }
             }
         }));
@@ -731,7 +748,10 @@ impl Dialog {
         if generation != self.generation.get() {
             return;
         }
-        *self.preview_html.borrow_mut() = html.clone();
+        if options.format == ExportFormat::Pdf {
+            self.prepare_pdf(generation, options, html);
+            return;
+        }
         self.preview.load_html(&inject_style(&html, PREVIEW_SCROLLBAR_CSS), Some(EDITOR_BASE_URI));
         let weak = Rc::downgrade(self);
         let options = options.clone();
@@ -743,7 +763,7 @@ impl Dialog {
             match options.format {
                 ExportFormat::Html => dialog.status.set_text(""),
                 ExportFormat::Image => dialog.measure_image_preview(generation, &options),
-                ExportFormat::Pdf => dialog.count_pdf_pages(generation, &options),
+                ExportFormat::Pdf => unreachable!(),
             }
         });
     }
@@ -768,39 +788,82 @@ impl Dialog {
         );
     }
 
-    /// PDF:把同一份预览 HTML 按当前纸张与边距打印到临时文件,只为数页数。
-    fn count_pdf_pages(self: &Rc<Self>, generation: u64, options: &ExportOptions) {
-        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let out = std::env::temp_dir().join(format!(
-            "markleaf-preview-{}-{}.pdf",
-            std::process::id(),
-            SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
+    fn prepare_pdf(self: &Rc<Self>, generation: u64, options: &ExportOptions, html: String) {
+        let Ok(dir) = tempfile::tempdir() else {
+            return self.preview_failed();
+        };
+        // 精简系统可能未安装 Poppler。保留连续预览和真实页数。
+        let continuous = glib::find_program_in_path("pdftoppm").is_none();
+        if continuous {
+            self.preview.load_html(&inject_style(&html, PREVIEW_SCROLLBAR_CSS), Some(EDITOR_BASE_URI));
+        }
         let request = PdfRequest {
-            html: self.preview_html.borrow().clone(),
+            html,
             paper: paper_size(&options.paper_size).unwrap_or(&PAPER_SIZES[0]),
             landscape: options.landscape,
-            margins: PdfDecoration::from_options(options, &self.source.display_name).margins(options.margins),
-            out: out.clone(),
+            margins: options.margins,
+            out: dir.path().join("preview.pdf"),
             print_friendly: false,
-            decoration: None,
+            decoration: Some(PdfDecoration::from_options(options, &self.source.display_name)),
         };
         let weak = Rc::downgrade(self);
-        let lang = self.lang.clone();
         render_pdf(&self.source.context, &self.bay, request, Box::new(move |outcome| {
-            let _ = std::fs::remove_file(&out);
             let Some(dialog) = weak.upgrade() else { return };
             if generation != dialog.generation.get() {
                 return;
             }
             match outcome {
-                Ok(output) => dialog.status.set_text(&page_count_label(&lang, output.pages)),
+                Ok(output) => {
+                    dialog.status.set_text(&page_count_label(&dialog.lang, output.pages));
+                    if continuous {
+                        dialog.status.set_text(&format!("HTML · {}", page_count_label(&dialog.lang, output.pages)));
+                        return;
+                    }
+                    dialog.pdf_page_number.set_range(1.0, output.pages as f64);
+                    dialog.pdf_page_number.set_visible(output.pages > 1);
+                    dialog.pdf_page_number.set_sensitive(true);
+                    *dialog.pdf_dir.borrow_mut() = Some(Rc::new(dir));
+                    dialog.show_pdf_page();
+                }
                 Err(reason) => {
-                    log::warn!("[export] 预览页数统计失败:{reason}");
-                    dialog.status.set_text("");
+                    log::warn!("[export] PDF preview: {reason}");
+                    dialog.preview_failed();
                 }
             }
         }));
+    }
+
+    fn preview_failed(&self) {
+        self.status.set_text(&tr(&self.lang, "预览失败（仍可导出）"));
+        self.preview.load_html("<html></html>", None);
+    }
+
+    // 连续翻页只保留最后一个请求，临时目录保留至后台读取完成。
+    fn show_pdf_page(self: &Rc<Self>) {
+        let Some(dir) = self.pdf_dir.borrow().clone() else { return };
+        if self.raster_busy.replace(true) {
+            return;
+        }
+        let page = self.pdf_page_number.value_as_int();
+        let generation = self.generation.get();
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let file = dir.path().join("preview.pdf");
+            let result = gio::spawn_blocking(move || crate::export::pdf::preview_page(&file, page)).await;
+            drop(dir);
+            let Some(dialog) = weak.upgrade() else { return };
+            dialog.raster_busy.set(false);
+            if generation != dialog.generation.get() || page != dialog.pdf_page_number.value_as_int() {
+                return dialog.show_pdf_page();
+            }
+            match result {
+                Ok(Ok(html)) => {
+                    dialog.preview.load_html(&html, None);
+                    dialog.status.set_text(&page_count_label(&dialog.lang, dialog.pdf_page_number.adjustment().upper() as usize));
+                }
+                _ => dialog.preview_failed(),
+            }
+        });
     }
 
     /// 「导出…」:保存面板选路径后导出,成功即关闭窗口。
@@ -897,6 +960,12 @@ impl Dialog {
 
     /// 接线:闭包只持有 Dialog 的弱引用,窗口关闭、槽位清空后闭包自然失效。
     fn wire(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.pdf_page_number.connect_value_changed(move |_| {
+            if let Some(dialog) = weak.upgrade() {
+                dialog.show_pdf_page();
+            }
+        });
         macro_rules! on_change {
             ($widget:expr, $signal:ident) => {{
                 let weak = Rc::downgrade(self);

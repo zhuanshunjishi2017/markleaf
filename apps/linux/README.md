@@ -40,7 +40,7 @@ GTK4 + libadwaita + WebKitGTK 6.0 原生壳,与 Windows/macOS/Android/VS Code �
 
 **已知降级**(显式声明,不静默):
 
-- PDF 预览是不分页的排版预览加页数(页数来自一次真实的打印到文件),不是逐页预览:WebKitGTK 2.52 自带的 PDF 查看器加载文件时一直停在加载中。
+- PDF 预览逐页显示真实导出结果，使用页码框翻页。缺少 `pdftoppm`（Ubuntu 的 `poppler-utils` 包）时显示连续 HTML 预览和实际页数，不影响导出。
 - 带背景色打印时,页面底边距区域不上色(上、左、右边距正常)。
 - Unity 全局菜单。
 - 子菜单的父项只置灰、不打勾:GTK 的子菜单条目不画勾(macOS 的「段落样式 / 标题 / 列表」父项自己带勾),勾显示在下一层的条目上。
@@ -68,7 +68,7 @@ apps/linux/script/dev/container.sh run bash -c \
 Linux 真机(Ubuntu 24.04+/Fedora 40+):
 
 ```bash
-sudo apt install libgtk-4-dev libadwaita-1-dev libwebkitgtk-6.0-dev build-essential pkg-config
+sudo apt install libgtk-4-dev libadwaita-1-dev libwebkitgtk-6.0-dev poppler-utils build-essential pkg-config
 corepack pnpm install:editor-web && corepack pnpm build:editor-web
 MARKLEAF_USE_BUILT_EDITOR_WEB=1 apps/linux/script/prepare_resources.sh
 cd apps/linux && cargo run --release --bin markleaf
@@ -86,7 +86,7 @@ cd apps/linux && cargo run --release --bin markleaf
 ## 分发
 
 - **Flatpak（x86_64）** 使用 GNOME 50 运行时。安装 `com.markleaf.MarkLeaf.flatpak` 后，可从应用菜单启动，也可在文件管理器用 MarkLeaf 打开多个 Markdown 文件。Flatpak 需要访问主目录以支持工作区，联网用于加载网络图片和安装可选字体。
-- **AppImage（x86_64）** 使用宿主的 GTK 4.14、libadwaita 1.5 和 WebKitGTK 6.0 或更新版本。Ubuntu 24.04 可安装 `libgtk-4-1 libadwaita-1-0 libwebkitgtk-6.0-4`。赋予文件执行权限后运行。FUSE 不可用时可设 `APPIMAGE_EXTRACT_AND_RUN=1`。桌面文件关联由系统的 AppImage 集成工具管理。
+- **AppImage（x86_64）** 使用宿主的 GTK 4.14、libadwaita 1.5 和 WebKitGTK 6.0 或更新版本。Ubuntu 24.04 可安装 `libgtk-4-1 libadwaita-1-0 libwebkitgtk-6.0-4 poppler-utils`。赋予文件执行权限后运行。FUSE 不可用时可设 `APPIMAGE_EXTRACT_AND_RUN=1`。桌面文件关联由系统的 AppImage 集成工具管理。
 - 开发构建可用 `MARKLEAF_DEV_DESKTOP=1 cargo run --bin markleaf` 注册独立的开发启动器。打包版本由安装环境提供桌面文件、应用图标和 Markdown 文件图标。
 - `release-linux` 手动运行时生成两种安装包和 `SHA256SUMS-linux.txt`，供下载验收。选中对应版本的 tag 并启用 `publish` 后，校验通过的产物会附加到该 tag 的现有 Release。
 

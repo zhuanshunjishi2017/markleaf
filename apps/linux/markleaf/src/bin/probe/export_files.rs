@@ -76,6 +76,13 @@ fn verify_pdf(path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> 
     let pdf = Document::load(path)?;
     let pages = pdf.get_pages();
     assert_eq!(pages.len(), 3);
+    if std::env::var_os("MARKLEAF_TEST_PDF_PREVIEW").is_some() {
+        let first = markleaf::export::pdf::preview_page(path, 1)?;
+        let last = markleaf::export::pdf::preview_page(path, 3)?;
+        assert!(first.contains("data:image/png;base64,"));
+        assert_ne!(first, last);
+        assert!(markleaf::export::pdf::preview_page(path, 4).is_err());
+    }
     let outline = pdf.catalog()?.get(b"Outlines")?.as_reference()?;
     let first = pdf.get_dictionary(outline)?.get(b"First")?.as_reference()?;
     let second = pdf.get_dictionary(first)?.get(b"First")?.as_reference()?;
