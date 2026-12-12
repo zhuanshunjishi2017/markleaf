@@ -21,6 +21,7 @@
 - Fixed the list in the “Theme Settings” window jumping to a different scroll position after selecting a color theme or typography style, or when the window regained focus.
 - Fixed editor scrollbars turning into wide legacy scrollers that no longer auto-hide on some macOS versions.
 - Fixed two-finger pinches on trackpads and touchscreens being mistaken for scrolling.
+- Fixed an issue that prevented Chinese IME candidates from being committed after backspacing from plain text to the end of bold text.
 
 ## 1.7.9 — 2026-11-30
 
