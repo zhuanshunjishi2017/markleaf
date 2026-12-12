@@ -475,7 +475,6 @@ impl Sidebar {
                         store.get_value(&iter, 1).get::<String>().unwrap_or_default()
                     })
                 });
-                let name = source_relative.rsplit('/').next().unwrap_or(&source_relative);
                 let target_dir = match target_dir {
                     Some(hit) => {
                         let is_folder = this_for_end
@@ -510,7 +509,6 @@ impl Sidebar {
                     return;
                 }
                 (this_for_end.on_move_entry.borrow())(&source_relative, &target_dir);
-                let _ = name;
             });
             this_for_drag.tree_view.add_controller(drag);
         }

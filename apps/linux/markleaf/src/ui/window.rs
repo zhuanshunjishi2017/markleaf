@@ -1118,17 +1118,10 @@ impl AppWindow {
                 let Some(root) = root_for_move.borrow().clone() else {
                     return;
                 };
-                let name = source_relative.rsplit('/').next().unwrap_or(source_relative);
-                let new_relative = if target_dir.is_empty() {
-                    name.to_string()
-                } else {
-                    format!("{target_dir}/{name}")
-                };
                 let old_abs = root.join(source_relative);
-                match crate::workspace::mutation::rename_entry(&root, source_relative, &new_relative) {
-                    Ok(_) => {
+                match crate::workspace::mutation::move_entry(&root, source_relative, target_dir) {
+                    Ok(new_abs) => {
                         this_for_move.sidebar.set_workspace_root(Some(root.clone()));
-                        let new_abs = root.join(&new_relative);
                         this_for_move.sync_tabs_after_rename(&old_abs, &new_abs);
                         let status = if target_dir.is_empty() {
                             this_for_move.tr_text("已移动到工作区根")
@@ -5460,43 +5453,52 @@ impl AppWindow {
 
     /// 重命名后同步已打开标签:路径、磁盘基线、标题、恢复快照 path 字段。
     fn sync_tabs_after_rename(self: &Rc<Self>, old_abs: &Path, new_abs: &Path) {
-        let states: Vec<_> = self.tab_states.borrow().clone();
-        for state in &states {
-            let matches = state
-                .document
-                .borrow()
-                .path
-                .as_ref()
-                .map(|p| p == old_abs)
-                .unwrap_or(false);
-            if !matches {
-                continue;
-            }
-            {
-                let mut document = state.document.borrow_mut();
-                document.path = Some(new_abs.to_path_buf());
-                document.disk.path = new_abs.to_path_buf();
-            }
-            self.refresh_read_only_after_move(state);
-            self.update_tab_title(state);
-            self.sync_image_root(state);
-            self.refresh_document_watcher();
-            // 恢复快照(若存在)同步 path 与显示名,避免还原时打开旧路径。
-            let document_id = state.document.borrow().document_id.clone();
-            let (_config, state_dir) = crate::app::storage_dirs();
-            let recovery_dir = state_dir.join("recovery");
-            for entry in crate::data::recovery::list_recovery(&recovery_dir) {
-                if entry.document_id == document_id {
-                    let updated = crate::data::recovery::RecoveryEntry {
-                        document_id: entry.document_id,
-                        path: Some(new_abs.to_string_lossy().into_owned()),
-                        markdown: entry.markdown,
-                        revision: entry.revision,
-                        saved_at: entry.saved_at,
-                        display_name: Some(self.tab_display_name(&state.document.borrow())),
-                    };
-                    let _ = crate::data::recovery::save_recovery(&recovery_dir, &updated);
+        self.sync_workspace_tabs(old_abs, Some(new_abs));
+    }
+
+    /// 路径按组件匹配，改名或移除目录时同时处理所有窗口里的子文档。
+    fn sync_workspace_tabs(self: &Rc<Self>, old: &Path, new: Option<&Path>) {
+        let (_, state_dir) = crate::app::storage_dirs();
+        let recovery_dir = state_dir.join("recovery");
+        let mut windows = self.windows.borrow().clone();
+        if !windows.iter().any(|w| Rc::ptr_eq(w, self)) {
+            windows.push(self.clone());
+        }
+        for window in windows {
+            let mut changed = false;
+            for state in window.tab_states.borrow().clone() {
+                let Some(path) = state.document.borrow().path.clone() else { continue };
+                let Ok(suffix) = path.strip_prefix(old) else { continue };
+                let target = new.map(|base| if suffix.as_os_str().is_empty() { base.to_owned() } else { base.join(suffix) });
+                let sequence = target.is_none().then(|| window.alloc_untitled_sequence());
+                let id = {
+                    let mut doc = state.document.borrow_mut();
+                    doc.path = target.clone();
+                    if let Some(path) = &target {
+                        doc.disk.path = path.clone();
+                    } else {
+                        doc.disk = DocumentSnapshot::default();
+                        doc.untitled_sequence = sequence;
+                        doc.dirty = true;
+                        doc.read_only = ReadOnlyState::default();
+                    }
+                    doc.document_id.clone()
+                };
+                if target.is_none() {
+                    window.send_command(&state, "setReadOnly", "0");
+                    window.write_recovery_snapshot(&state);
                 }
+                window.update_tab_title(&state);
+                window.sync_image_root(&state);
+                if let Some(mut entry) = crate::data::recovery::read_recovery(&recovery_dir, &id) {
+                    entry.path = target.map(|p| p.to_string_lossy().into_owned());
+                    entry.display_name = Some(window.tab_display_name(&state.document.borrow()));
+                    let _ = save_recovery(&recovery_dir, &entry);
+                }
+                changed = true;
+            }
+            if changed {
+                window.refresh_document_watcher();
             }
         }
     }
@@ -5643,6 +5645,7 @@ impl AppWindow {
             if response == gtk::ResponseType::Apply {
                 match crate::workspace::mutation::delete_entry(&root, &relative) {
                     Ok(_) => {
+                        this.sync_workspace_tabs(&root.join(&relative), None);
                         this.sidebar.set_workspace_root(Some(root.to_path_buf()));
                         this.set_status(&this.tr_fmt("已删除 %@", &[&relative]));
                     }
@@ -6651,12 +6654,19 @@ impl AppWindow {
             let Some(parent) = path.parent().map(|p| p.to_path_buf()) else {
                 return;
             };
+            let name = match crate::workspace::mutation::single_segment_name(&name) {
+                Ok(name) => name,
+                Err(err) => {
+                    this.set_status(&this.tr_fmt("重命名失败：%@", &[&err]));
+                    return;
+                }
+            };
             let new_abs = parent.join(&name);
             if new_abs.exists() {
                 this.set_status(&this.tr_fmt("同名文件或文件夹已存在。", &[]));
                 return;
             }
-            match std::fs::rename(&path, &new_abs) {
+            match crate::workspace::mutation::rename_without_overwrite(&path, &new_abs) {
                 Ok(_) => {
                     this.sync_tabs_after_rename(&path, &new_abs);
                     this.set_status(&this.tr_fmt("已重命名为 %@", &[&name]));

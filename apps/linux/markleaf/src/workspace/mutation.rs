@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 fn resolve(root: &Path, relative: &str) -> PathBuf {
     // 防御性过滤分隔符逃逸(".."、绝对路径),相对路径分段拼接。
     let safe: String = relative
-        .replace('\\', "/")
         .split('/')
         .filter(|seg| !seg.is_empty() && *seg != ".." && *seg != ".")
         .collect::<Vec<_>>()
@@ -159,14 +158,29 @@ pub fn rename_entry(root: &Path, relative: &str, new_name: &str) -> std::io::Res
         .map(|p| p.to_path_buf())
         .unwrap_or_else(|| root.to_path_buf());
     // 名字必须单个路径段:否则 `../x` 会把文件挪出所在目录。
-    let target = unique_path(&parent.join(single_segment_name(new_name)?));
-    fs::rename(&source, &target)?;
-    let root_str = root.to_string_lossy();
-    let new_abs = target.to_string_lossy();
-    Ok(new_abs
-        .strip_prefix(root_str.as_ref())
-        .map(|rest| rest.trim_start_matches('/').to_string())
-        .unwrap_or(new_abs.into_owned()))
+    let target = parent.join(single_segment_name(new_name)?);
+    rename_without_overwrite(&source, &target)?;
+    Ok(target.strip_prefix(root).expect("workspace entry").to_string_lossy().into_owned())
+}
+
+pub fn rename_without_overwrite(source: &Path, target: &Path) -> std::io::Result<()> {
+    use rustix::fs::{renameat_with, RenameFlags, CWD};
+    match renameat_with(CWD, source, CWD, target, RenameFlags::NOREPLACE) {
+        Err(rustix::io::Errno::EXIST) => Err(NameError::AlreadyExists.into()),
+        result => result.map_err(Into::into),
+    }
+}
+
+/// 拖动的落点是相对目录，空目录表示根。返回实际落点供标签和恢复记录同步。
+pub fn move_entry(root: &Path, relative: &str, directory: &str) -> std::io::Result<PathBuf> {
+    let source = resolve(root, relative);
+    let parent = resolve(root, directory);
+    if source == root || parent.starts_with(&source) || !parent.canonicalize()?.starts_with(root.canonicalize()?) {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    let target = parent.join(source.file_name().ok_or(std::io::ErrorKind::InvalidInput)?);
+    rename_without_overwrite(&source, &target)?;
+    Ok(target)
 }
 
 /// 由桌面环境选择对应卷的回收站。失败时保留原件并由调用方报告错误。
@@ -282,6 +296,23 @@ mod tests {
         let second = create_file(root.path(), "", None, NewFileKind::Markdown).expect("新建");
         assert_ne!(first, second, "缺省名同名自动加序号");
         assert!(first.is_file() && second.is_file());
+    }
+
+    #[test]
+    fn drag_moves_both_ways_without_overwriting_or_renaming_a_collision() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("a/b")).unwrap();
+        fs::write(root.join("note.md"), "one").unwrap();
+        assert_eq!(move_entry(root, "note.md", "a/b").unwrap(), root.join("a/b/note.md"));
+        assert!(move_entry(root, "a", "a/b").is_err());
+        fs::write(root.join("note.md"), "two").unwrap();
+        assert!(move_entry(root, "a/b/note.md", "").is_err());
+        assert!(rename_entry(root, "note.md", "a").is_err());
+        assert_eq!(fs::read(root.join("note.md")).unwrap(), b"two");
+        fs::remove_file(root.join("note.md")).unwrap();
+        assert_eq!(move_entry(root, "a/b/note.md", "").unwrap(), root.join("note.md"));
+        assert_eq!(fs::read(root.join("note.md")).unwrap(), b"one");
     }
 
     #[test]
