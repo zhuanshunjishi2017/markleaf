@@ -6,6 +6,10 @@
 
 /// Linux 专有词条。
 pub const ENTRIES: &[(&str, &str, &str, &str)] = &[
+    ("比较版本", "比較版本", "Compare Versions", "バージョンを比較"),
+    ("− 磁盘版本    + 当前编辑", "− 磁碟版本    + 目前編輯", "− On disk    + Current edits", "− ディスク上の内容    + 編集中の内容"),
+    ("两个版本的正文相同", "兩個版本的正文相同", "Both versions have the same text", "両バージョンの本文は同じです"),
+    ("无法比较版本，请检查磁盘文件和 diff 工具", "無法比較版本，請檢查磁碟檔案和 diff 工具", "Unable to compare. Check the file and the diff utility.", "比較できません。ファイルと diff ツールを確認してください"),
     ("图像超出 JPEG 尺寸上限，请降低输出倍率或改用 PNG。", "圖像超出 JPEG 尺寸上限，請降低輸出倍率或改用 PNG。", "The image exceeds the JPEG size limit. Use a lower scale or choose PNG.", "画像が JPEG のサイズ上限を超えています。倍率を下げるか PNG を選んでください。"),
     ("页眉文字", "頁首文字", "Header text", "ヘッダーテキスト"),
     ("页脚文字", "頁尾文字", "Footer text", "フッターテキスト"),

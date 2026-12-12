@@ -1,3 +1,4 @@
+mod conflict_compare;
 // GTK 壳层:窗口、标签、侧栏、状态栏、菜单、快捷键、外观。
 mod code_formatters;
 pub mod context_menu;

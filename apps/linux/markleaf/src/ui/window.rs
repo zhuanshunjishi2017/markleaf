@@ -3039,7 +3039,7 @@ impl AppWindow {
         self.update_tab_title(state);
     }
 
-    /// 保存被外部修改挡下:问用户怎么处理(对齐 Windows 的冲突对话框,「比较」除外)。
+    /// 保存被外部修改挡下:问用户怎么处理(对齐 Windows 的冲突对话框)。
     /// `bytes` 是这次要写的内容,已经按原编码与换行编好。
     fn present_save_conflict(
         self: &Rc<Self>,
@@ -3069,6 +3069,7 @@ impl AppWindow {
         dialog.add_response("cancel", &self.tr_text("取消"));
         dialog.add_response("reload", &self.tr_text("重新加载"));
         dialog.add_response("save-as", &self.tr_text("另存为…"));
+        super::conflict_compare::attach(&dialog, path.clone(), markdown.clone());
         dialog.add_response("overwrite", &self.tr_text("强制覆盖"));
         dialog.set_response_appearance("overwrite", adw::ResponseAppearance::Destructive);
         dialog.set_close_response("cancel");

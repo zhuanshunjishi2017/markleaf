@@ -201,6 +201,24 @@ fn make_conflict(session: &Rc<Session>, context: Rc<Context>, next: impl FnOnce(
 fn conflict_cancel(session: &Rc<Session>, context: Rc<Context>) {
     println!("[probe] 保存冲突场景:取消");
     make_conflict(session, context.clone(), move |session, dialog| {
+        let button = super::widgets::find_button(&dialog, "比较版本").expect("比较版本");
+        button.emit_clicked();
+        step(session, 400, move |session| {
+            let win = gtk::Window::list_toplevels().into_iter()
+                .filter_map(|w| w.downcast::<gtk::Window>().ok())
+                .find(|w| w.title().is_some_and(|s| s.contains("磁盘版本"))).expect("comparison");
+            let scroll = win.child().unwrap().downcast::<gtk::ScrolledWindow>().unwrap();
+            let view = scroll.child().unwrap().downcast::<gtk::TextView>().unwrap();
+            let buffer = view.buffer();
+            let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), true);
+            expect!(session, !view.is_editable() && text.contains("-别的程序") && text.contains("+**第一段正**"), "compare: {text}");
+            win.close();
+            cancel_after_compare(session, context, dialog);
+        });
+    });
+}
+
+fn cancel_after_compare(session: &Rc<Session>, context: Rc<Context>, dialog: adw::MessageDialog) {
         press(session, &dialog, "取消");
         // 等冲突对话框自己关掉。不能等「没有任何对话框」:「文件已在外部修改」弹不弹,
         // 取决于那次外部写入的文件系统事件什么时候到——
@@ -219,7 +237,6 @@ fn conflict_cancel(session: &Rc<Session>, context: Rc<Context>) {
                 });
             });
         });
-    });
 }
 
 /// 等「检测到外部修改」的对话框关掉(别的对话框开不开不管)。
