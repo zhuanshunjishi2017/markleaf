@@ -58,6 +58,8 @@ pub struct Sidebar {
     tree_view: gtk::TreeView,
     /// 搜索面板。
     search_entry: SearchEntry,
+    tree_scroll: ScrolledWindow,
+    empty_state: gtk::Box,
     search_store: gtk::TreeStore,
     search_view: gtk::TreeView,
     /// 大纲列表(第 0 列显示文本,第 1 列 position 字符串,第 2 列标题文本)。
@@ -197,7 +199,12 @@ impl Sidebar {
         search_scroll.set_vexpand(true);
         search_scroll.set_child(Some(&search_view));
         stack.add_named(&search_scroll, Some("search"));
-        stack.add_named(&empty_state, Some("empty"));
+        // 页签和菜单始终进入同一个工作区页，搜索框下方按根目录状态切换。
+        empty_state.set_vexpand(true);
+        empty_label.add_css_class("dim-label");
+        workspace_page.append(&empty_state);
+        tree_scroll.set_visible(false);
+        search_entry.set_sensitive(false);
 
         let root = gtk::Box::new(Orientation::Vertical, 6);
         root.set_margin_top(6);
@@ -216,6 +223,8 @@ impl Sidebar {
             tree_store,
             tree_view,
             search_entry,
+            tree_scroll,
+            empty_state,
             search_store,
             search_view: search_view.clone(),
             outline_store,
@@ -237,7 +246,6 @@ impl Sidebar {
                 (workspace_page.clone().upcast::<gtk::Widget>(), "workspace"),
                 (outline_page.clone().upcast::<gtk::Widget>(), "outline"),
                 (search_scroll.clone().upcast::<gtk::Widget>(), "search"),
-                (empty_state.clone().upcast::<gtk::Widget>(), "empty"),
             ],
             outline_filter_entry: outline_filter_entry.clone(),
             empty_text: empty_label.clone(),
@@ -292,13 +300,7 @@ impl Sidebar {
         // 会切到工作区页。
         this.stack.set_visible_child_name("outline");
 
-        // 空态「打开文件夹」按钮转发 win.openFolder。
-        {
-            let folder_for_click = open_folder_button.clone();
-            open_folder_button.connect_clicked(move |_| {
-                let _ = folder_for_click.activate_action("win.openFolder", None);
-            });
-        }
+        open_folder_button.set_action_name(Some("win.openFolder"));
 
         // 搜索回车 → 内容搜索 → 结果页。
         {
@@ -330,12 +332,7 @@ impl Sidebar {
                 }
                 if query.is_empty() {
                     sidebar_for_debounce.search_store.clear();
-                    let has_workspace = sidebar_for_debounce.current_workspace_root.borrow().is_some();
-                    sidebar_for_debounce.stack.set_visible_child_name(if has_workspace {
-                        "workspace"
-                    } else {
-                        "empty"
-                    });
+                    sidebar_for_debounce.stack.set_visible_child_name("workspace");
                     return;
                 }
                 let entry_for_task = entry_for_debounce.clone();
@@ -589,14 +586,13 @@ impl Sidebar {
         *self.current_workspace_root.borrow_mut() = root.clone();
         // 搜索框可用性联动(macOS syncSearchAvailability)。
         self.search_entry.set_sensitive(root.is_some());
+        self.tree_scroll.set_visible(root.is_some());
+        self.empty_state.set_visible(root.is_none());
         let Some(root_dir) = root else {
             self.tree_store.clear();
             self.cached_entries.borrow_mut().clear();
-            // 关掉工作区:不在大纲页的话改到大纲页——工作区的树空了,搜索结果也没有可搜的了。
-            // 原先是大纲下一次刷新时跳过去。空态页留给用户自己点「工作区」的时候看(里面有
-            // 「打开文件夹」)。
             if self.current_page() == SidebarPage::Workspace {
-                self.stack.set_visible_child_name("outline");
+                self.stack.set_visible_child_name("workspace");
             }
             return;
         };
@@ -772,8 +768,7 @@ impl Sidebar {
         let name = match page {
             SidebarPage::Outline => "outline",
             // 有工作区才显示树;没有的话是空态页(与搜索清空时同一个取舍)。
-            SidebarPage::Workspace if self.current_workspace_root.borrow().is_some() => "workspace",
-            SidebarPage::Workspace => "empty",
+            SidebarPage::Workspace => "workspace",
         };
         self.stack.set_visible_child_name(name);
     }

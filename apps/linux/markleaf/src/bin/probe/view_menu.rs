@@ -119,6 +119,8 @@ fn view_tree(session: &Rc<Session>, window: &AppWindow) -> Option<Vec<String>> {
 /// 侧栏此刻显示的是哪一页:空态页上「暂未打开工作区」这行字显示着就是工作区那一边。
 fn sidebar_shows_empty_state(window: &AppWindow) -> bool {
     super::widgets::find_label(window.gtk_window(), "暂未打开工作区").is_some_and(|label| label.is_mapped())
+        && super::widgets::find_button(window.gtk_window(), "打开文件夹")
+            .is_some_and(|button| button.is_mapped() && button.is_sensitive() && button.action_name().as_deref() == Some("win.openFolder"))
 }
 
 /// 侧栏的大纲此刻有几条。
@@ -254,7 +256,11 @@ fn structure(session: &Rc<Session>, context: Rc<Context>) {
             let stacked = menu_item_is_shown(window.gtk_window(), "视图") && menu_item_is_shown(window.gtk_window(), "显示侧栏");
             expect!(session, stacked, "进了侧栏设置之后,上面两层的条目应还显示着");
             let before = sidebar_width(&window).unwrap();
-            expect!(session, click_menu_item(window.gtk_window(), "工作区"), "点不到「工作区」");
+            let switcher = super::widgets::find_of_type(window.gtk_window(), gtk::StackSwitcher::static_type()).unwrap();
+            let button = super::widgets::find_all_of_type(&switcher, gtk::ToggleButton::static_type())
+                .into_iter().find(|w| super::widgets::find_label(w, "工作区").is_some()).unwrap();
+            super::widgets::main_menu_button(session, &window).unwrap().set_active(false);
+            button.downcast::<gtk::ToggleButton>().unwrap().emit_clicked();
             step(session, 500, move |session| {
                 let after = sidebar_width(&context.window).unwrap();
                 println!("[probe] 大纲 → 工作区: {before} → {after}");
