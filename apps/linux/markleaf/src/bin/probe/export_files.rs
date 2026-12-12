@@ -22,6 +22,7 @@ pub fn run(session: &Rc<Session>) {
     window.present();
     let context = build_context(&markleaf::app::editor_resources_root());
     let html = r#"<!doctype html><html><meta charset="utf-8"><head><style>
+      body { background: rgb(32, 48, 64); color: white; }
       @media print { .next-page { break-before: page; } }
       h1, h2 { break-after: avoid; }
       </style></head><body><main class="markleaf-document">
@@ -41,7 +42,7 @@ pub fn run(session: &Rc<Session>) {
             landscape: true,
             margins: margin_preset("standard").unwrap(),
             out: scratch.path().join("笔记 #1.pdf"),
-            print_friendly: true,
+            print_friendly: false,
             decoration: Some(PdfDecoration::from_options(
                 &ExportOptions {
                     header_preset: "custom".into(),
@@ -82,6 +83,17 @@ fn verify_pdf(path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> 
         assert!(first.contains("data:image/png;base64,"));
         assert_ne!(first, last);
         assert!(markleaf::export::pdf::preview_page(path, 4).is_err());
+        for page in ["1", "3"] {
+            let raster = std::process::Command::new("pdftoppm")
+                .args(["-singlefile", "-scale-to", "200", "-f", page, "-l", page])
+                .arg(path)
+                .output()?;
+            assert!(raster.status.success());
+            let pixels = raster.stdout.splitn(4, |b| *b == b'\n').nth(3).unwrap();
+            let bottom = &pixels[pixels.len() - 3 * 300..][..3];
+            assert!(bottom.iter().zip([32, 48, 64]).all(|(a, b)| a.abs_diff(b) <= 2),
+                "page {page} bottom margin RGB {bottom:?}");
+        }
     }
     let outline = pdf.catalog()?.get(b"Outlines")?.as_reference()?;
     let first = pdf.get_dictionary(outline)?.get(b"First")?.as_reference()?;

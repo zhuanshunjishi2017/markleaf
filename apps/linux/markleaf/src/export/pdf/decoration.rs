@@ -13,6 +13,7 @@ pub struct PdfDecoration {
     title: String,
     header: Text,
     footer: Text,
+    background: Option<[f64; 3]>,
 }
 
 #[derive(Debug, Clone)]
@@ -71,9 +72,16 @@ impl PdfDecoration {
     pub fn from_options(options: &ExportOptions, title: &str) -> Self {
         Self {
             title: title.into(),
+            background: None,
             header: Text::from_preset(&options.header_preset, &options.header_custom),
             footer: Text::from_preset(&options.footer_preset, &options.footer_custom),
         }
+    }
+
+    pub(super) fn set_background(&mut self, css: &str) {
+        self.background = gdk::RGBA::parse(css).ok()
+            .filter(|color| color.alpha() == 1.0)
+            .map(|color| [color.red().into(), color.green().into(), color.blue().into()]);
     }
 
     /// Reserve room only on the side carrying text, even when its margin was zero.
@@ -93,13 +101,27 @@ impl PdfDecoration {
         pages: &[ObjectId],
         margins: ExportMargins,
     ) -> PostprocessResult<()> {
-        if self.header.template.is_empty() && self.footer.template.is_empty() {
-            return Ok(());
-        }
         let boxes = pages
             .iter()
             .map(|&page| page_box(document, page))
             .collect::<Result<Vec<_>, _>>()?;
+        // WebKit leaves the bottom margin transparent. Paint the paper behind
+        // the original page, without changing the printable area or pagination.
+        if let Some([r, g, b]) = self.background.filter(|rgb| *rgb != [1.0; 3]) {
+            for (&page, &[x, y, right, top]) in pages.iter().zip(&boxes) {
+                let fill = format!(
+                    "q {r:.6} {g:.6} {b:.6} rg {x:.6} {y:.6} {:.6} {:.6} re f Q\n",
+                    right - x, top - y
+                );
+                let id = document.add_object(Stream::new(Dictionary::new(), fill.into_bytes()));
+                let mut streams = vec![Object::Reference(id)];
+                streams.extend(document.get_page_contents(page).into_iter().map(Object::Reference));
+                document.get_dictionary_mut(page)?.set("Contents", streams);
+            }
+        }
+        if self.header.template.is_empty() && self.footer.template.is_empty() {
+            return Ok(());
+        }
         let overlay = self.render_overlay(&boxes, margins)?;
         import_overlay(document, pages, &boxes, overlay)
     }
@@ -119,7 +141,11 @@ impl PdfDecoration {
         layout.set_single_paragraph_mode(true);
         layout.set_auto_dir(false);
         layout.set_ellipsize(EllipsizeMode::End);
-        cr.set_source_rgb(0.20, 0.20, 0.20);
+        let [r, g, b] = self.background.unwrap_or([1.0; 3]);
+        let linear = |c: f64| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
+        let luminance = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+        let ink = if luminance < 0.18 { 1.0 } else if luminance < 0.33 { 0.0 } else { 0.20 };
+        cr.set_source_rgb(ink, ink, ink);
         let pages = boxes.len().to_string();
         for (index, [left, bottom, right, top]) in boxes.iter().copied().enumerate() {
             let (width, height) = (right - left, top - bottom);

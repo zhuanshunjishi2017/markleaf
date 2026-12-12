@@ -39,7 +39,7 @@ pub(super) const MARK_HEADINGS: &str = r#"(() => {
         heading.prepend(marker);
         headings.push({ level: Number(heading.localName.slice(1)), title, rgb });
     }
-    return headings;
+    return [headings, getComputedStyle(document.body).backgroundColor];
 })()"#;
 
 #[derive(Deserialize)]

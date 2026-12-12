@@ -165,11 +165,16 @@ fn prepare_print(job: &Rc<RefCell<Job>>) {
                 .map_err(|error| error.to_string())
                 .and_then(|value| {
                     let json = value.to_json(0).ok_or("could not read PDF headings")?;
-                    serde_json::from_str(json.as_str()).map_err(|error| error.to_string())
+                    serde_json::from_str::<(Vec<outline::Heading>, String)>(json.as_str()).map_err(|error| error.to_string())
                 });
             match headings {
-                Ok(headings) => {
-                    job.borrow_mut().headings = headings;
+                Ok((headings, color)) => {
+                    let mut state = job.borrow_mut();
+                    state.headings = headings;
+                    if let Some(decoration) = &mut state.decoration {
+                        decoration.set_background(&color);
+                    }
+                    drop(state);
                     start_print(&job);
                 }
                 Err(error) => finish(&job, Err(export_error(&error))),
