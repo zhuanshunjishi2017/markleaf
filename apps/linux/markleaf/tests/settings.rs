@@ -21,6 +21,8 @@ fn defaults_match_desktop_shape() {
     assert!(settings.record_recent_files);
     assert!(settings.auto_check_for_updates);
     assert_eq!(settings.skipped_update_version, None);
+    assert!(settings.code_formatter_paths.is_empty());
+    assert_eq!(settings.sql_formatter_dialect, "ansi");
     assert!(settings.shortcuts.is_empty());
     assert!(settings.recent_files.is_empty());
     // 图片设置与 macOS 的默认值一致:拷到 assets、相对路径、./ 前缀。
@@ -85,6 +87,8 @@ fn round_trip_preserves_values() {
     let mut settings = AppSettings { markdown_style: "latex".into(), color_theme: "nord".into(), zoom_percent: 150, ..AppSettings::default() };
     settings.auto_check_for_updates = false;
     settings.skipped_update_version = Some("1.7.9".into());
+    settings.code_formatter_paths.insert("rustfmt".into(), "/home/u/my tools/rustfmt".into());
+    settings.sql_formatter_dialect = " PostgreSQL ".into();
     settings.shortcuts.insert("save".into(), "<Control>s".into());
     settings.recent_files.push(RecentEntry {
         path: "/home/u/notes/a.md".into(),
@@ -98,6 +102,8 @@ fn round_trip_preserves_values() {
     assert_eq!(loaded.zoom_percent, 150);
     assert!(!loaded.auto_check_for_updates);
     assert_eq!(loaded.skipped_update_version.as_deref(), Some("1.7.9"));
+    assert_eq!(loaded.code_formatter_paths.get("rustfmt").map(String::as_str), Some("/home/u/my tools/rustfmt"));
+    assert_eq!(loaded.sql_formatter_dialect, "postgres");
     assert_eq!(loaded.shortcuts.get("save").map(String::as_str), Some("<Control>s"));
     assert_eq!(loaded.recent_files.len(), 1);
 }

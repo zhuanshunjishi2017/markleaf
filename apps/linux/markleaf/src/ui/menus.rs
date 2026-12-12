@@ -270,7 +270,7 @@ pub fn main_menu_model(
     let format_tools = section(&format);
     command_item(&format_tools, lang, "格式刷", "formatPainter", accel);
     command_item(&format_tools, lang, "应用格式刷", "formatPainterApply", accel);
-    // 「格式化代码块」随代码格式化器一起补上。
+    command_item(&format_tools, lang, "格式化代码块", "formatCodeBlock", accel);
     let format_clear = section(&format);
     command_item(&format_clear, lang, "清除格式", "clearFormat", accel);
     menu.append_submenu(Some(&label(lang, "格式")), &format);
@@ -346,6 +346,7 @@ pub fn main_menu_model(
     command_item(&help_links, lang, "学习 Markdown…", "learnMarkdown", accel);
     command_item(&help_links, lang, "在线帮助", "openHelp", accel);
     command_item(&help_links, lang, "安装可选字体…", "installOptionalFonts", accel);
+    command_item(&help_links, lang, "代码格式化器…", "codeFormatterManager", accel);
     command_item(&help_links, lang, "检查更新…", "checkForUpdates", accel);
     section(&help).append(Some(&label(lang, "关于 MarkLeaf")), Some("win.showAbout"));
     menu.append_submenu(Some(&label(lang, "帮助")), &help);
@@ -476,7 +477,7 @@ mod tests {
             "win.menu-openSampleMermaidDiagrams", "win.menu-openSampleYamlBasic",
             "win.menu-openSampleYamlAdvanced", "win.menu-openSampleTypography",
         ]);
-        for title in ["欢迎", "快捷键", "更新内容", "学习 Markdown…", "在线帮助", "安装可选字体…", "检查更新…", "关于 MarkLeaf"] {
+        for title in ["欢迎", "快捷键", "更新内容", "学习 Markdown…", "在线帮助", "安装可选字体…", "代码格式化器…", "检查更新…", "关于 MarkLeaf"] {
             assert!(entries.iter().any(|(path, _)| path == &format!("帮助 › {title}")), "{title}");
         }
     }
@@ -728,7 +729,6 @@ mod tests {
     #[test]
     fn format_menu_matches_the_desktop_tree() {
         // 对齐 macOS formatMenu;表格里的「调整列宽」是 Windows 有而 macOS 没有的(两端取并集)。
-        // 「格式化代码块」随代码格式化器一起补上,暂不在此列。
         let found = listed_under("格式");
         let listed: Vec<(&str, &str)> = found.iter().map(|(path, action)| (path.as_str(), action.as_str())).collect();
         assert_eq!(
@@ -789,6 +789,7 @@ mod tests {
                 ("格式 › 图片 › 将图片另存为…", "win.menu-saveImageAs"),
                 ("格式 › 格式刷", "win.menu-formatPainter"),
                 ("格式 › 应用格式刷", "win.menu-formatPainterApply"),
+                ("格式 › 格式化代码块", "win.menu-formatCodeBlock"),
                 ("格式 › 清除格式", "win.menu-clearFormat"),
             ]
         );

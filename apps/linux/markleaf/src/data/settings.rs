@@ -152,6 +152,8 @@ pub struct AppSettings {
     pub last_changelog_shown_version: Option<String>,
     pub auto_check_for_updates: bool,
     pub skipped_update_version: Option<String>,
+    pub code_formatter_paths: std::collections::HashMap<String, String>,
+    pub sql_formatter_dialect: String,
     /// 上次打开的工作区与文件(对齐 macOS lastFolder / lastFile):启动选项据此决定打开什么。
     pub last_folder: Option<String>,
     pub last_file: Option<String>,
@@ -169,6 +171,7 @@ impl AppSettings {
     /// 未知枚举值回退默认,避免把非法值发给内核。
     pub fn normalize(&mut self) {
         self.export.normalize();
+        self.sql_formatter_dialect = super::code_formatters::normalize_dialect(&self.sql_formatter_dialect).into();
         self.zoom_percent = self.zoom_percent.clamp(50, 300);
         self.snapshot_interval_seconds = self.snapshot_interval_seconds.clamp(10, 300);
         self.visual_line_height = if self.visual_line_height.is_finite() {
@@ -340,6 +343,8 @@ impl Default for AppSettings {
             last_changelog_shown_version: None,
             auto_check_for_updates: true,
             skipped_update_version: None,
+            code_formatter_paths: Default::default(),
+            sql_formatter_dialect: "ansi".into(),
             last_folder: None,
             last_file: None,
             menu_bar_visible: false,

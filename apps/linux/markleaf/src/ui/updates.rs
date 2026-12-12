@@ -152,7 +152,7 @@ fn dialog(owner: &AppWindow, heading: &str, body: &str) -> adw::MessageDialog {
     adw::MessageDialog::builder()
         .heading(heading)
         .body(body)
-        .transient_for(&owner.update_dialog_parent())
+        .transient_for(&owner.settings_dialog_parent())
         .modal(true)
         .build()
 }

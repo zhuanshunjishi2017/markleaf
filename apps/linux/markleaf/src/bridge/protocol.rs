@@ -348,6 +348,17 @@ impl HostEnvelope {
         }
     }
 
+    pub fn code_formatter_settings(document_id: &str, languages: &[&str]) -> Self {
+        Self::new(HostMessageType::SetCodeFormatterSettings, document_id, Some(serde_json::json!({ "languages": languages })))
+    }
+
+    pub fn code_format_result(document_id: &str, revision: i64, request_id: &str, payload: serde_json::Value) -> Self {
+        let mut message = Self::new(HostMessageType::CodeFormatResult, document_id, Some(payload));
+        message.revision = revision;
+        message.request_id = Some(request_id.to_owned());
+        message
+    }
+
     pub fn refresh_outline(document_id: &str, revision: i64) -> Self {
         Self {
             protocol_version: PROTOCOL_VERSION,

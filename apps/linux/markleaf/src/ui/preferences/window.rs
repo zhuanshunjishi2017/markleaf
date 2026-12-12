@@ -356,6 +356,8 @@ fn general_page(lang: &str, owner: &Rc<AppWindow>, settings: &AppSettings) -> ad
     let advanced = tr_group(lang, "高级");
     let owner_for_shortcuts = owner.clone();
     advanced.add(&tr_action(lang, "快捷键…", move || crate::ui::shortcuts_window::show(owner_for_shortcuts.clone())));
+    let owner_for_formatters = owner.clone();
+    advanced.add(&tr_action(lang, "代码格式化器…", move || crate::ui::code_formatters::show(&owner_for_formatters)));
     let owner_for_json = owner.clone();
     advanced.add(&tr_action(lang, "配置 JSON 文件…", move || reveal_file(&crate::app::settings_path(), &owner_for_json)));
     page.add(&advanced);

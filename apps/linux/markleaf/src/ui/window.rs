@@ -293,6 +293,7 @@ struct TabState {
     read_only_after_save: std::cell::Cell<bool>,
     /// 重启编辑器在等内核的快照回包时的看门狗(回包到了或超时了就撤掉)。
     restart_watchdog: RefCell<Option<glib::SourceId>>,
+    formatting: std::cell::Cell<bool>,
     /// 重启的回放已经发出、还在等 documentLoaded:载入完成后做收尾(清掉重启前那份
     /// 恢复快照)。里面记的是重启前的 documentId——重载后页面会换一个新的。
     restarting: std::cell::Cell<Option<String>>,
@@ -1571,7 +1572,7 @@ impl AppWindow {
         &self.window
     }
 
-    pub(super) fn update_dialog_parent(&self) -> gtk::Window {
+    pub(super) fn settings_dialog_parent(&self) -> gtk::Window {
         self.preferences_window.borrow().as_ref().and_then(glib::WeakRef::upgrade)
             .filter(gtk::prelude::WidgetExt::is_visible)
             .map(gtk::prelude::Cast::upcast)
@@ -2209,6 +2210,7 @@ impl AppWindow {
             noted_external_change: std::cell::Cell::new(None),
             read_only_after_save: std::cell::Cell::new(false),
             restart_watchdog: RefCell::new(None),
+            formatting: std::cell::Cell::new(false),
             restarting: std::cell::Cell::new(None),
             status_after_load: std::cell::RefCell::new(None),
             viewport: RefCell::new(restore.viewport),
@@ -2653,6 +2655,7 @@ impl AppWindow {
                 }
             }
             // 查找结果:「当前 / 总数」。没有匹配时内核报 total = 0。
+            EditorMessageType::CodeFormatRequested => self.format_code_block(state, message),
             EditorMessageType::FindResult => {
                 self.show_find_count(message.payload.as_ref());
             }
@@ -6930,6 +6933,7 @@ impl AppWindow {
                 self.open_help_document(crate::data::help_documents::HelpDocument::Changelog, false);
             }
             "checkForUpdates" => super::updates::check(self, true),
+            "codeFormatterManager" => super::code_formatters::show(self),
             "installOptionalFonts" => super::optional_fonts::show(self, self.gtk_window(), || {}),
             "learnMarkdown" => open_uri("https://markdown.com.cn/basic-syntax/index.html"),
             "openHelp" => open_uri("https://github.com/zhuanshunjishi2017/markleaf/blob/main/README.md"),
@@ -7248,6 +7252,8 @@ impl AppWindow {
             )
         };
         state.webview.run_script(&script);
+        let languages = crate::data::code_formatters::available_languages(&self.settings.borrow().code_formatter_paths);
+        self.send_formatter_settings(state, &languages);
         let document_id = state.document.borrow().document_id.clone();
         for (command, text) in commands {
             state.webview.post_to_editor(&HostMessage::command_with_request(
@@ -7267,6 +7273,78 @@ impl AppWindow {
                 self.send_editor_settings(state);
             }
         }
+    }
+
+    fn send_formatter_settings(&self, state: &TabState, languages: &[&str]) {
+        let document_id = state.document.borrow().document_id.clone();
+        state.webview.post_to_editor(&HostMessage::code_formatter_settings(&document_id, languages));
+    }
+
+    pub(super) fn refresh_code_formatters(&self) {
+        let languages = crate::data::code_formatters::available_languages(&self.settings.borrow().code_formatter_paths);
+        for window in self.windows.borrow().iter() {
+            for state in window.tab_states.borrow().iter() {
+                if !state.session.borrow().document_id().is_empty() {
+                    window.send_formatter_settings(state, &languages);
+                }
+            }
+        }
+    }
+
+    fn format_code_block(self: &Rc<Self>, state: &Rc<TabState>, message: EditorMessage) {
+        use crate::data::code_formatters as service;
+        let Some(request_id) = message.request_id.filter(|id| !id.is_empty() && id.len() <= 128) else { return };
+        let document_id = message.document_id;
+        let revision = message.revision;
+        let document = state.document.borrow();
+        if document_id != document.document_id {
+            return;
+        }
+        let read_only = document.read_only.read_only;
+        drop(document);
+        let request = message.payload.and_then(|payload| serde_json::from_value::<service::Request>(payload).ok());
+        let failure = if read_only {
+            Some(self.tr_text("只读模式"))
+        } else if request.is_none() {
+            Some(self.tr_text("格式化请求无效。"))
+        } else if state.formatting.get() {
+            Some(self.tr_text("正在格式化代码…"))
+        } else {
+            None
+        };
+        if let Some(failure) = failure {
+            state.webview.post_to_editor(&HostMessage::code_format_result(&document_id, revision, &request_id,
+                serde_json::json!({ "status": "failed", "message": failure })));
+            return;
+        }
+        let Some(request) = request else { return };
+        state.formatting.set(true);
+        if self.active_tab().is_some_and(|tab| Rc::ptr_eq(&tab, state)) {
+            self.set_status(&self.tr_text("正在格式化代码…"));
+        }
+        let (paths, dialect) = {
+            let settings = self.settings.borrow();
+            (settings.code_formatter_paths.clone(), settings.sql_formatter_dialect.clone())
+        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(14_500);
+        let owner = Rc::downgrade(self);
+        let state = Rc::downgrade(state);
+        glib::spawn_future_local(async move {
+            let result = gio::spawn_blocking(move || service::format(request, &paths, &dialect, deadline)).await;
+            let (Some(owner), Some(state)) = (owner.upgrade(), state.upgrade()) else { return };
+            state.formatting.set(false);
+            if !owner.tab_states.borrow().iter().any(|tab| Rc::ptr_eq(tab, &state))
+                || state.document.borrow().document_id != document_id
+            {
+                return;
+            }
+            let stale = state.session.borrow().confirmed_revision() != revision || state.document.borrow().read_only.read_only;
+            let (status, payload) = super::code_formatters::result_payload(&owner, result.ok(), stale);
+            state.webview.post_to_editor(&HostMessage::code_format_result(&document_id, revision, &request_id, payload));
+            if owner.active_tab().is_some_and(|tab| Rc::ptr_eq(&tab, &state)) {
+                owner.set_status(&status);
+            }
+        });
     }
 
     /// 供偏好设置保存新文档编码/换行默认值。

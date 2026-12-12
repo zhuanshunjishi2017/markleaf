@@ -6,6 +6,16 @@
 
 /// Linux 专有词条。
 pub const ENTRIES: &[(&str, &str, &str, &str)] = &[
+    ("可选择本机已安装的格式化器。留空时，MarkLeaf 会自动查找。", "可選擇本機已安裝的格式化工具。留空時，MarkLeaf 會自動尋找。", "Choose an installed formatter. Leave the path blank to let MarkLeaf find it automatically.", "インストール済みのフォーマッタを選択します。空欄にすると MarkLeaf が自動で探します。"),
+    ("可执行文件路径", "執行檔路徑", "Executable Path", "実行ファイルのパス"),
+    ("格式化请求无效。", "格式化要求無效。", "The formatting request is invalid.", "整形リクエストが無効です。"),
+    ("格式化器运行超时。", "格式化工具執行逾時。", "The formatter timed out.", "フォーマッタがタイムアウトしました。"),
+    ("格式化器返回的内容无效。", "格式化工具傳回的內容無效。", "The formatter returned invalid output.", "フォーマッタの出力が無効です。"),
+    ("格式化结果超过大小限制。", "格式化結果超過大小限制。", "The formatting result exceeds the size limit.", "整形結果がサイズ制限を超えています。"),
+    ("无法运行格式化器：%@", "無法執行格式化工具：%@", "Unable to run formatter: %@", "フォーマッタを実行できません：%@"),
+    ("文档已更改，请重新格式化。", "文件已變更，請重新格式化。", "The document changed. Run formatting again.", "ドキュメントが変更されました。もう一度整形してください。"),
+    ("此语言没有可用的格式化器。", "此語言沒有可用的格式化工具。", "No formatter is available for this language.", "この言語に対応するフォーマッタがありません。"),
+    ("探测失败。", "探測失敗。", "The formatter probe failed.", "フォーマッタの検出に失敗しました。"),
     ("GitHub 暂时限制了更新请求，请稍后重试。", "GitHub 暫時限制了更新請求，請稍後重試。", "GitHub is temporarily limiting update requests. Try again later.", "GitHub がアップデートの確認を一時的に制限しています。後でもう一度お試しください。"),
     ("软件更新", "軟體更新", "Software Update", "ソフトウェアアップデート"),
     ("当前版本 %@", "目前版本 %@", "Current version %@", "現在のバージョン %@"),

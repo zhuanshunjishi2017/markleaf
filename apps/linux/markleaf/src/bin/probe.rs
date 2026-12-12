@@ -171,6 +171,8 @@ mod theme_settings;
 mod help_documents;
 #[path = "probe/optional_fonts.rs"]
 mod optional_fonts;
+#[path = "probe/code_formatters.rs"]
+mod code_formatters;
 
 const DEADLINE_SECONDS: u64 = 120;
 
@@ -214,6 +216,7 @@ fn main() {
         ("theme_settings", theme_settings::run),
         ("help_documents", help_documents::run),
         ("optional_fonts", optional_fonts::run),
+        ("code_formatters", code_formatters::run),
         ("state", state::run),
     ];
     let args: Vec<String> = std::env::args().skip(1).collect();

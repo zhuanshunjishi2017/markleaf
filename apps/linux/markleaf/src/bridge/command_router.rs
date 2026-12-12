@@ -54,7 +54,7 @@ const HOST_COMMANDS: &[&str] = &[
     "revealActiveTabInWorkspace", "revealActiveTabInFinder",
     // 应用/设置/资源
     "showPreferences", "showAbout", "showThemeSettings", "showShortcuts",
-    "checkForUpdates", "installOptionalFonts", "importTheme", "revealThemeFolder",
+    "checkForUpdates", "installOptionalFonts", "codeFormatterManager", "importTheme", "revealThemeFolder",
     "openWelcome", "openHelp", "openChangelog", "learnMarkdown",
     "recoverUnsavedFiles", "restartEditor", "shareActiveTab",
     "goToFootnoteDefinition", "deleteFootnoteReference", "openLink", "editLink",
