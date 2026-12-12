@@ -101,8 +101,7 @@ impl ExportMargins {
     }
 }
 
-/// PDF 页眉/页脚预设 id(与 macOS 设置文件保持一致,只用于读写设置:WebKitGTK 打印做不出
-/// 页眉页脚与页码,Linux 的导出窗口不提供这两项,载荷里也不下发)。
+/// PDF 页眉/页脚预设 id(与 macOS 设置文件保持一致)。
 pub const HEADER_FOOTER_PRESET_IDS: [&str; 6] =
     ["none", "title-left", "page-center", "page-right", "page-total-center", "custom"];
 
@@ -135,10 +134,8 @@ impl ImageFormat {
 
 /// 长图参数范围(对齐 macOS ImageExportPolicy)。
 pub const IMAGE_CONTENT_WIDTH_RANGE: RangeInclusive<u32> = 320..=4000;
-pub const IMAGE_MAX_HEIGHT_RANGE: RangeInclusive<u32> = 1000..=30000;
 pub const IMAGE_SCALES: [u32; 4] = [1, 2, 3, 4];
 pub const IMAGE_JPEG_QUALITY_RANGE: RangeInclusive<u32> = 1..=100;
-pub const IMAGE_DEFAULT_MAX_HEIGHT: u32 = 12000;
 pub const IMAGE_DEFAULT_CONTENT_WIDTH: u32 = 1200;
 pub const IMAGE_DEFAULT_SCALE: u32 = 2;
 pub const IMAGE_DEFAULT_JPEG_QUALITY: u32 = 90;
@@ -161,7 +158,6 @@ pub struct ExportOptions {
     pub footer_custom: String,
     pub keep_tables_together: bool,
     pub keep_headings_with_next_block: bool,
-    pub image_max_height: u32,
     pub image_content_width: u32,
     pub image_scale: u32,
     pub image_format: ImageFormat,
@@ -185,7 +181,6 @@ impl Default for ExportOptions {
             footer_custom: String::new(),
             keep_tables_together: true,
             keep_headings_with_next_block: true,
-            image_max_height: IMAGE_DEFAULT_MAX_HEIGHT,
             image_content_width: IMAGE_DEFAULT_CONTENT_WIDTH,
             image_scale: IMAGE_DEFAULT_SCALE,
             image_format: ImageFormat::Png,
@@ -197,14 +192,13 @@ impl Default for ExportOptions {
 impl ExportOptions {
     pub fn image_is_valid(&self) -> bool {
         IMAGE_CONTENT_WIDTH_RANGE.contains(&self.image_content_width)
-            && IMAGE_MAX_HEIGHT_RANGE.contains(&self.image_max_height)
             && IMAGE_SCALES.contains(&self.image_scale)
             && IMAGE_JPEG_QUALITY_RANGE.contains(&self.image_jpeg_quality)
     }
 
-    /// 长图输出宽度(px)= 内容宽度 × 倍率。
+    /// 长图输出宽度包含共享渲染样式的左右留白各 56 CSS px。
     pub fn image_output_width(&self) -> u32 {
-        self.image_content_width * self.image_scale
+        (self.image_content_width + 2 * 56) * self.image_scale
     }
 
     /// 当前主题 id 为空时回退到编辑器主题(对齐 ExportThemeSelectionPolicy:
@@ -231,8 +225,7 @@ pub fn default_typography(visual_cjk_auto_spacing: bool) -> Typography {
 
 /// 内核 `exportDocument` 命令的载荷(JSON 字符串,原样放进 command.text)。
 ///
-/// Linux 的 PDF 不下发页眉页脚:WebKitGTK 打印既不重复固定定位元素,也不支持
-/// `@page` 边距框,页眉/页脚/页码在打印环节做不出来(导出窗口里这两项对 PDF 隐藏)。
+/// PDF 页眉与页脚由宿主在打印后写入每页边距。
 pub fn export_request_payload(
     options: &ExportOptions,
     typography: &Typography,
@@ -242,7 +235,7 @@ pub fn export_request_payload(
     let is_pdf = options.format == ExportFormat::Pdf;
     let is_html = options.format == ExportFormat::Html;
     let is_image = options.format == ExportFormat::Image;
-    // 页眉页脚只有 HTML 导出有:PDF 在 Linux 上做不出来,长图不带。
+    // 只有 HTML 导出在正文模板里插入页眉和页脚。
     let (header, footer) =
         if is_html { (options.html_header.clone(), options.html_footer.clone()) } else { (String::new(), String::new()) };
     json!({

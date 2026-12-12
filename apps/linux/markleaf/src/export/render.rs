@@ -54,8 +54,11 @@ impl RenderBay {
         }
     }
 
-    pub fn release(&self, _view: &webkit::WebView) {
-        self.release_current();
+    pub fn release(&self, view: &webkit::WebView) {
+        let current = self.fixed.borrow().as_ref().and_then(|fixed| fixed.first_child());
+        if current.as_ref() == Some(view.upcast_ref::<gtk::Widget>()) {
+            self.release_current();
+        }
     }
 }
 

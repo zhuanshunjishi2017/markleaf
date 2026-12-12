@@ -32,7 +32,6 @@ fn defaults_match_macos_and_use_camel_case_keys() {
         "footerCustom": "",
         "keepTablesTogether": true,
         "keepHeadingsWithNextBlock": true,
-        "imageMaxHeight": 12000,
         "imageContentWidth": 1200,
         "imageScale": 2,
         "imageFormat": "png",
@@ -48,7 +47,6 @@ fn missing_keys_fall_back_per_field() {
     assert_eq!(parsed.image_format, "jpg");
     assert_eq!(parsed.paper_size, "A4");
     assert_eq!(parsed.margin_left, 15.0);
-    assert_eq!(parsed.image_max_height, 12000);
 }
 
 #[test]
@@ -69,7 +67,6 @@ fn normalize_pulls_invalid_values_back_into_range() {
     assert_eq!(settings.style, "serif");
     assert_eq!(settings.header_preset, "none");
     assert_eq!(settings.footer_preset, "page-right");
-    assert_eq!(settings.image_max_height, 12000, "越界回默认值");
     assert_eq!(settings.image_content_width, 1200);
     assert_eq!(settings.image_scale, 2);
     assert_eq!(settings.image_format, "png", "只认 png/jpg");
@@ -97,7 +94,6 @@ fn options_round_trip_through_settings() {
     options.html_footer = "页脚".into();
     options.header_custom = "x".into();
     options.keep_tables_together = false;
-    options.image_max_height = 5000;
     options.image_content_width = 800;
     options.image_scale = 3;
     options.image_format = ImageFormat::Jpg;
@@ -168,8 +164,8 @@ fn loading_normalizes_the_export_section() {
     let loaded = load_settings(&path);
     assert_eq!(loaded.export.format, "image");
     assert_eq!(loaded.export.paper_size, "A4");
-    assert_eq!(loaded.export.image_max_height, 12000);
     assert_eq!(loaded.export.image_content_width, 640);
+    assert!(serde_json::to_value(&loaded.export).unwrap().get("imageMaxHeight").is_none());
     let _ = std::fs::remove_file(&path);
     let value: Value = serde_json::to_value(loaded.export).unwrap();
     assert!(value.get("marginTop").is_some(), "边距字段保持驼峰命名");

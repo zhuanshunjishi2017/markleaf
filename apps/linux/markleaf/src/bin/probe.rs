@@ -173,6 +173,8 @@ mod help_documents;
 mod optional_fonts;
 #[path = "probe/code_formatters.rs"]
 mod code_formatters;
+#[path = "probe/export_files.rs"]
+mod export_files;
 
 const DEADLINE_SECONDS: u64 = 120;
 
@@ -217,6 +219,7 @@ fn main() {
         ("help_documents", help_documents::run),
         ("optional_fonts", optional_fonts::run),
         ("code_formatters", code_formatters::run),
+        ("export_files", export_files::run),
         ("state", state::run),
     ];
     let args: Vec<String> = std::env::args().skip(1).collect();

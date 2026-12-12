@@ -4,8 +4,8 @@ use serde::{Deserialize, Serialize};
 
 use super::options::{
     ExportFormat, ExportMargins, ExportOptions, ImageFormat, IMAGE_CONTENT_WIDTH_RANGE,
-    IMAGE_DEFAULT_CONTENT_WIDTH, IMAGE_DEFAULT_JPEG_QUALITY, IMAGE_DEFAULT_MAX_HEIGHT,
-    IMAGE_DEFAULT_SCALE, IMAGE_JPEG_QUALITY_RANGE, IMAGE_MAX_HEIGHT_RANGE, IMAGE_SCALES,
+    IMAGE_DEFAULT_CONTENT_WIDTH, IMAGE_DEFAULT_JPEG_QUALITY,
+    IMAGE_DEFAULT_SCALE, IMAGE_JPEG_QUALITY_RANGE, IMAGE_SCALES,
     MARGIN_RANGE_MM, normalize_header_footer_preset, normalize_paper_size,
 };
 
@@ -32,7 +32,6 @@ pub struct ExportSettings {
     pub footer_custom: String,
     pub keep_tables_together: bool,
     pub keep_headings_with_next_block: bool,
-    pub image_max_height: u32,
     pub image_content_width: u32,
     pub image_scale: u32,
     pub image_format: String,
@@ -66,7 +65,6 @@ impl ExportSettings {
             footer_custom: options.footer_custom.clone(),
             keep_tables_together: options.keep_tables_together,
             keep_headings_with_next_block: options.keep_headings_with_next_block,
-            image_max_height: options.image_max_height,
             image_content_width: options.image_content_width,
             image_scale: options.image_scale,
             image_format: options.image_format.id().to_string(),
@@ -94,8 +92,6 @@ impl ExportSettings {
         }
         self.header_preset = normalize_header_footer_preset(&self.header_preset);
         self.footer_preset = normalize_header_footer_preset(&self.footer_preset);
-        self.image_max_height =
-            clamp_or(self.image_max_height, &IMAGE_MAX_HEIGHT_RANGE, IMAGE_DEFAULT_MAX_HEIGHT);
         self.image_content_width =
             clamp_or(self.image_content_width, &IMAGE_CONTENT_WIDTH_RANGE, IMAGE_DEFAULT_CONTENT_WIDTH);
         self.image_scale =
@@ -130,7 +126,6 @@ impl ExportSettings {
             footer_custom: self.footer_custom.clone(),
             keep_tables_together: self.keep_tables_together,
             keep_headings_with_next_block: self.keep_headings_with_next_block,
-            image_max_height: self.image_max_height,
             image_content_width: self.image_content_width,
             image_scale: self.image_scale,
             image_format: ImageFormat::from_id(&self.image_format),

@@ -6,6 +6,9 @@
 
 /// Linux 专有词条。
 pub const ENTRIES: &[(&str, &str, &str, &str)] = &[
+    ("图像超出 JPEG 尺寸上限，请降低输出倍率或改用 PNG。", "圖像超出 JPEG 尺寸上限，請降低輸出倍率或改用 PNG。", "The image exceeds the JPEG size limit. Use a lower scale or choose PNG.", "画像が JPEG のサイズ上限を超えています。倍率を下げるか PNG を選んでください。"),
+    ("页眉文字", "頁首文字", "Header text", "ヘッダーテキスト"),
+    ("页脚文字", "頁尾文字", "Footer text", "フッターテキスト"),
     ("无法打开日志目录", "無法開啟日誌目錄", "Unable to open the log folder", "ログフォルダを開けません"),
     ("清除日志失败", "清除日誌失敗", "Unable to clear the logs", "ログを消去できません"),
     ("可选择本机已安装的格式化器。留空时，MarkLeaf 会自动查找。", "可選擇本機已安裝的格式化工具。留空時，MarkLeaf 會自動尋找。", "Choose an installed formatter. Leave the path blank to let MarkLeaf find it automatically.", "インストール済みのフォーマッタを選択します。空欄にすると MarkLeaf が自動で探します。"),

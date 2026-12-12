@@ -43,4 +43,9 @@ gdk = { workspace = true }
 graphene = { workspace = true }
 jpeg-encoder = { workspace = true }
 
+lopdf = { version = "0.48", default-features = false }
+cairo-rs = { version = "0.22", features = ["pdf"] }
+pangocairo = "0.22"
+tempfile = "3"
+
 [dev-dependencies]

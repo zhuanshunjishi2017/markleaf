@@ -55,7 +55,7 @@ fn typography() -> Typography {
 }
 
 #[test]
-fn pdf_payload_carries_keep_flags_and_no_header_footer_on_linux() {
+fn pdf_payload_reserves_header_footer_for_pdf_postprocessing() {
     let mut options = ExportOptions {
         header_preset: "title-left".into(),
         footer_preset: "page-center".into(),
@@ -66,7 +66,7 @@ fn pdf_payload_carries_keep_flags_and_no_header_footer_on_linux() {
     let payload = parse(&export_request_payload(&options, &typography(), "/*theme*/", "笔记"));
     assert_eq!(payload["format"], "pdf");
     assert_eq!(payload["style"], "serif");
-    assert_eq!(payload["header"], "", "WebKitGTK 打印做不出页眉页脚,不下发");
+    assert_eq!(payload["header"], "", "PDF 页眉和页脚由宿主写入");
     assert_eq!(payload["footer"], "");
     assert_eq!(payload["keepTablesTogether"], true);
     assert_eq!(payload["keepHeadingsWithNextBlock"], true);
@@ -115,20 +115,18 @@ fn html_and_image_payloads_differ_where_the_kernel_cares() {
 fn image_options_validate_against_macos_ranges() {
     let mut options = ExportOptions::default();
     assert!(options.image_is_valid());
-    assert_eq!((options.image_max_height, options.image_content_width, options.image_scale), (12000, 1200, 2));
-    assert_eq!(options.image_output_width(), 2400);
-    for (width, height, scale) in [(319, 12000, 2), (4001, 12000, 2), (1200, 999, 2), (1200, 30001, 2), (1200, 12000, 5), (1200, 12000, 0)] {
+    assert_eq!((options.image_content_width, options.image_scale), (1200, 2));
+    assert_eq!(options.image_output_width(), 2624);
+    for (width, scale) in [(319, 2), (4001, 2), (1200, 5), (1200, 0)] {
         options.image_content_width = width;
-        options.image_max_height = height;
         options.image_scale = scale;
-        assert!(!options.image_is_valid(), "{width}/{height}/{scale} 应判为无效");
+        assert!(!options.image_is_valid(), "{width}/{scale} 应判为无效");
     }
     options = ExportOptions::default();
     options.image_content_width = 320;
-    options.image_max_height = 30000;
     options.image_scale = 4;
     assert!(options.image_is_valid());
-    assert_eq!(options.image_output_width(), 1280);
+    assert_eq!(options.image_output_width(), 1728);
     assert_eq!(ImageFormat::from_id("JPG"), ImageFormat::Jpg);
     assert_eq!(ImageFormat::from_id("jpeg"), ImageFormat::Png, "macOS 只认 png/jpg");
     assert_eq!(ImageFormat::Jpg.id(), "jpg");

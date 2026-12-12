@@ -1,11 +1,9 @@
-// 导出窗口里不依赖 GTK 的纯逻辑:文案填参、边距预设下拉、摘要标签与目标路径
+// 导出窗口里不依赖 GTK 的纯逻辑:文案填参、边距预设下拉与尺寸标签
 // (对齐 macOS ExportWindowController 的同类文案)。
-use std::path::{Path, PathBuf};
-
 use markleaf::export::options::{ExportFormat, ExportMargins, ExportOptions, margin_preset};
 use markleaf::ui::export_dialog::{
-    PREVIEW_DEBOUNCE_MS, format_tr, image_summary, margin_preset_index, margin_preset_key,
-    margin_preset_labels, margin_summary, page_count_label, slice_count_label, strip_extension,
+    PREVIEW_DEBOUNCE_MS, format_tr, image_size_label, margin_preset_index, margin_preset_key,
+    margin_preset_labels, margin_summary, page_count_label,
 };
 
 const LANGS: [&str; 4] = ["zh-Hans", "zh-Hant", "en-US", "ja-JP"];
@@ -14,8 +12,8 @@ fn margins(value: f64) -> ExportMargins {
     ExportMargins { top: value, bottom: value, left: value, right: value }
 }
 
-fn image_options(content_width: u32, scale: u32, max_height: u32) -> ExportOptions {
-    ExportOptions { format: ExportFormat::Image, image_content_width: content_width, image_scale: scale, image_max_height: max_height, ..Default::default() }
+fn image_options(content_width: u32, scale: u32) -> ExportOptions {
+    ExportOptions { format: ExportFormat::Image, image_content_width: content_width, image_scale: scale, ..Default::default() }
 }
 
 #[test]
@@ -89,31 +87,10 @@ fn margin_preset_index_matches_a_preset_or_falls_back_to_custom() {
 }
 
 #[test]
-fn image_summary_reports_output_width_and_slice_height() {
-    let options = image_options(1200, 2, 12000);
-    assert_eq!(image_summary("zh-Hans", &options), "输出宽度 2400 px · 单张最高 12000 px");
-    assert_eq!(image_summary("en-US", &options), "Output width 2400 px · Max height 12000 px");
-    assert_eq!(image_summary("ja-JP", &options), "出力幅 2400 px · 最大高さ 12000 px");
-    assert_eq!(image_summary("zh-Hant", &options), "輸出寬度 2400 px · 單張最高 12000 px");
-    assert_eq!(image_summary("zh-Hans", &image_options(800, 3, 4000)), "输出宽度 2400 px · 单张最高 4000 px");
-}
-
-#[test]
-fn slice_count_label_scales_document_height_then_ceils_by_max_height() {
-    let options = image_options(1200, 2, 12000);
-    // 文档高 5000 CSS px × 2 倍 = 10000 px,一张放得下。
-    assert_eq!(slice_count_label("zh-Hans", &options, 5000.0), "共 1 张 · 宽 2400 px");
-    assert_eq!(slice_count_label("en-US", &options, 5000.0), "1 images · Width 2400 px");
-    assert_eq!(slice_count_label("ja-JP", &options, 5000.0), "1 枚 · 幅 2400 px");
-    // 6100 × 2 = 12200 px,超过单张上限,分两张。
-    assert_eq!(slice_count_label("zh-Hans", &options, 6100.0), "共 2 张 · 宽 2400 px");
-    // 小数高度先向上取整再乘倍率:0.4 px 不会算成 0 张。
-    assert_eq!(slice_count_label("zh-Hans", &options, 0.4), "共 1 张 · 宽 2400 px");
-    assert_eq!(slice_count_label("zh-Hans", &options, 0.0), "共 1 张 · 宽 2400 px");
-    // 恰好整除:12000 px 上限、6000 CSS px × 2 = 12000 → 一张。
-    assert_eq!(slice_count_label("zh-Hans", &options, 6000.0), "共 1 张 · 宽 2400 px");
-    // 三倍图、低上限:3000 CSS px × 3 = 9000,上限 3000 → 三张。
-    assert_eq!(slice_count_label("zh-Hans", &image_options(800, 3, 3000), 3000.0), "共 3 张 · 宽 2400 px");
+fn image_size_label_uses_the_full_document_height() {
+    let options = image_options(1200, 2);
+    assert_eq!(image_size_label(&options, 6100.0), "2624 × 12200 px");
+    assert_eq!(image_size_label(&options, 0.4), "2624 × 2 px");
 }
 
 #[test]
@@ -131,25 +108,11 @@ fn page_count_label_is_translated() {
 }
 
 #[test]
-fn strip_extension_removes_only_the_last_suffix() {
-    assert_eq!(strip_extension(Path::new("/tmp/notes.md")), PathBuf::from("/tmp/notes"));
-    assert_eq!(strip_extension(Path::new("/tmp/a.b.c")), PathBuf::from("/tmp/a.b"));
-    assert_eq!(strip_extension(Path::new("/tmp/notes.v2.md")), PathBuf::from("/tmp/notes.v2"));
-    // 没有扩展名、以点开头的名字、目录:原样返回。
-    assert_eq!(strip_extension(Path::new("/tmp/README")), PathBuf::from("/tmp/README"));
-    assert_eq!(strip_extension(Path::new("/tmp/.hidden")), PathBuf::from("/tmp/.hidden"));
-    assert_eq!(strip_extension(Path::new("/tmp/dir/")), PathBuf::from("/tmp/dir"));
-    assert_eq!(strip_extension(Path::new("notes.md")), PathBuf::from("notes"));
-}
-
-#[test]
 fn preview_debounce_matches_the_mac_os_window() {
     assert_eq!(PREVIEW_DEBOUNCE_MS, 600);
     // 四种语言的译文占位符都会被替换完,标签里不会残留 %。
     for lang in LANGS {
         assert!(!page_count_label(lang, 7).contains('%'), "{lang}: 占位符未被替换");
-        assert!(!image_summary(lang, &image_options(1200, 2, 12000)).contains('%'), "{lang}: 占位符未被替换");
         assert!(!margin_summary(lang, margins(18.0)).contains('%'), "{lang}: 占位符未被替换");
-        assert!(!slice_count_label(lang, &image_options(1200, 2, 12000), 6000.0).contains('%'), "{lang}: 占位符未被替换");
     }
 }

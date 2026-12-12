@@ -2,17 +2,24 @@
 // GtkPageSetup 交给打印阶段),以及带打印对话框的系统打印。
 use std::cell::RefCell;
 use std::os::raw::c_char;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
-use gtk::glib;
+use gtk::{gio, glib};
 use gtk::prelude::*;
 use webkit::prelude::*;
 
 use super::html::{PRINT_BACKGROUNDS_CSS, PRINT_FRIENDLY_CSS, count_pdf_pages, inject_style};
 use super::options::{ExportMargins, PaperSize};
 use super::render::{RenderBay, when_page_settled};
+
+mod decoration;
+mod outline;
+
+pub use decoration::PdfDecoration;
+
+type PostprocessResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 /// 导出 HTML 的 base URI:KaTeX 字体等相对资源走编辑器同一套 scheme handler。
 pub const EDITOR_BASE_URI: &str = "markleaf://editor/";
@@ -28,6 +35,8 @@ pub struct PdfRequest {
     pub out: PathBuf,
     /// 打印友好:不论主题强制白底深字。
     pub print_friendly: bool,
+    /// Export jobs use a private intermediate PDF. Page-count previews omit post-processing.
+    pub decoration: Option<PdfDecoration>,
 }
 
 pub struct PdfOutput {
@@ -74,11 +83,17 @@ struct Job {
     bay: Rc<RenderBay>,
     view: webkit::WebView,
     out: PathBuf,
+    raw_path: PathBuf,
     out_uri: String,
+    temporary: Option<tempfile::TempDir>,
+    decoration: Option<PdfDecoration>,
+    margins: ExportMargins,
+    headings: Vec<outline::Heading>,
     setup: gtk::PageSetup,
     candidates: Vec<String>,
     attempt: usize,
     finished: bool,
+    postprocessing: bool,
     done: Option<Done<PdfOutput>>,
 }
 
@@ -89,89 +104,194 @@ pub fn render_pdf(context: &webkit::WebContext, bay: &Rc<RenderBay>, request: Pd
     if request.print_friendly {
         html = inject_style(&html, PRINT_FRIENDLY_CSS);
     }
-    let view = bay.spawn(context, content_width_px(request.paper, request.landscape, request.margins));
+    let temporary = if request.decoration.is_some() {
+        match tempfile::tempdir() {
+            Ok(dir) => Some(dir),
+            Err(error) => {
+                done(Err(export_error(&error.to_string())));
+                return;
+            }
+        }
+    } else {
+        None
+    };
+    let raw_path = temporary.as_ref().map_or_else(|| request.out.clone(), |dir| dir.path().join("print.pdf"));
+    let margins = request.decoration.as_ref().map_or(request.margins, |d| d.margins(request.margins));
+    let view = bay.spawn(context, content_width_px(request.paper, request.landscape, margins));
     let job = Rc::new(RefCell::new(Job {
         bay: Rc::clone(bay),
         view: view.clone(),
-        out_uri: format!("file://{}", request.out.display()),
+        out_uri: gio::File::for_path(&raw_path).uri().to_string(),
+        raw_path,
         out: request.out,
-        setup: page_setup(request.paper, request.landscape, request.margins),
+        temporary,
+        decoration: request.decoration,
+        margins,
+        headings: Vec::new(),
+        setup: page_setup(request.paper, request.landscape, margins),
         candidates: file_printer_candidates(),
         attempt: 0,
         finished: false,
+        postprocessing: false,
         done: Some(done),
     }));
-    {
-        let job = job.clone();
-        glib::timeout_add_local_once(Duration::from_secs(60), move || {
-            if !job.borrow().finished {
+    let weak = Rc::downgrade(&job);
+    glib::timeout_add_local_once(Duration::from_secs(60), move || {
+        if let Some(job) = weak.upgrade() {
+            let pending = {
+                let state = job.borrow();
+                !state.finished && !state.postprocessing
+            };
+            if pending {
                 finish(&job, Err(crate::l10n::t("PDF 导出超时")));
             }
-        });
-    }
-    // 分页由纸张设置决定,不等渲染位把宽度分给视图。
+        }
+    });
     view.load_html(&html, Some(EDITOR_BASE_URI));
-    when_page_settled(&view, None, move || start_print(&job));
+    when_page_settled(&view, None, move || prepare_print(&job));
 }
 
-fn start_print(job_rc: &Rc<RefCell<Job>>) {
-    let job: &Rc<RefCell<Job>> = job_rc;
-    let printer = {
-        let job = job.borrow();
-        job.candidates.get(job.attempt).cloned()
-    };
-    let Some(printer) = printer else {
-        finish(job, Err(crate::l10n::t("无法导出 PDF：找不到可用的 PDF 打印机")));
+fn prepare_print(job: &Rc<RefCell<Job>>) {
+    let view = job.borrow().view.clone();
+    if job.borrow().decoration.is_none() {
+        start_print(job);
         return;
-    };
-    job.borrow_mut().attempt += 1;
-    // 信号回调会再借 job,所以打印前先放开借用。
-    let operation = {
-        let job = job.borrow();
-        let settings = gtk::PrintSettings::new();
-        settings.set_printer(&printer);
-        settings.set("output-uri", Some(job.out_uri.as_str()));
-        settings.set("output-file-format", Some("pdf"));
-        let operation = webkit::PrintOperation::new(&job.view);
-        operation.set_print_settings(&settings);
-        operation.set_page_setup(&job.setup);
-        let for_failed = Rc::clone(job_rc);
-        operation.connect_failed(move |_, error| {
-            let message = error.message();
-            let more_candidates = for_failed.borrow().attempt < for_failed.borrow().candidates.len();
-            if more_candidates {
-                log::info!("[export] 打印机名不可用({message}),换下一个名字重试");
-                start_print(&for_failed);
-            } else {
-                finish(&for_failed, Err(crate::l10n::tf("无法导出 PDF：%@", &[&message])));
-            }
-        });
-        let for_finished = Rc::clone(job_rc);
-        operation.connect_finished(move |_| {
-            let out = for_finished.borrow().out.clone();
-            match std::fs::read(&out) {
-                Ok(bytes) if !bytes.is_empty() => {
-                    let pages = count_pdf_pages(&bytes);
-                    finish(&for_finished, Ok(PdfOutput { out, pages }));
+    }
+    let job = job.clone();
+    view.evaluate_javascript(
+        outline::MARK_HEADINGS, None, None, None::<&gio::Cancellable>,
+        move |result| {
+            let headings = result
+                .map_err(|error| error.to_string())
+                .and_then(|value| {
+                    let json = value.to_json(0).ok_or("could not read PDF headings")?;
+                    serde_json::from_str(json.as_str()).map_err(|error| error.to_string())
+                });
+            match headings {
+                Ok(headings) => {
+                    job.borrow_mut().headings = headings;
+                    start_print(&job);
                 }
-                _ => finish(&for_finished, Err(crate::l10n::t("无法导出 PDF：打印没有生成文件"))),
+                Err(error) => finish(&job, Err(export_error(&error))),
             }
-        });
-        operation
+        },
+    );
+}
+
+fn start_print(job: &Rc<RefCell<Job>>) {
+    let (attempt, operation) = {
+        let mut state = job.borrow_mut();
+        if state.finished {
+            return;
+        }
+        let Some(printer) = state.candidates.get(state.attempt) else {
+            drop(state);
+            finish(job, Err(crate::l10n::t("无法导出 PDF：找不到可用的 PDF 打印机")));
+            return;
+        };
+        let settings = gtk::PrintSettings::new();
+        settings.set_printer(printer);
+        settings.set("output-uri", Some(&state.out_uri));
+        settings.set("output-file-format", Some("pdf"));
+        let operation = webkit::PrintOperation::new(&state.view);
+        operation.set_print_settings(&settings);
+        operation.set_page_setup(&state.setup);
+        state.attempt += 1;
+        (state.attempt, operation)
     };
+    let for_failed = job.clone();
+    operation.connect_failed(move |_, error| {
+        let retry = {
+            let state = for_failed.borrow();
+            !state.finished && state.attempt < state.candidates.len()
+        };
+        if retry {
+            start_print(&for_failed);
+        } else {
+            finish(&for_failed, Err(export_error(error.message())));
+        }
+    });
+    let printed = job.clone();
+    operation.connect_finished(move |_| {
+        let state = printed.borrow();
+        if state.finished || state.attempt != attempt {
+            return;
+        }
+        drop(state);
+        handle_printed(&printed);
+    });
     operation.print();
 }
 
+fn handle_printed(job: &Rc<RefCell<Job>>) {
+    let mut state = job.borrow_mut();
+    let raw_path = state.raw_path.clone();
+    let out = state.out.clone();
+    let Some(decoration) = state.decoration.take() else {
+        drop(state);
+        match std::fs::read(&raw_path) {
+            Ok(bytes) if !bytes.is_empty() => finish(job, Ok(PdfOutput { out, pages: count_pdf_pages(&bytes) })),
+            _ => finish(job, Err(crate::l10n::t("无法导出 PDF：打印没有生成文件"))),
+        }
+        return;
+    };
+    let margins = state.margins;
+    let headings = std::mem::take(&mut state.headings);
+    state.postprocessing = true;
+    drop(state);
+    let job = job.clone();
+    glib::spawn_future_local(async move {
+        let target = out.clone();
+        let result = gio::spawn_blocking(move || {
+            complete_export(&raw_path, &target, decoration, margins, headings).map_err(|error| error.to_string())
+        })
+        .await;
+        let outcome = match result {
+            Ok(Ok(pages)) => Ok(PdfOutput { out, pages }),
+            Ok(Err(error)) => Err(export_error(&error)),
+            Err(_) => Err(export_error("PDF post-processing failed")),
+        };
+        finish(&job, outcome);
+    });
+}
+
+fn complete_export(
+    raw: &Path,
+    output: &Path,
+    decoration: PdfDecoration,
+    margins: ExportMargins,
+    headings: Vec<outline::Heading>,
+) -> PostprocessResult<usize> {
+    let mut pdf = lopdf::Document::load(raw)?;
+    let pages: Vec<_> = pdf.get_pages().into_values().collect();
+    if pages.is_empty() {
+        return Err("PDF has no pages".into());
+    }
+    outline::add_outline(&mut pdf, &pages, headings)?;
+    decoration.stamp(&mut pdf, &pages, margins)?;
+
+    let directory = output.parent().filter(|path| !path.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    let mut temporary = tempfile::NamedTempFile::new_in(directory)?;
+    pdf.save_to(temporary.as_file_mut())?;
+    temporary.persist(output)?;
+    Ok(pages.len())
+}
+
+fn export_error(reason: &str) -> String {
+    crate::l10n::tf("无法导出 PDF：%@", &[&reason])
+}
+
 fn finish(job: &Rc<RefCell<Job>>, result: Result<PdfOutput, String>) {
-    let (view, bay, out_uri, done) = {
+    let (view, bay, out_uri, temporary, done) = {
         let mut job = job.borrow_mut();
         if job.finished {
             return;
         }
         job.finished = true;
-        (job.view.clone(), job.bay.clone(), job.out_uri.clone(), job.done.take())
+        (job.view.clone(), job.bay.clone(), job.out_uri.clone(), job.temporary.take(), job.done.take())
     };
     bay.release(&view);
+    drop(temporary);
     // GTK 的文件打印后端会把产出的 PDF 登记进系统“最近使用的文件”(数页数的临时文件也不例外)。
     // 导出不留系统最近记录,与 HTML / 长图导出一致(应用有自己的最近文件列表)。
     // 登记可能发生在 finished 之后,所以先清一次,稍后再清一次。

@@ -1,9 +1,8 @@
 // 「导出文档」窗口(对齐 macOS ExportWindowController / Windows ExportDialog):左栏切换
 // PDF / HTML / 图像并设置选项,右栏实时预览,底部「按上次设置导出 / 导出… / 取消」。
-// Linux 上 PDF 不提供页眉页脚与页码(WebKitGTK 打印做不出来);PDF 与图像的预览是
-// 导出 HTML 的排版预览(不分页),页数 / 张数另行计算后显示。
+// PDF 与图像使用连续 HTML 预览，页数与图片大小另行计算。
 use std::cell::{Cell, RefCell};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -12,14 +11,14 @@ use gtk::glib;
 use webkit::prelude::*;
 
 use crate::export::html::{embed_local_images, inject_style};
-use crate::export::image::render_images;
+use crate::export::image::render_image;
 use crate::export::options::{
-    ExportFormat, ExportMargins, ExportOptions, IMAGE_CONTENT_WIDTH_RANGE, IMAGE_DEFAULT_CONTENT_WIDTH,
-    IMAGE_DEFAULT_JPEG_QUALITY, IMAGE_DEFAULT_MAX_HEIGHT, IMAGE_JPEG_QUALITY_RANGE, IMAGE_MAX_HEIGHT_RANGE,
+    ExportFormat, ExportMargins, ExportOptions, HEADER_FOOTER_PRESET_IDS, IMAGE_CONTENT_WIDTH_RANGE, IMAGE_DEFAULT_CONTENT_WIDTH,
+    IMAGE_DEFAULT_JPEG_QUALITY, IMAGE_JPEG_QUALITY_RANGE,
     IMAGE_SCALES, ImageFormat, MARGIN_PRESETS, PAPER_SIZES, default_file_name, default_typography, ensure_extension,
     export_request_payload, margin_preset, paper_size,
 };
-use crate::export::pdf::{EDITOR_BASE_URI, PdfRequest, render_pdf};
+use crate::export::pdf::{EDITOR_BASE_URI, PdfDecoration, PdfRequest, render_pdf};
 use crate::export::render::{RenderBay, when_page_settled};
 use crate::export::styles::{self, StyleCatalog};
 use crate::ui::window::{AppWindow, ExportSource};
@@ -209,7 +208,15 @@ pub fn run_export(window: &Rc<AppWindow>, options: &ExportOptions, path: PathBuf
                 this.set_status(&tr(&lang, "正在生成 PDF…"));
                 let paper = paper_size(&options.paper_size).unwrap_or(&PAPER_SIZES[0]);
                 let bay = this.export_bay();
-                let request = PdfRequest { html, paper, landscape: options.landscape, margins: options.margins, out: path, print_friendly: false };
+                let request = PdfRequest {
+                    html,
+                    paper,
+                    landscape: options.landscape,
+                    margins: options.margins,
+                    out: path,
+                    print_friendly: false,
+                    decoration: Some(PdfDecoration::from_options(&options, &source.display_name)),
+                };
                 let for_result = finish.clone();
                 render_pdf(&source.context, &bay, request, Box::new(move |result| {
                     if let Err(reason) = &result {
@@ -221,9 +228,8 @@ pub fn run_export(window: &Rc<AppWindow>, options: &ExportOptions, path: PathBuf
             ExportFormat::Image => {
                 this.set_status(&tr(&lang, "正在生成图像…"));
                 let bay = this.export_bay();
-                let base = strip_extension(&path);
                 let for_result = finish.clone();
-                render_images(&source.context, &bay, html, &options, base, Box::new(move |result| {
+                render_image(&source.context, &bay, html, &options, path, Box::new(move |result| {
                     if let Err(reason) = &result {
                         log::warn!("[export] 长图失败:{reason}");
                     }
@@ -232,11 +238,6 @@ pub fn run_export(window: &Rc<AppWindow>, options: &ExportOptions, path: PathBuf
             }
         }
     }));
-}
-
-/// 去掉最后一个扩展名,作为分片文件的基础名(一张 `<base>.png`,多张 `<base>-01.png`)。
-pub fn strip_extension(path: &Path) -> PathBuf {
-    path.with_file_name(path.file_stem().map(|stem| stem.to_os_string()).unwrap_or_default())
 }
 
 /// 确认导出后记下这次的选项(对齐 macOS persist)。
@@ -291,20 +292,10 @@ pub fn margin_preset_index(lang: &str, margins: ExportMargins) -> usize {
     margin_preset_labels(lang).iter().position(|(preset, _)| preset == id).unwrap_or(4)
 }
 
-/// 长图摘要(对齐 macOS):输出宽度 = 内容宽度 × 倍率,单张最高 = 最大高度。
-pub fn image_summary(lang: &str, options: &ExportOptions) -> String {
-    format_tr(
-        lang,
-        "输出宽度 %d px · 单张最高 %d px",
-        &[&options.image_output_width().to_string(), &options.image_max_height.to_string()],
-    )
-}
-
-/// 预览里的张数标签(对齐 macOS:共 %d 张 · 宽 %d px):按文档高度(CSS px)与倍率估算。
-pub fn slice_count_label(lang: &str, options: &ExportOptions, document_height_px: f64) -> String {
-    let output_height = (document_height_px.ceil() as u64).saturating_mul(u64::from(options.image_scale));
-    let count = output_height.div_ceil(u64::from(options.image_max_height)).max(1);
-    format_tr(lang, "共 %d 张 · 宽 %d px", &[&count.to_string(), &options.image_output_width().to_string()])
+/// 估算长图的完整像素尺寸。
+pub fn image_size_label(options: &ExportOptions, document_height_px: f64) -> String {
+    let height = (document_height_px.ceil() as u64).saturating_mul(u64::from(options.image_scale));
+    format!("{} × {height} px", options.image_output_width())
 }
 
 pub fn page_count_label(lang: &str, pages: usize) -> String {
@@ -339,13 +330,16 @@ pub(crate) struct Dialog {
     keep_headings: adw::SwitchRow,
     header: adw::EntryRow,
     footer: adw::EntryRow,
-    max_height: adw::SpinRow,
+    pdf_header: adw::ComboRow,
+    pdf_footer: adw::ComboRow,
+    header_custom: adw::EntryRow,
+    footer_custom: adw::EntryRow,
+    placeholder_hint: gtk::Label,
     content_width: adw::SpinRow,
     scale: adw::ComboRow,
     image_format: adw::ComboRow,
     quality: adw::SpinRow,
     quality_label: gtk::Label,
-    image_summary: gtk::Label,
     style: adw::ComboRow,
     theme: adw::ComboRow,
     last_button: gtk::Button,
@@ -368,6 +362,28 @@ fn spin_u32(row: &adw::SpinRow) -> u32 {
 
 fn set_items(row: &adw::ComboRow, items: &[String]) {
     row.set_model(Some(&gtk::StringList::new(&items.iter().map(String::as_str).collect::<Vec<_>>())));
+}
+
+fn header_footer_combo(lang: &str, title: String) -> adw::ComboRow {
+    let labels = [
+        tr(lang, "无"),
+        tr(lang, "标题（左对齐）"),
+        tr(lang, "页码（居中）"),
+        tr(lang, "页码（右对齐）"),
+        tr(lang, "页码/总页数（居中）"),
+        tr(lang, "自定义"),
+    ];
+    let row = adw::ComboRow::builder().title(title).build();
+    set_items(&row, &labels);
+    row
+}
+
+fn preset_index(id: &str) -> u32 {
+    HEADER_FOOTER_PRESET_IDS.iter().position(|preset| *preset == id).unwrap_or(0) as u32
+}
+
+fn selected_preset(row: &adw::ComboRow) -> &'static str {
+    HEADER_FOOTER_PRESET_IDS.get(row.selected() as usize).copied().unwrap_or("none")
 }
 
 fn dim_label(builder: gtk::builders::LabelBuilder) -> gtk::Label {
@@ -393,7 +409,7 @@ impl Dialog {
             .transient_for(owner.gtk_window())
             .build();
 
-        // ---- PDF 页(页眉页脚在 Linux 上做不出来,不提供) ----
+        // ---- PDF 页 ----
         let paper = adw::ComboRow::builder().title(tr(&lang, "纸张设置")).build();
         set_items(&paper, &PAPER_SIZES.iter().map(|paper| paper.id.to_string()).collect::<Vec<_>>());
         let orientation = adw::ComboRow::builder().title(tr(&lang, "方向")).build();
@@ -416,6 +432,20 @@ impl Dialog {
         pdf_page.append(&margin_summary);
         pdf_page.append(&custom_margins);
         pdf_page.append(&behavior_group);
+        let pdf_header = header_footer_combo(&lang, tr(&lang, "页眉"));
+        let pdf_footer = header_footer_combo(&lang, tr(&lang, "页脚"));
+        let header_custom = adw::EntryRow::builder().title(tr(&lang, "页眉文字")).build();
+        let footer_custom = adw::EntryRow::builder().title(tr(&lang, "页脚文字")).build();
+        let placeholder_hint = dim_label(gtk::Label::builder()
+            .label(tr(&lang, "支持 {title}、{page}、{pages}"))
+            .halign(gtk::Align::Start).margin_start(12).margin_top(6).wrap(true));
+        let margin_text = adw::PreferencesGroup::new();
+        margin_text.add(&pdf_header);
+        margin_text.add(&header_custom);
+        margin_text.add(&pdf_footer);
+        margin_text.add(&footer_custom);
+        pdf_page.append(&margin_text);
+        pdf_page.append(&placeholder_hint);
 
         // ---- HTML 页 ----
         let header = adw::EntryRow::builder().title(tr(&lang, "页眉")).build();
@@ -425,7 +455,6 @@ impl Dialog {
         html_group.add(&footer);
 
         // ---- 图像页 ----
-        let max_height = spin_row(&tr(&lang, "单张最大高度"), f64::from(IMAGE_DEFAULT_MAX_HEIGHT), f64::from(*IMAGE_MAX_HEIGHT_RANGE.start()), f64::from(*IMAGE_MAX_HEIGHT_RANGE.end()), 100.0, 1000.0);
         let content_width = spin_row(&tr(&lang, "内容宽度"), f64::from(IMAGE_DEFAULT_CONTENT_WIDTH), f64::from(*IMAGE_CONTENT_WIDTH_RANGE.start()), f64::from(*IMAGE_CONTENT_WIDTH_RANGE.end()), 20.0, 200.0);
         let scale = adw::ComboRow::builder().title(tr(&lang, "输出倍率")).build();
         set_items(&scale, &IMAGE_SCALES.iter().map(|scale| format!("{scale}x")).collect::<Vec<_>>());
@@ -434,16 +463,13 @@ impl Dialog {
         let quality = spin_row(&tr(&lang, "JPEG 质量"), f64::from(IMAGE_DEFAULT_JPEG_QUALITY), f64::from(*IMAGE_JPEG_QUALITY_RANGE.start()), f64::from(*IMAGE_JPEG_QUALITY_RANGE.end()), 1.0, 10.0);
         let quality_label = gtk::Label::builder().margin_end(12).build();
         quality.add_suffix(&quality_label);
-        let image_summary = dim_label(gtk::Label::builder().halign(gtk::Align::Center).wrap(true).margin_top(6).margin_bottom(6));
         let image_group = adw::PreferencesGroup::builder().title(tr(&lang, "图像设置")).build();
-        image_group.add(&max_height);
         image_group.add(&content_width);
         image_group.add(&scale);
         image_group.add(&image_format);
         image_group.add(&quality);
         let image_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
         image_page.append(&image_group);
-        image_page.append(&image_summary);
 
         let stack = adw::ViewStack::new();
         stack.add_titled_with_icon(&pdf_page, Some("pdf"), "PDF", "document-export-pdf-symbolic");
@@ -498,7 +524,7 @@ impl Dialog {
         left.append(&scrolled);
         left.append(&buttons);
 
-        // ---- 右栏:预览 + 页数 / 张数标签 ----
+        // ---- 右栏:预览 + 页数 / 图片尺寸标签 ----
         let status = dim_label(gtk::Label::builder().halign(gtk::Align::End).margin_end(12).ellipsize(gtk::pango::EllipsizeMode::End));
         let preview = webkit::WebView::builder().web_context(&source.context).hexpand(true).vexpand(true).build();
         let right = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -535,13 +561,16 @@ impl Dialog {
             keep_headings,
             header,
             footer,
-            max_height,
+            pdf_header,
+            pdf_footer,
+            header_custom,
+            footer_custom,
+            placeholder_hint,
             content_width,
             scale,
             image_format,
             quality,
             quality_label,
-            image_summary,
             style,
             theme,
             last_button,
@@ -572,7 +601,10 @@ impl Dialog {
         self.keep_headings.set_active(options.keep_headings_with_next_block);
         self.header.set_text(&options.html_header);
         self.footer.set_text(&options.html_footer);
-        self.max_height.set_value(f64::from(options.image_max_height));
+        self.pdf_header.set_selected(preset_index(&options.header_preset));
+        self.pdf_footer.set_selected(preset_index(&options.footer_preset));
+        self.header_custom.set_text(&options.header_custom);
+        self.footer_custom.set_text(&options.footer_custom);
         self.content_width.set_value(f64::from(options.image_content_width));
         if let Some(index) = IMAGE_SCALES.iter().position(|scale| *scale == options.image_scale) {
             self.scale.set_selected(index as u32);
@@ -604,7 +636,10 @@ impl Dialog {
         options.keep_headings_with_next_block = self.keep_headings.is_active();
         options.html_header = self.header.text().to_string();
         options.html_footer = self.footer.text().to_string();
-        options.image_max_height = spin_u32(&self.max_height);
+        options.header_preset = selected_preset(&self.pdf_header).into();
+        options.footer_preset = selected_preset(&self.pdf_footer).into();
+        options.header_custom = self.header_custom.text().to_string();
+        options.footer_custom = self.footer_custom.text().to_string();
         options.image_content_width = spin_u32(&self.content_width);
         options.image_scale = IMAGE_SCALES.get(self.scale.selected() as usize).copied().unwrap_or(2);
         options.image_format = if self.image_format.selected() == 1 { ImageFormat::Jpg } else { ImageFormat::Png };
@@ -617,10 +652,15 @@ impl Dialog {
     /// 按当前选项刷新说明文字、可见性与按钮状态。
     fn refresh_controls(&self) {
         let options = self.options.borrow();
-        self.margin_summary.set_text(&margin_summary(&self.lang, options.margins));
+        let margins = PdfDecoration::from_options(&options, &self.source.display_name).margins(options.margins);
+        self.margin_summary.set_text(&margin_summary(&self.lang, margins));
+        let header_custom = options.header_preset == "custom";
+        let footer_custom = options.footer_preset == "custom";
+        self.header_custom.set_visible(header_custom);
+        self.footer_custom.set_visible(footer_custom);
+        self.placeholder_hint.set_visible(header_custom || footer_custom);
         self.quality.set_visible(options.image_format == ImageFormat::Jpg);
         self.quality_label.set_text(&format!("{}%", options.image_jpeg_quality));
-        self.image_summary.set_text(&image_summary(&self.lang, &options));
         self.export_button.set_sensitive(options.format != ExportFormat::Image || options.image_is_valid());
     }
 
@@ -678,7 +718,7 @@ impl Dialog {
         }));
     }
 
-    /// 把导出 HTML 载入预览,页面就绪后按格式补页数 / 张数。
+    /// 把导出 HTML 载入预览,页面就绪后按格式显示页数或图片尺寸。
     fn show_preview(self: &Rc<Self>, generation: u64, options: &ExportOptions, html: String) {
         if generation != self.generation.get() {
             return;
@@ -700,7 +740,7 @@ impl Dialog {
         });
     }
 
-    /// 图像:量预览文档的高度(CSS px),按倍率与单张最大高度算张数。
+    /// 图像:量预览文档的高度(CSS px),按倍率估算整张图的大小。
     fn measure_image_preview(self: &Rc<Self>, generation: u64, options: &ExportOptions) {
         let weak = Rc::downgrade(self);
         let options = options.clone();
@@ -715,7 +755,7 @@ impl Dialog {
                     return;
                 }
                 let height = result.ok().map(|value| value.to_double()).unwrap_or(0.0);
-                dialog.status.set_text(&slice_count_label(&dialog.lang, &options, height));
+                dialog.status.set_text(&image_size_label(&options, height));
             },
         );
     }
@@ -732,9 +772,10 @@ impl Dialog {
             html: self.preview_html.borrow().clone(),
             paper: paper_size(&options.paper_size).unwrap_or(&PAPER_SIZES[0]),
             landscape: options.landscape,
-            margins: options.margins,
+            margins: PdfDecoration::from_options(options, &self.source.display_name).margins(options.margins),
             out: out.clone(),
             print_friendly: false,
+            decoration: None,
         };
         let weak = Rc::downgrade(self);
         let lang = self.lang.clone();
@@ -866,7 +907,10 @@ impl Dialog {
         on_change!(self.keep_headings, connect_active_notify);
         on_change!(self.header, connect_changed);
         on_change!(self.footer, connect_changed);
-        on_change!(self.max_height, connect_value_notify);
+        on_change!(self.pdf_header, connect_selected_notify);
+        on_change!(self.pdf_footer, connect_selected_notify);
+        on_change!(self.header_custom, connect_changed);
+        on_change!(self.footer_custom, connect_changed);
         on_change!(self.content_width, connect_value_notify);
         on_change!(self.scale, connect_selected_notify);
         on_change!(self.image_format, connect_selected_notify);
