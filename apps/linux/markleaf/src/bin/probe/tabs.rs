@@ -247,7 +247,7 @@ pub fn run(session: &Rc<Session>) {
         .map(|index| {
             let path = scratch.path().join(format!("doc{index}.md"));
             // 每份文档的正文各不相同,等载入时好认。
-            let _ = std::fs::write(&path, format!("第 {index} 个文档,正文只有一个段落。\n\n第二段是凑数的。\n"));
+            let _ = std::fs::write(&path, format!("# 标题{index}\n\n第 {index} 个文档,正文只有一个段落。\n\n第二段是凑数的。\n"));
             path
         })
         .collect();
@@ -286,7 +286,31 @@ pub fn run(session: &Rc<Session>) {
         wait_text(session, window, "第 3 个文档", 40, |session, window| {
             // 连开三个标签之后焦点在标签栏上;交给编辑器,后面的选区操作才有着落。
             let Some(webview) = active_webview(session, &window) else { return };
-            focus_editor(session, webview, move |session| switching(session, window));
+            expect!(session, has_heading(&window), "第三个文档的大纲未加载");
+            let Some(count) = super::widgets::find_all_of_type(window.gtk_window(), gtk::Button::static_type())
+                .into_iter()
+                .filter_map(|widget| widget.downcast::<gtk::Button>().ok()?.label())
+                .find(|label| label.ends_with(" 字符") && label.as_str() != "0 字符")
+            else {
+                session.fail("未找到原文档字数");
+                return;
+            };
+            expect_tabs(session, window, "新建空白文档", "new", 3, 4, move |session, window| {
+                expect!(session, !has_heading(&window), "空白文档仍有原大纲");
+                expect_tabs(session, window, "关闭空白文档", "closeCurrentTab", 2, 3, move |session, window| {
+                    expect!(session, has_heading(&window), "关闭空白文档后未恢复原大纲");
+                    expect!(session, super::widgets::find_button(window.gtk_window(), &count).is_some(), "原文档字数未恢复");
+                    focus_editor(session, webview, move |session| switching(session, window));
+                });
+            });
         });
     });
+}
+
+#[allow(deprecated)]
+fn has_heading(window: &AppWindow) -> bool {
+    super::widgets::find_all_of_type(window.gtk_window(), gtk::TreeView::static_type())
+        .into_iter()
+        .filter_map(|widget| widget.downcast::<gtk::TreeView>().ok()?.model())
+        .any(|model| model.iter_first().is_some_and(|iter| model.get::<String>(&iter, 0) == "标题3"))
 }

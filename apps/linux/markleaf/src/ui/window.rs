@@ -277,6 +277,8 @@ struct TabState {
     /// 页面 ready 携带的自生成占位 documentId(handle_editor_message 捕获,
     /// send_after_ready 的 ready 回调采纳重绑会话;对齐 Android)。
     frontend_ready_id: RefCell<Option<String>>,
+    outline: RefCell<Vec<serde_json::Value>>,
+    outline_position: std::cell::Cell<Option<i64>>,
     /// 最近一次 editorStatusChanged 载荷(状态栏/统计对话框数据源:字数、行列、块类型)。
     last_editor_status: RefCell<Option<serde_json::Value>>,
     /// 最近一次 commandStateChanged:actions 表与光标所在对象的上下文。
@@ -1658,7 +1660,7 @@ impl AppWindow {
         self.apply_menu_bar_form();
         self.refresh_menu_actions();
         self.refresh_status_bar_visibility();
-        self.refresh_status_bar_selection();
+        self.refresh_selected_tab_ui();
         super::topmost::set(&self.window, self.settings.borrow().top_most_window);
         self.apply_editor_settings();
         self.reapply_styles();
@@ -2208,6 +2210,8 @@ impl AppWindow {
             pinch_start_zoom: std::cell::Cell::new(None),
             source_mode: std::cell::Cell::new(false),
             frontend_ready_id: RefCell::new(None),
+            outline: RefCell::default(),
+            outline_position: std::cell::Cell::new(None),
             last_editor_status: RefCell::new(None),
             command_state: RefCell::new(crate::bridge::command_state::CommandState::default()),
             close_after_save: std::cell::Cell::new(false),
@@ -2528,7 +2532,10 @@ impl AppWindow {
                     .and_then(|v| v.as_array())
                     .cloned()
                     .unwrap_or_default();
-                self.sidebar.set_outline(&items);
+                *state.outline.borrow_mut() = items;
+                if state.page.is_selected() {
+                    self.restore_outline(state);
+                }
             }
             EditorMessageType::EditorStatusChanged => self.update_status_from_editor(state, &message),
             EditorMessageType::CommandResult => {
@@ -2642,7 +2649,10 @@ impl AppWindow {
                     .and_then(|payload| payload.get("position"))
                     .and_then(|v| v.as_i64())
                 {
-                    self.sidebar.highlight_outline_position(position);
+                    state.outline_position.set(Some(position));
+                    if state.page.is_selected() {
+                        self.sidebar.highlight_outline_position(position);
+                    }
                 }
             }
             // 代码块的语言按钮:弹出语言选择器,选定后给那个位置的代码块声明。
@@ -3413,7 +3423,21 @@ impl AppWindow {
     fn update_status_from_editor(self: &Rc<Self>, state: &Rc<TabState>, message: &EditorMessage) {
         let payload = message.payload.clone().unwrap_or_default();
         // 缓存供统计对话框读取。
-        *state.last_editor_status.borrow_mut() = Some(payload.clone());
+        *state.last_editor_status.borrow_mut() = Some(payload);
+        if state.page.is_selected() {
+            self.render_editor_status(state);
+            self.refresh_status_bar_content(state);
+        }
+    }
+
+    fn render_editor_status(&self, state: &TabState) {
+        let status = state.last_editor_status.borrow();
+        let Some(payload) = status.as_ref() else {
+            self.character_count_button.borrow().set_label("");
+            self.block_type_label.borrow().set_text("");
+            self.position_label.borrow().set_text("");
+            return;
+        };
         let character_count = payload
             .get("characterCount")
             .and_then(|v| v.as_i64())
@@ -3433,7 +3457,6 @@ impl AppWindow {
         self.position_label
             .borrow()
             .set_text(&self.tr_fmt("行 %d 列 %d", &[&line, &column]));
-        self.refresh_status_bar_content(state);
     }
 
     /// 文档统计对话框(对齐 macOS showStatistics 的字段)。
@@ -3945,7 +3968,7 @@ impl AppWindow {
                 window.save_before_tab_switch(&page);
             }
                 window.dismiss_context_menu();
-                window.refresh_status_bar_selection();
+                window.refresh_selected_tab_ui();
                 window.refresh_replace_sensitivity();
                 if window.find_bar.is_search_mode() && !window.find_entry.text().is_empty() {
                     let this = window.clone();
@@ -3953,7 +3976,7 @@ impl AppWindow {
                 }
             }
         });
-        self.refresh_status_bar_selection();
+        self.refresh_selected_tab_ui();
 
         // 拖拽分隔条 → 钳制最大宽度 + 记忆宽度到设置(关闭时统一写盘)。
         // 最小宽度由 Paned 自己守住(见 set_shrink_start_child);这里只管上限:
@@ -4377,9 +4400,19 @@ impl AppWindow {
         }
     }
 
-    fn refresh_status_bar_selection(self: &Rc<Self>) {
+    // 每个 WebView 独立推送大纲和状态，切回已有标签时内核不会重发。
+    fn restore_outline(&self, state: &TabState) {
+        self.sidebar.set_outline(&state.outline.borrow());
+        if let Some(position) = state.outline_position.get() {
+            self.sidebar.highlight_outline_position(position);
+        }
+    }
+
+    fn refresh_selected_tab_ui(self: &Rc<Self>) {
         self.refresh_status_bar_visibility();
         if let Some(state) = self.active_tab() {
+            self.restore_outline(&state);
+            self.render_editor_status(&state);
             self.refresh_status_bar_content(&state);
             // 状态栏是整个窗口共用的:这个标签的文件已被外部删除的话,切过来时把那句话
             // 放回状态栏(它是这个标签一直存在的状态,macOS 那边是每个标签自己的状态栏)。
@@ -4387,6 +4420,7 @@ impl AppWindow {
                 self.set_status(&self.external_change_notice(change));
             }
         } else {
+            self.sidebar.set_outline(&[]);
             self.character_count_button.borrow().set_label("");
             self.block_type_label.borrow().set_text("");
             self.position_label.borrow().set_text("");
