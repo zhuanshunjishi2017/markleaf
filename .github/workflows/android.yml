@@ -6,10 +6,19 @@ on:
       - 'apps/android/**'
       - 'packages/editor-web/**'
       - 'packages/editor-core/**'
+      - 'packages/styles/**'
+      - 'packages/typography/**'
+      - 'package.json'
       - '.github/workflows/android.yml'
   pull_request:
     paths:
       - 'apps/android/**'
+      - 'packages/editor-web/**'
+      - 'packages/editor-core/**'
+      - 'packages/styles/**'
+      - 'packages/typography/**'
+      - 'package.json'
+      - '.github/workflows/android.yml'
 
 jobs:
   build:
@@ -24,18 +33,18 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24.x'
 
       - uses: pnpm/action-setup@v4
         with:
-          version: 11.9.0
+          package_json_file: package.json
 
       - name: Build editor web bundle
         run: |
-          corepack pnpm --dir packages/editor-core install --frozen-lockfile
-          corepack pnpm --dir packages/editor-web install --frozen-lockfile
-          corepack pnpm --dir packages/editor-core build:renderer
-          corepack pnpm --dir packages/editor-web build
+          pnpm --dir packages/editor-core install --frozen-lockfile
+          pnpm --dir packages/editor-web install --frozen-lockfile
+          pnpm --dir packages/editor-core build:renderer
+          pnpm --dir packages/editor-web build
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -49,3 +58,4 @@ jobs:
         with:
           name: markleaf-debug-apk
           path: apps/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error

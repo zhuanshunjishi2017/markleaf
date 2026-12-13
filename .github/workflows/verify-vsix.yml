@@ -1,0 +1,39 @@
+name: Verify installed VSIX
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        vscode: ['1.120.0', stable]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.x'
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: package.json
+      - name: Build and test
+        run: |
+          corepack pnpm install:vscode
+          corepack pnpm typecheck:editor-core
+          corepack pnpm test:editor-core
+          corepack pnpm test:vscode
+          corepack pnpm package:vscode
+      - name: Install the packaged extension and check rendering and save
+        env:
+          VSCODE_VERSION: ${{ matrix.vscode }}
+        run: |
+          curl --fail --location --retry 3 "https://update.code.visualstudio.com/$VSCODE_VERSION/linux-x64/stable" -o "$RUNNER_TEMP/code.tar.gz"
+          tar -xf "$RUNNER_TEMP/code.tar.gz" -C "$RUNNER_TEMP"
+          editor="$RUNNER_TEMP/VSCode-linux-x64"
+          xvfb-run -a bash apps/vscode/scripts/test-vsix.sh artifacts/markleaf-vscode-*.vsix "$editor/bin/code" "$editor/code"

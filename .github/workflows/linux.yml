@@ -6,10 +6,19 @@ on:
       - 'apps/linux/**'
       - 'packages/editor-web/**'
       - 'packages/editor-core/**'
+      - 'packages/styles/**'
+      - 'packages/typography/**'
+      - 'package.json'
       - '.github/workflows/linux.yml'
   pull_request:
     paths:
       - 'apps/linux/**'
+      - 'packages/editor-web/**'
+      - 'packages/editor-core/**'
+      - 'packages/styles/**'
+      - 'packages/typography/**'
+      - 'package.json'
+      - '.github/workflows/linux.yml'
 
 jobs:
   build:
@@ -19,11 +28,11 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24.x'
 
       - uses: pnpm/action-setup@v4
         with:
-          version: 9
+          package_json_file: package.json
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -38,10 +47,10 @@ jobs:
 
       - name: Build editor web bundle
         run: |
-          corepack pnpm --dir packages/editor-core install --frozen-lockfile
-          corepack pnpm --dir packages/editor-web install --frozen-lockfile
-          corepack pnpm --dir packages/editor-core build:renderer
-          corepack pnpm --dir packages/editor-web build
+          pnpm --dir packages/editor-core install --frozen-lockfile
+          pnpm --dir packages/editor-web install --frozen-lockfile
+          pnpm --dir packages/editor-core build:renderer
+          pnpm --dir packages/editor-web build
 
       - name: Assemble editor resources
         run: MARKLEAF_USE_BUILT_EDITOR_WEB=1 apps/linux/script/prepare_resources.sh
