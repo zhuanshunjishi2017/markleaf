@@ -608,8 +608,7 @@ fn closed_clean(session: &Rc<Session>, context: Rc<Context>, record: SessionWind
     // (连同正在恢复的文档)会被删掉。
     let context_for_restore = context.clone();
     wait_tabs(session, window.clone(), 1, 80, move |session, window| {
-        let _context = &context_for_restore;
-        wait_text(session, window.clone(), "甲段正文", 80, |session, window| {
+        wait_text(session, window.clone(), "甲段正文", 80, move |session, window| {
             let italic = "[...document.querySelectorAll('.ProseMirror em, .ProseMirror i')].map((node) => node.textContent)";
             read(session, window.clone(), italic, move |session, italic| {
                 println!("[probe] 恢复之后的斜体:{italic:?}");
@@ -617,20 +616,24 @@ fn closed_clean(session: &Rc<Session>, context: Rc<Context>, record: SessionWind
                 let title = tab_title(&window);
                 expect!(session, title == "first.md", "存过盘的文档恢复后是干净的:{title:?}");
                 println!("[probe] 改完立刻关窗并保存:修改在文件里,恢复后回来");
-                recovery_dialog(session, window);
+                recovery_dialog(session, window, context_for_restore);
             });
         });
     });
 }
 
-fn recovery_dialog(session: &Rc<Session>, window: Rc<AppWindow>) {
+fn recovery_dialog(session: &Rc<Session>, window: Rc<AppWindow>, context: Rc<Context>) {
     use markleaf::data::recovery::{RecoveryEntry, read_recovery, save_recovery};
     let dir = markleaf::app::recovery_dir();
     let entry = |id: &str, when| RecoveryEntry {
         document_id: id.into(), path: None, markdown: "恢复窗口草稿".into(), saved_at: when,
         revision: "1".into(), display_name: None, save_format: None,
     };
-    let opened = entry("opened", 30);
+    let alias = context.workspace.join("alias.txt");
+    std::os::unix::fs::symlink(&context.first, &alias).unwrap();
+    let before = std::fs::read(&context.first).unwrap();
+    let mut opened = entry("opened", 30);
+    opened.path = Some(alias.to_string_lossy().into_owned());
     let changed = entry("changed", 20);
     let discard = entry("discard", 10);
     for item in [&opened, &changed, &discard] {
@@ -641,6 +644,10 @@ fn recovery_dialog(session: &Rc<Session>, window: Rc<AppWindow>) {
         .filter_map(|widget| widget.downcast::<gtk::Dialog>().ok())
         .find(|dialog| dialog.is_visible() && dialog.title().as_deref() == Some("恢复未保存的文档"))
         .expect("恢复窗口应打开");
+    let save = dialog.widget_for_response(gtk::ResponseType::Accept).unwrap();
+    expect!(session, !save.is_sensitive(), "原文件已打开时应禁用恢复覆盖");
+    dialog.response(gtk::ResponseType::Accept);
+    expect!(session, std::fs::read(&alias).unwrap() == before, "不能通过别名覆盖已打开的文件");
     dialog.response(gtk::ResponseType::Ok);
     expect!(session, read_recovery(&dir, "opened") == Some(opened), "编辑器载入前应保留快照");
     save_recovery(&dir, &entry("later", 40)).unwrap();
@@ -652,13 +659,18 @@ fn recovery_dialog(session: &Rc<Session>, window: Rc<AppWindow>) {
     }
     wait_text(session, window, "恢复窗口草稿", 80, move |session, window| {
         let record = window.session_record();
-        expect!(session, record.tabs.iter().any(|t| t.document_id.as_deref() == Some("opened")), "恢复文档应接管原快照");
+        expect!(session, record.tabs.len() == 2 && record.tabs[0].path.is_some() && !record.tabs[0].dirty, "原标签应保持不变");
+        let copy = &record.tabs[1];
+        expect!(session, copy.document_id.as_deref() == Some("opened") && copy.path.is_none() && copy.dirty, "应恢复为未命名副本");
+        let backup = read_recovery(&dir, "opened").unwrap();
+        expect!(session, backup.path.is_none() && backup.save_format.is_some_and(|f| f.plain_text), "副本快照应保留 TXT 类型并解除路径关联");
         activate_command(&window, "closeCurrentTab");
         super::widgets::with_message_dialog(session, "是否保存此文档？", super::widgets::status_of(window.clone()), 30, move |session, dialog| {
             super::widgets::press_dialog_button(session, &dialog, "删除");
             wait_tabs(session, window, 1, 40, move |session, _| {
                 expect!(session, read_recovery(&dir, "opened").is_none(), "明确删除草稿后应清理原快照");
-                println!("[probe] 恢复窗口打开和全部丢弃通过");
+                expect!(session, std::fs::read(&context.first).unwrap() == before, "丢弃副本不能影响原件");
+                println!("[probe] 恢复窗口同路径保护、打开和全部丢弃通过");
                 session.finish(Ok(()));
             });
         });

@@ -304,8 +304,8 @@ fn refresh_availability(list: &RecoveryList, dialog: &gtk::Dialog) {
             .entries
             .borrow()
             .get(row)
-            .map(|entry| entry.path.is_some())
-            .unwrap_or(false),
+            .and_then(|entry| entry.path.as_deref())
+            .is_some_and(|path| !list.window.has_open_document(Path::new(path))),
         None => false,
     };
     for response in [
@@ -384,6 +384,10 @@ fn save_to_original(list: &RecoveryList, dialog: &gtk::Dialog, row: usize) -> bo
     let Some(path) = entry.path.as_deref().map(PathBuf::from) else {
         return false;
     };
+    if list.window.has_open_document(&path) {
+        refresh_availability(list, dialog);
+        return false;
+    }
     // 恢复是用户明确选择覆盖原文件:以磁盘当前内容为冲突基线。
     let current = match read_document(&path) {
         Ok(current) => current,
@@ -431,6 +435,10 @@ fn prompt_save_as(list: &Rc<RecoveryList>, dialog: &gtk::Dialog, row: usize) {
         };
         if !still_pending(&list, &entry) { return; }
         let Some(row) = list.entries.borrow().iter().position(|candidate| candidate == &entry) else { return };
+        if list.window.has_open_document(&path) {
+            present_alert(&dialog, &list.lang, &tr(&list.lang, "目标文件已打开，请另选保存位置"));
+            return;
+        }
         // 文件选择器已就覆盖做过确认:新文件用空基线,已有文件以其当前内容为基线。
         let expected = read_document(&path).unwrap_or_default();
         let original = entry.path.as_deref().filter(|_| entry.save_format.is_none())

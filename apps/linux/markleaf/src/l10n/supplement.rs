@@ -64,6 +64,8 @@ pub const ENTRIES: &[(&str, &str, &str, &str)] = &[
     ("已关闭工作区", "已關閉工作區", "Workspace closed", "ワークスペースを閉じました"),
     ("已导出图像", "已匯出影像", "Image exported", "画像を書き出しました"),
     ("已开启只读模式", "已開啟唯讀模式", "Read-only mode on", "読み取り専用モードをオン"),
+    ("目标文件已打开，请另选保存位置", "目標檔案已開啟，請另選儲存位置", "The destination file is open. Choose another location.", "保存先のファイルは開いています。別の保存先を選択してください。"),
+    ("原文件已打开，草稿已恢复为副本", "原始檔案已開啟，草稿已還原為副本", "The original file is open. The draft was restored as a copy.", "元のファイルが開いているため、下書きをコピーとして復元しました。"),
     ("已打开 %@", "已開啟 %@", "Opened %@", "%@ を開きました"),
     ("已插入 %d 张图片", "已插入 %d 張圖片", "Inserted %d images", "%d 枚の画像を挿入しました"),
     ("已显示状态栏", "已顯示狀態列", "Status bar shown", "ステータスバーを表示しました"),

@@ -1872,6 +1872,15 @@ impl AppWindow {
         owns(self) || self.windows.borrow().iter().any(|window| owns(window))
     }
 
+    /// 写入恢复内容或另存为前，检查所有窗口，包括软链接和硬链接。
+    pub(super) fn has_open_document(&self, path: &Path) -> bool {
+        let owns = |window: &Self| window.tab_states.borrow().iter().any(|state| {
+            state.document.borrow().path.as_deref()
+                .is_some_and(|other| crate::documents::conflict::same_file(other, path))
+        });
+        owns(self) || self.windows.borrow().iter().any(|window| owns(window))
+    }
+
     /// 恢复对话框槽位(ui::recovery_dialog 读写)。
     pub(crate) fn recovery_dialog_slot(
         &self,
@@ -2394,7 +2403,27 @@ impl AppWindow {
                 this.loading_recoveries.borrow_mut().remove(id);
             }
             if !this.can_accept_tabs() { return; }
-            let page = this.create_tab_inner(Some(path), snapshot, Some(recovered), "markdown", false, Some(restore));
+            // 读盘期间也可能打开了原件。保留正在编辑的标签，把第二份草稿独立出来。
+            let page = if this.has_open_document(&path) {
+                let mut restore = restore;
+                let format = restore.save_format.get_or_insert_with(|| {
+                    let detection = detect(&snapshot.bytes);
+                    crate::data::recovery::SaveFormat::capture(
+                        EncodingDecision::from_detection(&detection),
+                        &detect_newline(&detection.decoded),
+                        document_type_for(&path) == "plainText",
+                    )
+                });
+                restore.detached_plain_text = format.plain_text;
+                let page = this.create_tab_inner(None, DocumentSnapshot::default(), Some(recovered.clone()), "markdown", false, Some(restore));
+                if let Some(state) = this.tab_state_of(&page) {
+                    this.persist_dirty_snapshot(&state, recovered, 0);
+                    *state.status_after_load.borrow_mut() = Some(this.tr_text("原文件已打开，草稿已恢复为副本"));
+                }
+                page
+            } else {
+                this.create_tab_inner(Some(path), snapshot, Some(recovered), "markdown", false, Some(restore))
+            };
             this.tabs.borrow().set_selected_page(&page);
         });
     }
@@ -3202,6 +3231,14 @@ impl AppWindow {
             self.after_save_attempt(state, false);
             return;
         }
+        if destination.as_deref().is_some_and(|target| self.has_open_document(target)) {
+            if let Some(previous) = converting {
+                state.document.borrow_mut().encoding = previous;
+            }
+            self.set_status(&self.tr_text("目标文件已打开，请另选保存位置"));
+            self.after_save_attempt(state, false);
+            return;
+        }
         let bytes = encoding.encode(&normalized);
         let save_target = destination.clone().or(path);
         let result = match &save_target {
@@ -3621,6 +3658,11 @@ impl AppWindow {
             }
             if state.document.borrow().path.as_deref().is_some_and(|old| crate::documents::conflict::same_file(old, &path)) {
                 this.set_status(&this.tr_text("文件已在外部修改"));
+                this.after_save_attempt(&state, false);
+                return;
+            }
+            if this.has_open_document(&path) {
+                this.set_status(&this.tr_text("目标文件已打开，请另选保存位置"));
                 this.after_save_attempt(&state, false);
                 return;
             }
