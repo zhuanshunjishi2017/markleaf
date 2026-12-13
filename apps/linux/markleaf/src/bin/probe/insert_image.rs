@@ -345,6 +345,7 @@ fn change_image(session: &Rc<Session>, context: Rc<Context>) {
     select_image(session, context.webview.clone(), "./assets/one.png", move |session| {
         activate(&context.window, "changeImage");
         with_file_chooser(session, 40, move |session, dialog| {
+            expect!(session, !dialog.selects_multiple(), "更换图片应只允许单选");
             let file = context.four.clone();
             choose_file(session, &dialog, &file, move |session| {
                 wait_status(session, context.window.clone(), "图片已更换", 30, move |session| {
@@ -474,8 +475,39 @@ fn save_as(session: &Rc<Session>, context: Rc<Context>) {
                         let saved = context.out.join("saved.png");
                         // 写出的是原始字节:与选入的 four.png 逐字节一致。
                         expect!(session, std::fs::read(&saved).ok().as_deref() == Some(PNG_4X2), "另存为的文件应与原图一致:{}", saved.display());
-                        unsaved_document(session, context);
+                        insert_multiple(session, context);
                     });
+                });
+            });
+        });
+    });
+}
+
+/// 在空目录中准备两张图片，通过同一个 GTK 选择框插入。
+fn insert_multiple(session: &Rc<Session>, context: Rc<Context>) {
+    println!("[probe] 图片场景:多选插入");
+    let directory = context.out.join("batch");
+    write(&directory.join("a.png"), PNG_1X1);
+    write(&directory.join("b.png"), PNG_4X2);
+    activate(&context.window, "insertImage");
+    with_file_chooser(session, 40, move |session, dialog| {
+        expect!(session, dialog.selects_multiple(), "插入图片应允许多选");
+        dialog.set_current_folder(Some(&gio::File::for_path(directory))).expect("切到图片目录");
+        step(session, 600, move |session| {
+            let Some(model) = find_of_type(&dialog, gtk::ColumnView::static_type())
+                .and_then(|widget| widget.downcast::<gtk::ColumnView>().ok()).and_then(|view| view.model()) else {
+                session.fail("没有找到文件列表");
+                return;
+            };
+            model.select_all();
+            expect!(session, dialog.files().n_items() == 2, "应选中两张图片");
+            click_file_chooser_response(session, &dialog, gtk::ResponseType::Accept);
+            wait_file_chooser_closed(session, 20, move |session| {
+                wait_status(session, context.window.clone(), "已插入 2 张图片", 30, move |session| {
+                    wait_state(session, context.webview.clone(), "两张图片均已加载", |state| {
+                        size_of(state, "./assets/a.png") == Some(&serde_json::json!([1, 1]))
+                            && size_of(state, "./assets/b.png") == Some(&serde_json::json!([4, 2]))
+                    }, 30, move |session| unsaved_document(session, context));
                 });
             });
         });

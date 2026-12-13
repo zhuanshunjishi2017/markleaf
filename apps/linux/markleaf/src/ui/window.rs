@@ -6175,31 +6175,15 @@ impl AppWindow {
         self.set_status(&text);
     }
 
-    /// 粘贴从文件管理器复制的文件:其中的图片逐张插入,其余文件忽略;全部插完报插入的张数。
+    /// 粘贴从文件管理器复制的文件:其中的图片批量插入,其余文件忽略;全部插完报插入的张数。
     fn paste_copied_files(self: &Rc<Self>, state: &Rc<TabState>, paths: Vec<PathBuf>) {
         let images = pasted_images(paths);
         if images.is_empty() {
             self.set_status(&self.tr_text("未找到可插入的图片"));
             return;
         }
-        // (还没回包的张数,插入成功的张数,有没有失败的):最后一张回包时报张数。
-        let progress = Rc::new(std::cell::Cell::new((images.len(), 0usize, false)));
-        for source in images {
-            let progress = progress.clone();
-            self.insert_image_file(state, &source, false, false, move |this, success| {
-                let (remaining, inserted, failed) = progress.get();
-                let (inserted, failed) = (inserted + usize::from(success), failed || !success);
-                if remaining > 1 {
-                    progress.set((remaining - 1, inserted, failed));
-                    return;
-                }
-                if failed {
-                    this.set_status(&this.tr_text("未能插入图片"));
-                } else {
-                    this.set_status(&this.tr_fmt("已插入 %d 张图片", &[&inserted]));
-                }
-            });
-        }
+
+        self.insert_image_files(state, &images, false);
     }
 
     /// 粘贴剪贴板里的位图:存成 PNG(文件名 clipboard-日期-时间)放进文档目录的 assets/,
@@ -6270,9 +6254,7 @@ impl AppWindow {
         let classified = classify(paths);
         // 只读文档不插入图片(内核也会拒收),免得白拷一份到 assets。
         if !state.command_state.borrow().read_only() {
-            for image in classified.images {
-                self.insert_image_file(state, &image, false, true, |_, _| {});
-            }
+            self.insert_image_files(state, &classified.images, false);
         }
         for document in classified.documents {
             self.open_document_in_tab(&document);
@@ -6292,7 +6274,7 @@ impl AppWindow {
     }
 
     /// 插入本地图片(`change` 为假)或更换选中的图片:文件对话框选图,交给
-    /// [`Self::insert_image_file`] 导入(对齐两端)。
+    /// [`Self::insert_image_files`] 导入(对齐两端)。
     ///
     /// 文件对话框与对话框一样会抢走编辑器的键盘焦点,所以同样带着选区看护:不布防的话
     /// 内核收到 changeImage 时选区已经塌缩,找不到要更换的图片。命令作用于发起时的那个标签。
@@ -6303,63 +6285,77 @@ impl AppWindow {
         let this = self.clone();
         let guard = self.selection_guard();
         (guard.arm)();
-        dialog.open(Some(&self.window), None::<&gio::Cancellable>, move |result| {
+        let document_id = state.document.borrow().document_id.clone();
+        let insert = move |paths: Vec<PathBuf>| {
             guard.close(&this.window);
-            let Ok(file) = result else { return };
-            let Some(source) = file.path() else { return };
-            this.insert_image_file(&state, &source, change, true, |_, _| {});
-        });
+            if !this.tab_is_open(&state) || state.document.borrow().document_id != document_id
+                || state.document.borrow().read_only.read_only {
+                return;
+            }
+            this.insert_image_files(&state, &paths, change);
+        };
+        if change {
+            dialog.open(Some(&self.window), None::<&gio::Cancellable>, move |result| {
+                insert(result.ok().and_then(|file| file.path()).into_iter().collect());
+            });
+        } else {
+            dialog.open_multiple(Some(&self.window), None::<&gio::Cancellable>, move |result| {
+                let paths = result.map(|files| files.iter::<gio::File>().flatten()
+                    .filter_map(|file| file.path()).collect()).unwrap_or_default();
+                insert(paths);
+            });
+        }
     }
 
-    /// 插入一张本地图片:按「文件图片」设置拷到文档目录 assets/ 或引用原位置,再发 insertImage
-    /// (`change` 为真时发 changeImage,更换选中的图片)。拷贝失败或内核拒收时状态栏会说明。
-    ///
-    /// 命令作用于 `state` 这个标签。内核回包(或当场失败)之后调用 `on_done`,参数是是否插入成功;
-    /// `report` 为假时不逐张报成功(一次插入多张时由调用方报张数)。
-    fn insert_image_file(
-        self: &Rc<Self>,
-        state: &Rc<TabState>,
-        source: &Path,
-        change: bool,
-        report: bool,
-        on_done: impl FnOnce(Rc<AppWindow>, bool) + 'static,
-    ) {
+    // 多张图片必须在一次编辑事务里插入，否则节点选区会让后一张替换前一张。
+    fn insert_image_files(self: &Rc<Self>, state: &Rc<TabState>, sources: &[PathBuf], change: bool) {
+        if sources.is_empty() || state.document.borrow().read_only.read_only { return; }
         let document_path = state.document.borrow().path.clone();
         let (placement, options) = {
             let settings = self.settings.borrow();
             (settings.image_placement(), settings.image_path_options())
         };
-        let imported = match import_image(source, document_path.as_deref(), placement, options) {
-            Ok(imported) => imported,
-            Err(ImportError::UnsupportedFormat) => {
-                self.set_status(&self.tr_text("不支持此图片格式"));
-                on_done(self.clone(), false);
-                return;
-            }
-            Err(ImportError::Read(err)) | Err(ImportError::Copy(err)) => {
-                self.set_status(&self.tr_fmt("复制图片失败：%@", &[&err]));
-                on_done(self.clone(), false);
-                return;
-            }
-        };
-        let on_result = self.clone();
-        // 拷到 assets 而文档未保存:引用的是原位置,要说明(与 macOS 的收尾提示一致)。
-        let unsaved = imported.unsaved_fallback && !change;
-        let (command, text) = match change {
-            true => ("changeImage", imported.markdown.clone()),
-            false => ("insertImage", insert_image_text(&imported.markdown)),
-        };
-        self.send_command_with_result(state, command, &text, move |success| {
-            if !success {
-                on_result.set_status(&on_result.tr_text("未能插入图片"));
-            } else if report {
-                if unsaved {
-                    on_result.set_status(&on_result.tr_text("文档未保存，无法复制到 .assets 目录，图片将引用原位置"));
-                } else {
-                    on_result.set_status(&on_result.tr_text(if change { "图片已更换" } else { "图片已插入文档" }));
+        let mut paths = Vec::new();
+        let mut unsaved = false;
+        let mut error = None;
+        for source in sources {
+            match import_image(source, document_path.as_deref(), placement, options) {
+                Ok(image) => {
+                    unsaved |= image.unsaved_fallback;
+                    paths.push(image.markdown);
+                }
+                Err(ImportError::UnsupportedFormat) => error = Some(self.tr_text("不支持此图片格式")),
+                Err(ImportError::Read(err)) | Err(ImportError::Copy(err)) => {
+                    error = Some(self.tr_fmt("复制图片失败：%@", &[&err]));
                 }
             }
-            on_done(on_result.clone(), success);
+        }
+        let count = paths.len();
+        let (command, text) = match paths.as_slice() {
+            [] => {
+                if let Some(message) = error { self.set_status(&message); }
+                return;
+            }
+            [path] if change => ("changeImage", path.clone()),
+            [path] => ("insertImage", insert_image_text(path)),
+            _ => ("insertImages", serde_json::json!(paths).to_string()),
+        };
+        let this = self.clone();
+        self.send_command_with_result(state, command, &text, move |success| {
+            let status = if !success {
+                this.tr_text("未能插入图片")
+            } else if let Some(message) = error {
+                format!("{} · {message}", this.tr_fmt("已插入 %d 张图片", &[&count]))
+            } else if change {
+                this.tr_text("图片已更换")
+            } else if unsaved {
+                this.tr_text("文档未保存，无法复制到 .assets 目录，图片将引用原位置")
+            } else if count > 1 {
+                this.tr_fmt("已插入 %d 张图片", &[&count])
+            } else {
+                this.tr_text("图片已插入文档")
+            };
+            this.set_status(&status);
         });
     }
 
