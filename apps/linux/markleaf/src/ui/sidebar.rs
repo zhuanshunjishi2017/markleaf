@@ -9,7 +9,8 @@ use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 use gtk::prelude::*;
 use gtk::{Orientation, ScrolledWindow, SearchEntry, Stack};
 
-use crate::workspace::model::{scan_for_view, WorkspaceEntry, WorkspaceKind};
+use crate::data::settings::AppSettings;
+use crate::workspace::model::{scan_for_view, WorkspaceEntry, WorkspaceKind, WorkspaceSortOrder};
 use crate::workspace::search::{search_until_cancelled, SearchMode, SearchHit};
 
 /// 按界面语言查文案(缺键回退原文)。
@@ -85,7 +86,9 @@ pub struct Sidebar {
     cached_entries: RefCell<Vec<WorkspaceEntry>>,
     /// 视图模式:false = 树状(默认),true = 列表(卡片)。
     view_list_mode: std::cell::Cell<bool>,
-    /// 排序方向:true = 名称升序,false = 降序。
+    settings: Rc<RefCell<AppSettings>>,
+    list_order: std::cell::Cell<WorkspaceSortOrder>,
+    /// 树状视图独立保留名称排序。
     sort_ascending: std::cell::Cell<bool>,
     /// 右键命令回调(目标 + 动作 id + 上下文相对路径)。
     on_context_command: RefCell<ContextCommandHandler>,
@@ -108,7 +111,8 @@ use std::cell::RefCell;
 
 #[allow(deprecated)]
 impl Sidebar {
-    pub fn new(lang: &str) -> Rc<Self> {
+    pub fn new(lang: &str, settings: Rc<RefCell<AppSettings>>) -> Rc<Self> {
+        let prefs = settings.borrow();
         let stack = Stack::new();
 
         // ---- 工作区页:搜索框 + 树 ----
@@ -246,8 +250,10 @@ impl Sidebar {
             current_workspace_root: RefCell::new(None),
             search_debounce: RefCell::new(None),
             cached_entries: RefCell::new(Vec::new()),
-            view_list_mode: std::cell::Cell::new(false),
-            sort_ascending: std::cell::Cell::new(true),
+            view_list_mode: std::cell::Cell::new(prefs.workspace_list_mode),
+            sort_ascending: std::cell::Cell::new(!prefs.workspace_tree_descending),
+            list_order: std::cell::Cell::new(prefs.workspace_sort_order),
+            settings: settings.clone(),
             on_context_command: RefCell::new(Box::new(|_, _, _| {})),
             on_move_entry: RefCell::new(Box::new(|_, _| {})),
             on_import: RefCell::new(Box::new(|_, _| {})),
@@ -386,15 +392,20 @@ impl Sidebar {
                 if let Some(old) = old_popover {
                     old.popdown();
                 }
+                // TreeView 内部维护独立的 CSS 节点；直接挂 Popover 会触发 GTK 断言。
+                let parent = &this_for_menu.root;
+                let Some(point) = view.compute_point(parent, &graphene::Point::new(x as f32, y as f32)) else {
+                    return;
+                };
                 let popover = this_for_menu.build_context_menu(&target);
                 popover.set_has_arrow(false);
                 popover.set_pointing_to(Some(&gdk::Rectangle::new(
-                    x as i32,
-                    y as i32,
+                    point.x().round() as i32,
+                    point.y().round() as i32,
                     1,
                     1,
                 )));
-                popover.set_parent(&view);
+                popover.set_parent(parent);
                 *this_for_menu.active_workspace_popover.borrow_mut() = Some(popover.clone());
                 let this_for_closed = this_for_menu.clone();
                 popover.connect_closed(move |popover| {
@@ -539,6 +550,10 @@ impl Sidebar {
 
     /// 按排序方向翻转条目顺序(目录始终在前)。
     fn apply_sort(&self, entries: &mut [WorkspaceEntry]) {
+        if self.view_list_mode.get() {
+            self.list_order.get().sort_cards(entries);
+            return;
+        }
         let ascending = self.sort_ascending.get();
         entries.sort_by(|a, b| {
             let folder_a = a.kind == WorkspaceKind::Folder;
@@ -865,6 +880,16 @@ impl Sidebar {
                 shortcut: None,
             });
         };
+        let mut choices = Vec::new();
+        add_item(&mut choices, "树状视图", "switchTree");
+        add_item(&mut choices, "列表视图", "switchList");
+        choices.push(Entry::Separator);
+        add_item(&mut choices, "按名称升序", "sortAsc");
+        add_item(&mut choices, "按名称降序", "sortDesc");
+        if self.view_list_mode.get() {
+            add_item(&mut choices, "按修改时间升序", "oldestFirst");
+            add_item(&mut choices, "按修改时间降序", "newestFirst");
+        }
         let context_relative = match target {
             ContextTarget::Folder(path) | ContextTarget::File(path) => path.clone(),
             ContextTarget::Root => String::new(),
@@ -892,11 +917,7 @@ impl Sidebar {
                 add_item(&mut list, "新建纯文本文件", "newPlainText");
                 add_item(&mut list, "新建文件夹…", "newFolder");
                 list.push(Entry::Separator);
-                add_item(&mut list, "树状视图", "switchTree");
-                add_item(&mut list, "列表视图", "switchList");
-                list.push(Entry::Separator);
-                add_item(&mut list, "按名称升序", "sortAsc");
-                add_item(&mut list, "按名称降序", "sortDesc");
+                list.extend(choices.iter().cloned());
                 list.push(Entry::Separator);
                 add_item(&mut list, "刷新工作区", "refresh");
                 if self.current_workspace_root.borrow().is_some() {
@@ -904,31 +925,50 @@ impl Sidebar {
                 }
             }
         }
+        // 列表占满整个侧栏时没有空白处可点，文件和目录菜单也需提供切换入口。
+        if !matches!(target, ContextTarget::Root) {
+            list.push(Entry::Separator);
+            list.push(Entry::Submenu { label: tr(&lang, "工作区视图"), children: choices });
+        }
         let sidebar = self.clone();
         let target = target.clone();
-        super::context_menu::native_menu(&list, Rc::new(move |action| {
-            // 视图/排序类:sidebar 自消化。
+        let checked = if self.view_list_mode.get() {
+            ["switchList", match self.list_order.get() {
+                WorkspaceSortOrder::FileNameAscending => "sortAsc",
+                WorkspaceSortOrder::FileNameDescending => "sortDesc",
+                WorkspaceSortOrder::ModifiedTimeAscending => "oldestFirst",
+                WorkspaceSortOrder::ModifiedTimeDescending => "newestFirst",
+            }]
+        } else {
+            ["switchTree", if self.sort_ascending.get() { "sortAsc" } else { "sortDesc" }]
+        };
+        super::context_menu::native_menu_checked(&list, &checked, Rc::new(move |action| {
             match action {
-                "switchTree" => {
-                    sidebar.view_list_mode.set(false);
-                    sidebar.refresh_entries();
+                "switchTree" | "switchList" => {
+                    let list = action == "switchList";
+                    sidebar.view_list_mode.set(list);
+                    sidebar.settings.borrow_mut().workspace_list_mode = list;
                 }
-                "switchList" => {
-                    sidebar.view_list_mode.set(true);
-                    sidebar.refresh_entries();
+                "sortAsc" | "sortDesc" if !sidebar.view_list_mode.get() => {
+                    sidebar.sort_ascending.set(action == "sortAsc");
+                    sidebar.settings.borrow_mut().workspace_tree_descending = action == "sortDesc";
                 }
-                "sortAsc" => {
-                    sidebar.sort_ascending.set(true);
-                    sidebar.refresh_entries();
-                }
-                "sortDesc" => {
-                    sidebar.sort_ascending.set(false);
-                    sidebar.refresh_entries();
+                "sortAsc" | "sortDesc" | "oldestFirst" | "newestFirst" => {
+                    let order = match action {
+                        "sortAsc" => WorkspaceSortOrder::FileNameAscending,
+                        "sortDesc" => WorkspaceSortOrder::FileNameDescending,
+                        "oldestFirst" => WorkspaceSortOrder::ModifiedTimeAscending,
+                        _ => WorkspaceSortOrder::ModifiedTimeDescending,
+                    };
+                    sidebar.list_order.set(order);
+                    sidebar.settings.borrow_mut().workspace_sort_order = order;
                 }
                 _ => {
                     (sidebar.on_context_command.borrow())(&target, action, &context_relative);
+                    return;
                 }
             }
+            sidebar.refresh_entries();
         }))
     }
 

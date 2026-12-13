@@ -346,8 +346,16 @@ pub(crate) fn set_shortcuts(entries: &mut [Entry], accel: &dyn Fn(&str) -> Optio
 
 /// 和主菜单使用相同的 GTK 分组、快捷键和级联子菜单。动作只在当前浮层有效。
 pub(crate) fn native_menu(entries: &[Entry], on_command: std::rc::Rc<dyn Fn(&str)>) -> gtk::Popover {
+    native_menu_checked(entries, &[], on_command)
+}
+
+pub(crate) fn native_menu_checked(
+    entries: &[Entry],
+    checked: &[&str],
+    on_command: std::rc::Rc<dyn Fn(&str)>,
+) -> gtk::Popover {
     let actions = gio::SimpleActionGroup::new();
-    let model = menu_model(entries, &actions, &on_command, &mut 0);
+    let model = menu_model(entries, &actions, &on_command, checked, &mut 0);
     let menu = gtk::PopoverMenu::from_model_full(&model, gtk::PopoverMenuFlags::NESTED);
     menu.insert_action_group("popup", Some(&actions));
     menu.upcast()
@@ -357,6 +365,7 @@ fn menu_model(
     entries: &[Entry],
     actions: &gio::SimpleActionGroup,
     on_command: &std::rc::Rc<dyn Fn(&str)>,
+    checked: &[&str],
     next: &mut usize,
 ) -> gio::Menu {
     let model = gio::Menu::new();
@@ -372,7 +381,11 @@ fn menu_model(
             Entry::Item { label, command, enabled, shortcut } => {
                 let name = format!("item{next}");
                 *next += 1;
-                let action = gio::SimpleAction::new(&name, None);
+                let action = if checked.contains(&command.as_str()) {
+                    gio::SimpleAction::new_stateful(&name, None, &true.to_variant())
+                } else {
+                    gio::SimpleAction::new(&name, None)
+                };
                 action.set_enabled(*enabled);
                 let command = command.clone();
                 let dispatch = on_command.clone();
@@ -385,7 +398,7 @@ fn menu_model(
                 section.append_item(&item);
             }
             Entry::Submenu { label, children } => {
-                section.append_submenu(Some(&label.replace('_', "__")), &menu_model(children, actions, on_command, next));
+                section.append_submenu(Some(&label.replace('_', "__")), &menu_model(children, actions, on_command, checked, next));
             }
         }
     }

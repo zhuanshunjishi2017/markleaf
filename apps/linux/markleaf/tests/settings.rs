@@ -143,3 +143,19 @@ fn missing_keys_fall_back_per_field() {
     assert_eq!(settings.markdown_style, "typewriter");
     assert_eq!(settings.zoom_percent, 100, "缺键回默认");
 }
+
+#[test]
+fn workspace_view_and_sort_survive_restart() {
+    use markleaf::workspace::model::WorkspaceSortOrder;
+    let path = temp_path("workspace-view");
+    let mut prefs = load_settings(&path);
+    assert!(!prefs.workspace_list_mode);
+    assert_eq!(prefs.workspace_sort_order, WorkspaceSortOrder::ModifiedTimeDescending);
+    prefs.workspace_list_mode = true;
+    prefs.workspace_sort_order = WorkspaceSortOrder::FileNameDescending;
+    prefs.workspace_tree_descending = true;
+    save_settings(&path, &prefs).unwrap();
+    let loaded = load_settings(&path);
+    assert!(loaded.workspace_list_mode && loaded.workspace_tree_descending);
+    assert_eq!(loaded.workspace_sort_order, WorkspaceSortOrder::FileNameDescending);
+}

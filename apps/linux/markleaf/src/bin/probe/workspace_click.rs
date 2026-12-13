@@ -48,6 +48,31 @@ async fn click(pointer: &Pointer, view: &gtk::TreeView, path: &str) {
     pause(300).await;
 }
 
+async fn choose(pointer: &Pointer, sidebar: &Sidebar, label: &str) -> bool {
+    let view = tree(sidebar);
+    let (x, y) = root_point(pointer, view.upcast_ref(), 75.0, 215.0).unwrap();
+    pointer.move_to(x, y);
+    pause(80).await;
+    pointer.secondary_button(true);
+    pause(80).await;
+    pointer.secondary_button(false);
+    pause(350).await;
+    let Some(item) = find_all_of_type(&sidebar.root, gtk::Label::static_type())
+        .into_iter()
+        .find(|w| w.is_mapped() && w.downcast_ref::<gtk::Label>().unwrap().text() == label)
+    else {
+        return false;
+    };
+    let (x, y) = super::x11::root_center(pointer, &item).unwrap();
+    pointer.move_to(x, y);
+    pause(120).await;
+    pointer.main_button(true);
+    pause(80).await;
+    pointer.main_button(false);
+    pause(400).await;
+    true
+}
+
 pub fn run(session: &Rc<Session>) {
     adw::init().unwrap();
     let session = session.clone();
@@ -60,7 +85,10 @@ pub fn run(session: &Rc<Session>) {
         std::fs::create_dir_all(&other).unwrap();
         std::fs::write(first.join("child").join(name), "one").unwrap();
         std::fs::write(other.join(name), "two").unwrap();
-        let sidebar = Sidebar::new("zh-Hans");
+        let settings = Rc::new(RefCell::new(
+            markleaf::data::settings::AppSettings::default(),
+        ));
+        let sidebar = Sidebar::new("zh-Hans", settings.clone());
         let opened = Rc::new(RefCell::new(Vec::new()));
         let log = opened.clone();
         sidebar.set_open_handler(move |path| log.borrow_mut().push(path.clone()));
@@ -163,6 +191,30 @@ pub fn run(session: &Rc<Session>) {
             ]
         {
             return session.fail(format!("unexpected opens: {:?}", opened.borrow()));
+        }
+        search.set_text("");
+        pause(500).await;
+        std::fs::write(other.join("Z.md"), "newer").unwrap();
+        std::fs::File::open(other.join(name))
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(10))
+            .unwrap();
+        sidebar.set_workspace_root(Some(other.clone()));
+        let first_path = || {
+            let model = view.model().unwrap();
+            model.get::<String>(&model.iter_first().unwrap(), 1)
+        };
+        if !choose(&pointer, &sidebar, "列表视图").await
+            || !settings.borrow().workspace_list_mode
+            || first_path() != "Z.md"
+        {
+            return session.fail("list view should start with the newest document");
+        }
+        if !choose(&pointer, &sidebar, "按修改时间升序").await || first_path() != name {
+            return session.fail("oldest document should be first");
+        }
+        if !choose(&pointer, &sidebar, "树状视图").await || settings.borrow().workspace_list_mode {
+            return session.fail("could not restore tree view");
         }
         window.close();
         session.finish(Ok(()));

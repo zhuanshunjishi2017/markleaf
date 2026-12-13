@@ -86,3 +86,24 @@ fn workspace_does_not_read_special_files_or_follow_links() {
     assert!(search_workspace(root.path(), ".", SearchMode::Name).is_empty());
     assert!(search_workspace(root.path(), "needle", SearchMode::Content).is_empty());
 }
+
+#[test]
+fn list_order_uses_the_file_name_across_directories_and_breaks_ties_stably() {
+    use markleaf::workspace::model::WorkspaceSortOrder::*;
+    let entries = [("a/Z.md", 12), ("b/a.md", 13), ("c/a.md", 11)].map(|(name, modified)| WorkspaceEntry {
+        relative: name.into(),
+        kind: WorkspaceKind::Markdown,
+        modified,
+        preview: String::new(),
+    });
+    for (order, expected) in [
+        (FileNameAscending, [13, 11, 12]),
+        (FileNameDescending, [12, 13, 11]),
+        (ModifiedTimeAscending, [11, 12, 13]),
+        (ModifiedTimeDescending, [13, 12, 11]),
+    ] {
+        let mut sorted = entries.clone();
+        order.sort_cards(&mut sorted);
+        assert_eq!(sorted.map(|e| e.modified), expected);
+    }
+}

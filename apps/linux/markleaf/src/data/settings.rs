@@ -133,6 +133,9 @@ pub struct AppSettings {
     pub status_bar: StatusBarSettings,
     /// 侧栏宽度(px;Paned 分隔条可拖拽调整)。
     pub sidebar_width: i32,
+    pub workspace_list_mode: bool,
+    pub workspace_sort_order: crate::workspace::model::WorkspaceSortOrder,
+    pub workspace_tree_descending: bool,
     /// 导出窗口的上次选项(对齐 macOS exportSettings)。
     pub export: crate::export::settings::ExportSettings,
     /// 插入本地图片时的落点:`"copyToAssets"`(拷到文档目录 assets/)或
@@ -333,6 +336,9 @@ impl Default for AppSettings {
             recent_folders: Vec::new(),
             status_bar: StatusBarSettings::all_on(),
             sidebar_width: 280,
+            workspace_list_mode: false,
+            workspace_sort_order: Default::default(),
+            workspace_tree_descending: false,
             export: Default::default(),
             file_image_handling: "copyToAssets".into(),
             use_relative_paths: true,

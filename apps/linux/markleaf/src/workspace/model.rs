@@ -23,6 +23,28 @@ pub struct WorkspaceEntry {
     pub preview: String,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WorkspaceSortOrder {
+    FileNameAscending,
+    FileNameDescending,
+    ModifiedTimeAscending,
+    #[default]
+    ModifiedTimeDescending,
+}
+
+impl WorkspaceSortOrder {
+    pub fn sort_cards(self, entries: &mut [WorkspaceEntry]) {
+        // 列表跨目录，按文件名排序；同名、同一秒修改时以相对路径稳定区分。
+        match self {
+            Self::FileNameAscending => entries.sort_by_cached_key(|e| e.display_name().to_lowercase()),
+            Self::FileNameDescending => entries.sort_by_cached_key(|e| std::cmp::Reverse(e.display_name().to_lowercase())),
+            Self::ModifiedTimeAscending => entries.sort_by_key(|e| e.modified),
+            Self::ModifiedTimeDescending => entries.sort_by_key(|e| std::cmp::Reverse(e.modified)),
+        }
+    }
+}
+
 impl WorkspaceEntry {
     pub fn display_name(&self) -> &str {
         self.relative.rsplit('/').next().unwrap_or(&self.relative)

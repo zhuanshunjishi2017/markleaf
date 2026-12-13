@@ -975,7 +975,7 @@ impl AppWindow {
         header.pack_start(&source_button);
         header.pack_end(&menu_button);
 
-        let sidebar = super::sidebar::Sidebar::new(&lang);
+        let sidebar = super::sidebar::Sidebar::new(&lang, settings.clone());
         let tab_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
         tab_box.append(&tab_bar);
         tab_box.append(&tab_view);
