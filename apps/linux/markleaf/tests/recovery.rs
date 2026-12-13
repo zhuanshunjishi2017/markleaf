@@ -161,3 +161,19 @@ fn recovered_files_preserve_encoding_bom_and_newlines_or_refuse_lossy_output() {
     assert_eq!(draft.encoded_bytes(None).unwrap(), [0xd6, 0xd0, 13, 10]);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn legacy_snapshot_is_readable_and_does_not_resurface_after_discard() {
+    use markleaf::data::recovery::{read_recovery, discard_recovery};
+    let dir = temp_dir("legacy");
+    std::fs::write(dir.join("draft_1.md"), "旧内容").unwrap();
+    std::fs::write(dir.join("draft_1.meta"), r#"{"revision":"7"}"#).unwrap();
+    assert_eq!(read_recovery(&dir, "draft_1").unwrap().markdown, "旧内容");
+    save_recovery(&dir, &sample_entry("draft_1")).unwrap();
+    discard_recovery(&dir, "../draft_1");
+    assert_eq!(read_recovery(&dir, "draft_1").unwrap().markdown, "x");
+    discard_recovery(&dir, "draft_1");
+    assert!(list_recovery(&dir).is_empty());
+    assert!(!dir.join("draft_1.meta").exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}

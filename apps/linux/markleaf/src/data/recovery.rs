@@ -89,11 +89,15 @@ impl RecoveryEntry {
     }
 }
 
+fn valid_id(id: &str) -> bool {
+    !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+}
+
 fn entry_path(dir: &Path, document_id: &str) -> PathBuf {
     // documentId 来自 UUID(字母数字连字符),无路径风险;防御性过滤分隔符。
     let safe: String = document_id
         .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
         .collect();
     dir.join(format!("{safe}.recovery.json"))
 }
@@ -101,6 +105,9 @@ fn entry_path(dir: &Path, document_id: &str) -> PathBuf {
 /// 原子保存:temp + rename,并发同 id 最终一致。
 /// temp 名按调用唯一(固定名会让并发方的 rename 撞 NotFound)。
 pub fn save_recovery(dir: &Path, entry: &RecoveryEntry) -> std::io::Result<()> {
+    if !valid_id(&entry.document_id) {
+        return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
+    }
     fs::create_dir_all(dir)?;
     let json = serde_json::to_string_pretty(entry).expect("RecoveryEntry 序列化");
     let target = entry_path(dir, &entry.document_id);
@@ -132,7 +139,9 @@ pub fn list_recovery(dir: &Path) -> Vec<RecoveryEntry> {
         }
         if let Ok(text) = fs::read_to_string(&path) {
             if let Ok(entry) = serde_json::from_str::<RecoveryEntry>(&text) {
-                entries.push(entry);
+                if valid_id(&entry.document_id) && path == entry_path(dir, &entry.document_id) {
+                    entries.push(entry);
+                }
             }
         }
     }
@@ -150,7 +159,7 @@ pub fn list_recovery(dir: &Path) -> Vec<RecoveryEntry> {
         let Some(document_id) = name.strip_suffix(".md") else {
             continue;
         };
-        if document_id.starts_with('.') {
+        if !valid_id(document_id) {
             continue;
         }
         if entries.iter().any(|entry| entry.document_id == document_id) {
@@ -188,13 +197,21 @@ pub fn list_recovery(dir: &Path) -> Vec<RecoveryEntry> {
 /// `document_id` 来自会话清单,那是用户可改的文本——只按 entry_path 的规则拼文件名
 /// (只留字母数字与连字符),带不进路径分隔符。
 pub fn read_recovery(dir: &Path, document_id: &str) -> Option<RecoveryEntry> {
-    let text = fs::read_to_string(entry_path(dir, document_id)).ok()?;
-    serde_json::from_str(&text).ok()
+    if !valid_id(document_id) { return None; }
+    let path = entry_path(dir, document_id);
+    if !path.exists() && dir.join(format!("{document_id}.md")).is_file() {
+        return list_recovery(dir).into_iter().find(|entry| entry.document_id == document_id);
+    }
+    let entry: RecoveryEntry = serde_json::from_str(&fs::read_to_string(path).ok()?).ok()?;
+    (entry.document_id == document_id).then_some(entry)
 }
 
 pub fn discard_recovery(dir: &Path, document_id: &str) {
-    let target = entry_path(dir, document_id);
-    let _ = fs::remove_file(target);
+    if !valid_id(document_id) { return; }
+    // 先移除旧格式，避免新快照删除后旧副本再次出现在恢复列表里。
+    let _ = fs::remove_file(dir.join(format!("{document_id}.md")));
+    let _ = fs::remove_file(dir.join(format!("{document_id}.meta")));
+    let _ = fs::remove_file(entry_path(dir, document_id));
 }
 
 /// 全部丢弃(对齐 macOS RecoveryService.discardAll / Windows RecoveryChoice.Discard)。

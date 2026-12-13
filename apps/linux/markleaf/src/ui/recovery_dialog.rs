@@ -10,7 +10,7 @@ use adw::prelude::*;
 use gtk::gio;
 use gtk::glib;
 
-use crate::data::recovery::{RecoveryEntry, discard_all, discard_recovery};
+use crate::data::recovery::{RecoveryEntry, discard_recovery};
 use crate::documents::store::{read_document, write_document};
 use crate::ui::window::AppWindow;
 
@@ -210,8 +210,7 @@ pub fn show(window: &Rc<AppWindow>, entries: Vec<RecoveryEntry>) {
             let Some(row) = path.indices().first().map(|index| *index as usize) else {
                 return;
             };
-            open_entry(&list, row);
-            remove_entry(&list, &dialog, row);
+            open_entry(&list, &dialog, row);
         });
     }
     {
@@ -221,8 +220,7 @@ pub fn show(window: &Rc<AppWindow>, entries: Vec<RecoveryEntry>) {
             match response {
                 gtk::ResponseType::Ok => {
                     if let Some(row) = row {
-                        open_entry(&list, row);
-                        remove_entry(&list, dialog, row);
+                        open_entry(&list, dialog, row);
                     }
                 }
                 gtk::ResponseType::Accept => {
@@ -243,7 +241,12 @@ pub fn show(window: &Rc<AppWindow>, entries: Vec<RecoveryEntry>) {
                     }
                 }
                 gtk::ResponseType::Yes => {
-                    discard_all(&crate::app::recovery_dir());
+                    // 仅处理本次展示的记录，不能删除其他窗口或后来产生的快照。
+                    for entry in list.entries.borrow().iter() {
+                        if still_pending(&list, entry) {
+                            discard_recovery(&crate::app::recovery_dir(), &entry.document_id);
+                        }
+                    }
                     dialog.close();
                 }
                 _ => dialog.close(),
@@ -319,25 +322,36 @@ fn refresh_availability(list: &RecoveryList, dialog: &gtk::Dialog) {
     }
 }
 
-/// 「打开」:以恢复内容打开文档(置脏),快照随即删除
-/// (打开的文档再次变脏时会写出新快照)。
-fn open_entry(list: &RecoveryList, row: usize) {
-    let Some(entry) = list.entries.borrow().get(row).cloned() else {
-        return;
-    };
-    let RecoveryEntry { path, markdown, save_format, .. } = entry;
-    list.window
-        .open_recovery_buffer(path.as_deref().map(Path::new), markdown, save_format);
+// 对话框可能在多个窗口同时打开。其他窗口已经接管或改写的快照不可再处理。
+fn still_pending(list: &RecoveryList, entry: &RecoveryEntry) -> bool {
+    !list.window.recovery_in_use(&entry.document_id)
+        && crate::data::recovery::read_recovery(&crate::app::recovery_dir(), &entry.document_id).as_ref() == Some(entry)
+}
+
+/// 打开只移除列表行。磁盘快照由恢复后的标签接管，保存或明确丢弃时再删除。
+fn open_entry(list: &RecoveryList, dialog: &gtk::Dialog, row: usize) {
+    let Some(entry) = list.entries.borrow().get(row).cloned() else { return };
+    if !still_pending(list, &entry) || list.window.open_recovery_buffer(
+        entry.path.as_deref().map(Path::new), entry.markdown, entry.save_format, Some(entry.document_id),
+    ) {
+        remove_row(list, dialog, row);
+    }
 }
 
 /// 处理完一条:删除快照并移出列表;还有剩余则选中相邻行,否则关闭对话框
 /// (对齐 macOS completeProcessing)。
 fn remove_entry(list: &RecoveryList, dialog: &gtk::Dialog, row: usize) {
-    let mut entries = list.entries.borrow_mut();
-    if row < entries.len() {
-        discard_recovery(&crate::app::recovery_dir(), &entries.remove(row).document_id);
+    if let Some(entry) = list.entries.borrow().get(row) {
+        if still_pending(list, entry) {
+            discard_recovery(&crate::app::recovery_dir(), &entry.document_id);
+        }
     }
-    drop(entries);
+    remove_row(list, dialog, row);
+}
+
+fn remove_row(list: &RecoveryList, dialog: &gtk::Dialog, row: usize) {
+    if row >= list.entries.borrow().len() { return; }
+    list.entries.borrow_mut().remove(row);
     if let Some(iter) = list.store.iter_nth_child(None, row as i32) {
         list.store.remove(&iter);
     }
@@ -366,6 +380,7 @@ fn save_to_original(list: &RecoveryList, dialog: &gtk::Dialog, row: usize) -> bo
     let Some(entry) = list.entries.borrow().get(row).cloned() else {
         return false;
     };
+    if !still_pending(list, &entry) { return true; }
     let Some(path) = entry.path.as_deref().map(PathBuf::from) else {
         return false;
     };
@@ -414,6 +429,8 @@ fn prompt_save_as(list: &Rc<RecoveryList>, dialog: &gtk::Dialog, row: usize) {
         let Some(dialog) = weak_dialog.upgrade() else {
             return;
         };
+        if !still_pending(&list, &entry) { return; }
+        let Some(row) = list.entries.borrow().iter().position(|candidate| candidate == &entry) else { return };
         // 文件选择器已就覆盖做过确认:新文件用空基线,已有文件以其当前内容为基线。
         let expected = read_document(&path).unwrap_or_default();
         let original = entry.path.as_deref().filter(|_| entry.save_format.is_none())

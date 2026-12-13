@@ -2,7 +2,7 @@
 //   干净的文档:重启之后内容原样回来,照旧是干净的;
 //   有未保存修改的文档:修改原样回来,照旧是未保存的状态;
 //   只读、源码模式、缩放、标签的位置都留着;阅读位置回到顶部;
-//   重启完成之后,重启前那份恢复快照被清掉,文档还脏的话再写一份新的;
+//   重启前后的恢复快照始终使用同一标识，不留备份空档;
 //   空窗口里「重启编辑器」置灰。
 // 页面确实重新载入过,每一步都用页面里的一个随机数核对(每次加载重新生成)。
 use std::cell::RefCell;
@@ -249,9 +249,7 @@ fn reading_position(session: &Rc<Session>, context: Rc<Context>) {
     println!("[probe] 重启编辑器:阅读位置");
     let window = context.window.clone();
     activate_command(&window, "sourceMode");
-    // 上一步刚重启过:重启会取消排到一半的恢复快照(防抖 3 秒),回放之后重新排。
-    // 先等够一个防抖周期,「此刻有一份恢复快照」的前提才成立——重启之后第一次写
-    // 恢复快照就发生在这几秒里。
+    // 等一轮防抖，确认重启后的常规快照没有新增副本。
     step(session, 4500, move |session| {
         let scroll = "(() => { const s = document.scrollingElement; s.scrollTop = 600; return s.scrollTop; })()";
         read(session, context.clone(), scroll, move |session, scrolled| {
@@ -275,20 +273,14 @@ fn reading_position(session: &Rc<Session>, context: Rc<Context>) {
     });
 }
 
-/// 4. 恢复快照跟着换到新的 documentId 上。重启前那份以旧的 id 命名,重启完成时清掉;
-///    文档还是脏的,防抖(3 秒)之后按新的 id 再写一份。所以等够一个防抖周期之后:
-///    恰好一份,而且不是重启前那一份。
+/// 4. 恢复文件归属于标签，重启期间不出现备份空档，后续快照仍写回同一文件。
 fn recovery_snapshot(session: &Rc<Session>, context: Rc<Context>, before: Vec<String>) {
     println!("[probe] 重启编辑器:恢复快照");
-    // 重启刚完成、防抖还没到:旧的那份已经清掉,新的还没写。这一刻目录是空的——
-    // 载入完成之前它才在(那是这段时间里这份内容唯一的备份)。
-    let right_after = recovery_files();
-    println!("[probe] 重启刚完成时恢复目录里的文件:{right_after:?}(重启前是 {before:?})");
+    expect!(session, recovery_files() == before, "重启完成时应仍有原快照:{before:?}");
     step(session, 4500, move |session| {
         let after = recovery_files();
         println!("[probe] 又过了 4.5 秒:{after:?}");
-        expect!(session, after.len() == 1, "文档未保存,重启之后应按新的 id 再写一份恢复快照:{after:?}(重启前是 {before:?})");
-        expect!(session, !(after == before), "恢复快照应换成新的 id,不该还是重启前那一份:{after:?}");
+        expect!(session, after == before, "重启后的恢复快照应沿用原 id:{after:?}(重启前是 {before:?})");
         // 再过一阵:还是这一份,不会越写越多。
         let ids = after;
         step(session, 4000, move |session| {

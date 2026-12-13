@@ -353,9 +353,8 @@ struct TabState {
     /// 重启编辑器在等内核的快照回包时的看门狗(回包到了或超时了就撤掉)。
     restart_watchdog: RefCell<Option<glib::SourceId>>,
     formatting: std::cell::Cell<bool>,
-    /// 重启的回放已经发出、还在等 documentLoaded:载入完成后做收尾(清掉重启前那份
-    /// 恢复快照)。里面记的是重启前的 documentId——重载后页面会换一个新的。
-    restarting: std::cell::Cell<Option<String>>,
+    /// 恢复文件跟随标签，不随 WebView 的 ready 握手或重启而换名。
+    recovery_id: String,
     /// 接下来这次载入完成要报的状态(重新加载、切换编码):载入完成的回报是异步的,
     /// 不留话给它,这里设的状态栏会被那句「已加载」盖掉。None 表示照常报「已加载」。
     status_after_load: std::cell::RefCell<Option<String>>,
@@ -468,6 +467,7 @@ pub struct AppWindow {
     menu_bar_hover_guard: RefCell<Option<SelectionGuard>>,
     /// 标签状态按 TabPage 指针索引。
     tab_states: RefCell<Vec<Rc<TabState>>>,
+    loading_recoveries: RefCell<std::collections::HashSet<String>>,
     restore_waiters: RefCell<Option<Vec<futures_channel::oneshot::Sender<()>>>>,
     pending_opens: RefCell<VecDeque<PendingOpen>>,
     opening: std::cell::Cell<bool>,
@@ -1053,6 +1053,7 @@ impl AppWindow {
             menu_bar_guard: RefCell::new(None),
             menu_bar_hover_guard: RefCell::new(None),
             tab_states: RefCell::new(Vec::new()),
+            loading_recoveries: RefCell::default(),
             restore_waiters: RefCell::new(None),
             pending_opens: RefCell::new(VecDeque::new()),
             opening: std::cell::Cell::new(false),
@@ -1507,39 +1508,31 @@ impl AppWindow {
 
     /// 放弃一个标签的未保存修改:不再当作未保存,清掉它的恢复快照。
     fn discard_unsaved(self: &Rc<Self>, state: &Rc<TabState>) {
-        let document_id = {
-            let mut document = state.document.borrow_mut();
-            document.dirty = false;
-            document.pending_save = false;
-            document.save_as_path = None;
-            document.document_id.clone()
-        };
-        let (_config, state_dir) = crate::app::storage_dirs();
-        discard_recovery(&state_dir.join("recovery"), &document_id);
+        self.discard_tab(state);
         self.update_tab_title(state);
     }
 
-    /// 关窗等的快照到了一个:落盘(与恢复快照同一个文件),到齐就关。
-    fn note_close_snapshot(self: &Rc<Self>, state: &Rc<TabState>, markdown: &str, revision: i64) {
-        // 与恢复快照同一个文件:会话恢复按 documentId 找的就是它。文档已经不脏了
-        // (这段等待里保存过)就不写,免得给已保存的文档留下一份「未保存」的旧内容。
-        let (path, display_name, document_id, dirty) = {
-            let document = state.document.borrow();
-            (document.path.clone(), self.tab_display_name(&document), document.document_id.clone(), document.dirty)
+    fn persist_dirty_snapshot(&self, state: &TabState, markdown: String, revision: i64) {
+        let document = state.document.borrow();
+        // 已保存文档可能收到迟到的回包，此时不能重新生成未保存快照。
+        if !document.dirty { return; }
+        let entry = RecoveryEntry {
+            save_format: Some(document.save_format()),
+            document_id: state.recovery_id.clone(),
+            path: document.path.as_ref().map(|p| p.to_string_lossy().into_owned()),
+            markdown,
+            revision: revision.to_string(),
+            saved_at: glib::DateTime::now_utc().map(|d| d.to_unix()).unwrap_or(0),
+            display_name: Some(self.tab_display_name(&document)),
         };
-        if dirty {
-            let (_config, state_dir) = crate::app::storage_dirs();
-            let entry = RecoveryEntry {
-                save_format: Some(state.document.borrow().save_format()),
-                document_id,
-                path: path.map(|p| p.to_string_lossy().into_owned()),
-                markdown: markdown.to_string(),
-                revision: revision.to_string(),
-                saved_at: glib::DateTime::now_utc().map(|d| d.to_unix()).unwrap_or(0),
-                display_name: Some(display_name),
-            };
-            let _ = save_recovery(&state_dir.join("recovery"), &entry);
+        if let Err(error) = save_recovery(&crate::app::recovery_dir(), &entry) {
+            log::warn!("无法写入恢复快照: {error}");
         }
+    }
+
+    /// 关窗等的快照到了一个:落盘(与恢复快照同一个文件),到齐就关。
+    fn note_close_snapshot(self: &Rc<Self>, state: &Rc<TabState>, markdown: String, revision: i64) {
+        self.persist_dirty_snapshot(state, markdown, revision);
         // 仍可能在等别的标签的回包;到齐了就关。
         let left = self.close_snapshots.get().saturating_sub(1);
         self.close_snapshots.set(left);
@@ -1605,11 +1598,14 @@ impl AppWindow {
         if records.is_empty() {
             return;
         }
+        let ids = Rc::new(records.iter().filter_map(|tab| tab.document_id.clone()).collect::<Vec<_>>());
+        self.loading_recoveries.borrow_mut().extend(ids.iter().cloned());
         self.restore_waiters.replace(Some(Vec::new()));
         let active = session.active_tab;
         let pending: Rc<RefCell<Vec<Option<LoadedTab>>>> = Rc::new(RefCell::new(vec![None; records.len()]));
         let remaining = Rc::new(std::cell::Cell::new(records.len()));
         for (index, record) in records.into_iter().enumerate() {
+            let ids = ids.clone();
             let this = self.clone();
             let pending = pending.clone();
             let remaining_cell = remaining.clone();
@@ -1619,6 +1615,9 @@ impl AppWindow {
                 // 全部读回来(或确认读不到)才建标签:按清单里的顺序,读得快慢不影响。
                 if remaining_cell.get() == 1 {
                     let loaded = std::mem::take(&mut *pending.borrow_mut());
+                    for tab in ids.iter() {
+                        this.loading_recoveries.borrow_mut().remove(tab);
+                    }
                     if this.can_accept_tabs() {
                         this.create_restored_tabs(loaded, active);
                     }
@@ -1862,6 +1861,17 @@ impl AppWindow {
         }
     }
 
+    /// 恢复列表不应列出或清理任一窗口正在使用的备份，包括读盘中的标签。
+    pub(crate) fn recovery_in_use(&self, id: &str) -> bool {
+        let owns = |window: &Self| {
+            window.loading_recoveries.borrow().contains(id)
+                || window.tab_states.borrow().iter().any(|state| {
+                    state.recovery_id == id
+                })
+        };
+        owns(self) || self.windows.borrow().iter().any(|window| owns(window))
+    }
+
     /// 恢复对话框槽位(ui::recovery_dialog 读写)。
     pub(crate) fn recovery_dialog_slot(
         &self,
@@ -1983,7 +1993,7 @@ impl AppWindow {
                     detached_file_extension: (document.path.is_none() && document.document_type == "plainText").then(|| "txt".into()),
                     dirty: document.dirty,
                     // 脏文档的正文在恢复快照里,按这个 id 找。干净的文档从磁盘重读。
-                    document_id: document.dirty.then(|| document.document_id.clone()),
+                    document_id: document.dirty.then(|| state.recovery_id.clone()),
                     source_mode: state.source_mode.get(),
                     read_only: document.read_only.read_only,
                     read_only_locked: document.read_only.locked,
@@ -2327,13 +2337,18 @@ impl AppWindow {
 
     /// 以恢复内容打开:文件存在则以恢复 markdown 载入并置脏(保留快照至下次保存)。
     pub fn open_document_recovered(self: &Rc<Self>, path: Option<&Path>, markdown: String) {
-        self.open_recovery_buffer(path, markdown, None);
+        self.open_recovery_buffer(path, markdown, None, None);
     }
 
     pub(super) fn open_recovery_buffer(
         self: &Rc<Self>, path: Option<&Path>, markdown: String, save_format: Option<crate::data::recovery::SaveFormat>,
-    ) {
+        recovery_id: Option<String>,
+    ) -> bool {
+        if !self.can_accept_tabs() || recovery_id.as_deref().is_some_and(|id| self.recovery_in_use(id)) {
+            return false;
+        }
         let restore = super::session_viewport::RestoreTab {
+            recovery_id,
             detached_plain_text: save_format.as_ref().is_some_and(|format| format.plain_text),
             save_format,
             ..Default::default()
@@ -2342,10 +2357,11 @@ impl AppWindow {
         if !self.settings.borrow().multi_tab_enabled && self.active_tab().is_some() {
             if let Some(window) = self.create_window() {
                 window.load_recovered_document(path, markdown, restore);
-                return;
+                return true;
             }
         }
         self.load_recovered_document(path, markdown, restore);
+        true
     }
 
     fn load_recovered_document(self: &Rc<Self>, path: Option<&Path>, markdown: String, restore: super::session_viewport::RestoreTab) {
@@ -2364,13 +2380,20 @@ impl AppWindow {
         let path = path.to_path_buf();
         let path_for_task = path.clone();
         let this = self.clone();
+        if let Some(id) = &restore.recovery_id {
+            self.loading_recoveries.borrow_mut().insert(id.clone());
+        }
         glib::spawn_future_local(async move {
-            let recovered = markdown.clone();
+            let recovered = markdown;
             let snapshot =
                 match gio::spawn_blocking(move || read_document(&path_for_task)).await {
                     Ok(Ok(snapshot)) => snapshot,
                     _ => DocumentSnapshot::default(),
                 };
+            if let Some(id) = &restore.recovery_id {
+                this.loading_recoveries.borrow_mut().remove(id);
+            }
+            if !this.can_accept_tabs() { return; }
             let page = this.create_tab_inner(Some(path), snapshot, Some(recovered), "markdown", false, Some(restore));
             this.tabs.borrow().set_selected_page(&page);
         });
@@ -2456,7 +2479,11 @@ impl AppWindow {
         let detection = detect(&snapshot.bytes);
         let decision = EncodingDecision::from_detection(&detection);
         let newline = detect_newline(&detection.decoded);
+        // 复用恢复文件的标识，直到保存或明确丢弃。载入失败或进程中断也有原件。
         let document_id = glib::uuid_string_random().to_string();
+        let recovery_id = restore.recovery_id
+            .filter(|id| recovered_markdown.is_some() && !self.recovery_in_use(id))
+            .unwrap_or_else(|| document_id.clone());
 
         let webview = EditorWebView::new(&self.context);
         webview.set_ctrl_wheel_zoom(self.settings.borrow().ctrl_wheel_zoom);
@@ -2556,7 +2583,7 @@ impl AppWindow {
             read_only_after_save: std::cell::Cell::new(false),
             restart_watchdog: RefCell::new(None),
             formatting: std::cell::Cell::new(false),
-            restarting: std::cell::Cell::new(None),
+            recovery_id,
             status_after_load: std::cell::RefCell::new(None),
             workspace_query: RefCell::new(None),
             viewport: RefCell::new(restore.viewport),
@@ -2819,13 +2846,6 @@ impl AppWindow {
                         if self.active_tab().is_some_and(|active| active.page == state.page) {
                             self.find_workspace_query(&query);
                         }
-                    }
-                    // 重启的回放载入完成:重启前那份恢复快照(以旧的 documentId 命名)用不上了。
-                    // 放到这里才清,重载之后、载入完成之前它还是这份内容唯一的备份。文档
-                    // 还是脏的话,dirtyChanged 已经排了一次新的恢复快照(新的 id)。
-                    if let Some(previous_id) = state.restarting.take() {
-                        let (_config, state_dir) = crate::app::storage_dirs();
-                        crate::data::recovery::discard_recovery(&state_dir.join("recovery"), &previous_id);
                     }
                     // 新文档载入了:记着的阅读位置作废(选区不动,见 Viewport::note_loaded)。
                     state.viewport.borrow_mut().note_loaded();
@@ -3103,41 +3123,15 @@ impl AppWindow {
             self.set_status(&self.tr_text("已复制"));
             return;
         }
-        let document = state.document.borrow();
-        let document_id = document.document_id.clone();
-        let encoding = document.encoding;
-        let newline = document.newline.clone();
-        let path = document.path.clone();
-        let disk_snapshot = document.disk.clone();
-        let pending_save = document.pending_save;
-        // 快照记录文档显示名(对齐 macOS/Windows 的 displayName),恢复列表据此展示。
-        let display_name = self.tab_display_name(&document);
-        drop(document);
-
         if request_id == "recovery" {
-            // 恢复快照:原子写 .recovery.json;竞态复查——回包落地前若已保存
-            // (dirty=false),不得为已保存文档复活恢复文件(M3 审计 Minor)。
-            if !state.document.borrow().dirty {
-                return;
-            }
-            let (_config, state_dir) = crate::app::storage_dirs();
-            let entry = RecoveryEntry {
-                save_format: Some(state.document.borrow().save_format()),
-                document_id,
-                path: path.map(|p| p.to_string_lossy().into_owned()),
-                markdown,
-                revision: message.revision.to_string(),
-                saved_at: glib::DateTime::now_utc().map(|d| d.to_unix()).unwrap_or(0),
-                display_name: Some(display_name),
-            };
-            let _ = save_recovery(&state_dir.join("recovery"), &entry);
+            self.persist_dirty_snapshot(state, markdown, message.revision);
             return;
         }
 
         if request_id == CLOSE_SNAPSHOT_REQUEST {
             // 关窗前要的快照:落盘,再看是不是到齐了。已经不在等了(看门狗到过头、
             // 窗口已经在关)就只落盘。
-            self.note_close_snapshot(state, &markdown, message.revision);
+            self.note_close_snapshot(state, markdown, message.revision);
             return;
         }
 
@@ -3157,7 +3151,10 @@ impl AppWindow {
                 &document_type,
                 read_only,
             ) {
-                Some(snapshot) => self.begin_editor_restart(state, snapshot),
+                Some(snapshot) => {
+                    self.persist_dirty_snapshot(state, markdown, message.revision);
+                    self.begin_editor_restart(state, snapshot);
+                }
                 None => {
                     // 回包里没有内容:不重载(重载了却放不回内容,修改就丢了)。
                     if let Some(watchdog) = state.restart_watchdog.borrow_mut().take() {
@@ -3168,6 +3165,14 @@ impl AppWindow {
             }
             return;
         }
+        let document = state.document.borrow();
+        let document_id = document.document_id.clone();
+        let encoding = document.encoding;
+        let newline = document.newline.clone();
+        let path = document.path.clone();
+        let disk_snapshot = document.disk.clone();
+        let pending_save = document.pending_save;
+        drop(document);
         if !pending_save || request_id != "save" {
             return;
         }
@@ -3338,7 +3343,7 @@ impl AppWindow {
             .post_to_editor(&HostMessage::mark_saved(document_id, revision, saved));
         Self::sync_document_type(state, document_id, path);
         let (_config, state_dir) = crate::app::storage_dirs();
-        discard_recovery(&state_dir.join("recovery"), document_id);
+        discard_recovery(&state_dir.join("recovery"), &state.recovery_id);
         self.set_status(&self.tr_fmt("已保存 %@", &[&path.display()]));
         self.update_tab_title(state);
     }
@@ -4203,7 +4208,7 @@ impl AppWindow {
         document.pending_save = false;
         document.save_as_path = None;
         let (_, state_dir) = crate::app::storage_dirs();
-        discard_recovery(&state_dir.join("recovery"), &document.document_id);
+        discard_recovery(&state_dir.join("recovery"), &state.recovery_id);
     }
 
     fn wire_tab_view(self: &Rc<Self>) {
@@ -5922,7 +5927,7 @@ impl AppWindow {
                         doc.dirty = true;
                         doc.read_only = ReadOnlyState::default();
                     }
-                    doc.document_id.clone()
+                    state.recovery_id.clone()
                 };
                 if let Some(path) = &target {
                     Self::sync_document_type(&state, &id, path);
@@ -7288,9 +7293,7 @@ impl AppWindow {
         }
         // 这句要等回放完成的回报到了再说,否则会被「已加载」盖掉。
         *state.status_after_load.borrow_mut() = Some(self.tr_text("编辑器已重启"));
-        let previous_id = state.document.borrow().document_id.clone();
         state.document.borrow_mut().pending_restart = Some(snapshot);
-        state.restarting.set(Some(previous_id));
         // 盖上启动封面:重载到回放完成之间页面是空的,别让一闪而过的空白露出来
         // (documentLoaded 到了再揭开)。
         state.startup_cover.set_visible(true);
@@ -7321,6 +7324,7 @@ impl AppWindow {
 
     fn closed_viewport(record: &crate::data::session::ClosedTab) -> super::session_viewport::RestoreTab {
         super::session_viewport::RestoreTab {
+            recovery_id: None,
             untitled_sequence: record.untitled_sequence,
             detached_plain_text: record.save_format.as_ref().is_some_and(|format| format.plain_text),
             save_format: record.save_format.clone(),

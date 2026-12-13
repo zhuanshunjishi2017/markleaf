@@ -121,6 +121,7 @@ impl Viewport {
 /// 建一个标签时就要带上的会话状态(会话恢复出来的标签才有;平时打开的文档是 `None`)。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RestoreTab {
+    pub recovery_id: Option<String>,
     pub save_format: Option<crate::data::recovery::SaveFormat>,
     /// 未命名文档的序号:沿用记录里的,标签还叫「未命名 N」。
     pub untitled_sequence: Option<u32>,
@@ -134,6 +135,7 @@ pub struct RestoreTab {
 /// 从清单里的记录取出建标签要带上的状态。
 pub fn restore_tab_of(tab: &SessionTab) -> RestoreTab {
     RestoreTab {
+        recovery_id: tab.document_id.clone(),
         save_format: tab.save_format.clone(),
         untitled_sequence: tab.untitled_sequence,
         detached_plain_text: tab.detached_file_extension.as_deref().is_some_and(|ext| ext.eq_ignore_ascii_case("txt")),

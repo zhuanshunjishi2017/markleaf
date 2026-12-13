@@ -617,7 +617,48 @@ fn closed_clean(session: &Rc<Session>, context: Rc<Context>, record: SessionWind
                 let title = tab_title(&window);
                 expect!(session, title == "first.md", "存过盘的文档恢复后是干净的:{title:?}");
                 println!("[probe] 改完立刻关窗并保存:修改在文件里,恢复后回来");
-                println!("[probe] 全部通过");
+                recovery_dialog(session, window);
+            });
+        });
+    });
+}
+
+fn recovery_dialog(session: &Rc<Session>, window: Rc<AppWindow>) {
+    use markleaf::data::recovery::{RecoveryEntry, read_recovery, save_recovery};
+    let dir = markleaf::app::recovery_dir();
+    let entry = |id: &str, when| RecoveryEntry {
+        document_id: id.into(), path: None, markdown: "恢复窗口草稿".into(), saved_at: when,
+        revision: "1".into(), display_name: None, save_format: None,
+    };
+    let opened = entry("opened", 30);
+    let changed = entry("changed", 20);
+    let discard = entry("discard", 10);
+    for item in [&opened, &changed, &discard] {
+        save_recovery(&dir, item).unwrap();
+    }
+    markleaf::ui::recovery_dialog::show(&window, vec![opened.clone(), changed, discard]);
+    let dialog = gtk::Window::list_toplevels().into_iter()
+        .filter_map(|widget| widget.downcast::<gtk::Dialog>().ok())
+        .find(|dialog| dialog.is_visible() && dialog.title().as_deref() == Some("恢复未保存的文档"))
+        .expect("恢复窗口应打开");
+    dialog.response(gtk::ResponseType::Ok);
+    expect!(session, read_recovery(&dir, "opened") == Some(opened), "编辑器载入前应保留快照");
+    save_recovery(&dir, &entry("later", 40)).unwrap();
+    save_recovery(&dir, &entry("changed", 50)).unwrap();
+    dialog.response(gtk::ResponseType::Yes);
+    expect!(session, read_recovery(&dir, "discard").is_none(), "未变化的列表项应丢弃");
+    for id in ["opened", "changed", "later"] {
+        expect!(session, read_recovery(&dir, id).is_some(), "不应误删 {id}");
+    }
+    wait_text(session, window, "恢复窗口草稿", 80, move |session, window| {
+        let record = window.session_record();
+        expect!(session, record.tabs.iter().any(|t| t.document_id.as_deref() == Some("opened")), "恢复文档应接管原快照");
+        activate_command(&window, "closeCurrentTab");
+        super::widgets::with_message_dialog(session, "是否保存此文档？", super::widgets::status_of(window.clone()), 30, move |session, dialog| {
+            super::widgets::press_dialog_button(session, &dialog, "删除");
+            wait_tabs(session, window, 1, 40, move |session, _| {
+                expect!(session, read_recovery(&dir, "opened").is_none(), "明确删除草稿后应清理原快照");
+                println!("[probe] 恢复窗口打开和全部丢弃通过");
                 session.finish(Ok(()));
             });
         });

@@ -409,7 +409,8 @@ fn close_windows_for_quit(windows: &Rc<RefCell<Vec<Rc<AppWindow>>>>, quitting: &
 /// 「文件 → 恢复未保存的文件…」:有遗留快照则弹恢复对话框,没有则提示
 /// (对齐 macOS showRecoveryDialog / Windows RecoverUnsavedFiles)。
 pub fn show_recovery_dialog(window: &Rc<AppWindow>) {
-    let pending = pending_recoveries();
+    let mut pending = pending_recoveries();
+    pending.retain(|entry| !window.recovery_in_use(&entry.document_id));
     if pending.is_empty() {
         crate::ui::recovery_dialog::show_nothing_to_recover(window);
         return;
