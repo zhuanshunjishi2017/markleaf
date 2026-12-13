@@ -258,7 +258,7 @@ pub fn unique_target(dir: &Path, file_name: &Path) -> PathBuf {
     }
     let name = file_name.file_name().unwrap_or_default().to_string_lossy();
     // 开头的点不算扩展名分隔符(`.png` 是一个名字,不是「空主干 + png」)。
-    let split = name[1..].rfind('.').map(|at| at + 1);
+    let split = name.rfind('.').filter(|&at| at != 0);
     let (stem, extension) = match split {
         Some(at) => (&name[..at], &name[at..]),
         None => (name.as_ref(), ""),
@@ -562,6 +562,8 @@ mod tests {
         assert_eq!(unique_target(&dir, Path::new("a.b.png")), dir.join("a.b-3.png"));
         assert_eq!(unique_target(&dir, Path::new("a.b")), dir.join("a-2.b"));
         assert_eq!(unique_target(&dir, Path::new("c")), dir.join("c-2"));
+        std::fs::write(dir.join("截图.png"), png()).expect("写图片");
+        assert_eq!(unique_target(&dir, Path::new("截图.png")), dir.join("截图-2.png"));
         // 开头的点不是扩展名分隔符;没被占用时原样返回。
         assert_eq!(unique_target(&dir, Path::new(".hidden")), dir.join(".hidden"));
         std::fs::write(dir.join(".hidden"), png()).expect("写文件");
