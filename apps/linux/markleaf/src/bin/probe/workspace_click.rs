@@ -218,8 +218,81 @@ pub fn run(session: &Rc<Session>) {
         if !choose(&pointer, &sidebar, "按修改时间升序").await || first_path() != name {
             return session.fail("oldest document should be first");
         }
-        if !choose(&pointer, &sidebar, "树状视图").await || settings.borrow().workspace_list_mode {
+        if !choose(&pointer, &sidebar, "树状视图").await || settings.borrow().workspace_list_mode
+        {
             return session.fail("could not restore tree view");
+        }
+        // 多文件工作区的读取不能占用 GTK 当前回调；切回小工作区后不能覆盖新结果。
+        let large = root.path().join("large");
+        std::fs::create_dir(&large).unwrap();
+        for i in 0..1500 {
+            std::fs::hard_link(other.join(name), large.join(format!("test{i}.md"))).unwrap();
+        }
+        let started = std::time::Instant::now();
+        sidebar.set_workspace_root(Some(large.clone()));
+        println!(
+            "[probe] workspace switch returned in {:?}",
+            started.elapsed()
+        );
+        if view.model().unwrap().iter_n_children(None) != 0 {
+            return session
+                .fail("workspace scan must not populate rows synchronously or retain old rows");
+        }
+        let mut ticks = 0;
+        while view.model().unwrap().iter_n_children(None) == 0 && ticks < 500 {
+            pause(10).await;
+            ticks += 1;
+        }
+        let count = view.model().unwrap().iter_n_children(None);
+        println!(
+            "[probe] {count} workspace rows visible after {:?}, {ticks} GTK ticks",
+            started.elapsed()
+        );
+        if count != 1500 || ticks == 0 {
+            return session.fail("large workspace did not publish the complete tree in one step");
+        }
+        sidebar.set_workspace_root(Some(first.clone()));
+        sidebar.set_workspace_root(Some(large.clone()));
+        pause(2).await;
+        sidebar.set_workspace_root(Some(first.clone()));
+        sidebar.reveal_workspace_path(&first.join("child").join(name));
+        for _ in 0..100 {
+            if view.selection().selected().is_some() {
+                break;
+            }
+            pause(50).await;
+        }
+        let selected = view
+            .selection()
+            .selected()
+            .map(|(m, iter)| m.get::<String>(&iter, 1));
+        if selected != Some(format!("child/{name}")) {
+            return session.fail(format!(
+                "lost deferred reveal after changing roots: {selected:?}"
+            ));
+        }
+        // 写入发生在一轮扫描中，必须再扫描并保留展开行和选中项。
+        sidebar.set_workspace_root(Some(first.clone()));
+        std::fs::write(first.join("late.md"), "late").unwrap();
+        sidebar.set_workspace_root(Some(first.clone()));
+        for _ in 0..100 {
+            if view.model().unwrap().iter_n_children(None) == 2 {
+                break;
+            }
+            pause(50).await;
+        }
+        if view.model().unwrap().iter_n_children(None) != 2
+            || !view.row_expanded(&gtk::TreePath::from_string("0").unwrap())
+            || view.selection().selected().is_none()
+        {
+            return session.fail("refresh lost a pending write, selection or expansion");
+        }
+        sidebar.set_workspace_root(Some(large));
+        pause(2).await;
+        sidebar.set_workspace_root(None);
+        pause(400).await;
+        if view.model().unwrap().iter_n_children(None) != 0 {
+            return session.fail("a late scan repopulated a closed workspace");
         }
         window.close();
         session.finish(Ok(()));

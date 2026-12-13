@@ -1370,6 +1370,7 @@ impl AppWindow {
         }
         self.closing.set(true);
         self.sidebar.cancel_search();
+        self.sidebar.cancel_scan();
         self.watcher.borrow_mut().take();
         self.document_watcher.borrow_mut().take();
         if let Some(timer) = self.maintenance_source.borrow_mut().take() {

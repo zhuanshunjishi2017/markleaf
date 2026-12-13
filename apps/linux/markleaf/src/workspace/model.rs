@@ -70,13 +70,15 @@ fn is_plain_text(name: &str) -> bool {
     name.to_ascii_lowercase().ends_with(".txt")
 }
 
-fn scan_dir(root: &Path, relative_prefix: &str, previews: bool, out: &mut Vec<WorkspaceEntry>) {
+fn scan_dir(
+    root: &Path, relative_prefix: &str, previews: bool, out: &mut Vec<WorkspaceEntry>,
+    cancelled: &impl Fn() -> bool,
+) {
     let Ok(read) = fs::read_dir(root) else {
         return;
     };
-    let mut children: Vec<_> = read.flatten().collect();
-    children.sort_by_key(|item| item.file_name());
-    for item in children {
+    for item in read.flatten() {
+        if cancelled() { return; }
         let Ok(file_type) = item.file_type() else {
             continue;
         };
@@ -96,7 +98,7 @@ fn scan_dir(root: &Path, relative_prefix: &str, previews: bool, out: &mut Vec<Wo
                 modified: 0,
                 preview: String::new(),
             });
-            scan_dir(&item.path(), &relative, previews, out);
+            scan_dir(&item.path(), &relative, previews, out, cancelled);
         } else if file_type.is_file() && is_document(&name) {
             let kind = if is_markdown(&name) { WorkspaceKind::Markdown } else { WorkspaceKind::PlainText };
             if !previews {
@@ -171,8 +173,15 @@ pub fn scan_workspace(root: &Path) -> Vec<WorkspaceEntry> {
 }
 
 pub fn scan_for_view(root: &Path, previews: bool) -> Vec<WorkspaceEntry> {
+    scan_until_cancelled(root, previews, || false)
+}
+
+pub(crate) fn scan_until_cancelled(
+    root: &Path, previews: bool, cancelled: impl Fn() -> bool,
+) -> Vec<WorkspaceEntry> {
     let mut entries = Vec::new();
-    scan_dir(root, "", previews, &mut entries);
+    scan_dir(root, "", previews, &mut entries, &cancelled);
+    if cancelled() { return Vec::new(); }
     // 排序:目录在前,其余名称字典序(与桌面侧栏一致)。
     entries.sort_by(|a, b| {
         let folder_a = a.kind == WorkspaceKind::Folder;

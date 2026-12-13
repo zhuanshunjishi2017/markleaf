@@ -1,6 +1,6 @@
 // 侧栏:工作区树(ListView)+ 搜索面板 + 大纲。
 // 数据源:workspace::model 扫描 / outlineChanged 消息;单击打开文档。
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -10,7 +10,7 @@ use gtk::prelude::*;
 use gtk::{Orientation, ScrolledWindow, SearchEntry, Stack};
 
 use crate::data::settings::AppSettings;
-use crate::workspace::model::{scan_for_view, WorkspaceEntry, WorkspaceKind, WorkspaceSortOrder};
+use crate::workspace::model::{scan_until_cancelled, WorkspaceEntry, WorkspaceKind, WorkspaceSortOrder};
 use crate::workspace::search::{search_until_cancelled, SearchMode, SearchHit};
 
 /// 按界面语言查文案(缺键回退原文)。
@@ -56,8 +56,10 @@ pub struct Sidebar {
     pub root: gtk::Box,
     /// 工作区/大纲两页切换。
     stack: Stack,
-    /// 工作区树模型。
-    tree_store: gtk::TreeStore,
+    displayed_list: std::cell::Cell<bool>,
+    scan_cancel: RefCell<Option<Arc<AtomicBool>>>,
+    rescan_requested: std::cell::Cell<bool>,
+    pending_reveal: RefCell<Option<PathBuf>>,
     tree_view: gtk::TreeView,
     /// 搜索面板。
     search_entry: SearchEntry,
@@ -112,6 +114,20 @@ use std::cell::RefCell;
 
 #[allow(deprecated)]
 impl Sidebar {
+    fn new_store() -> gtk::TreeStore {
+        // 列:0 显示名,1 相对路径,2 图标名,3 字重(选中/标题层级视觉,对齐桌面)。
+        gtk::TreeStore::new(&[
+            glib::Type::STRING,
+            glib::Type::STRING,
+            glib::Type::STRING,
+            glib::Type::I32,
+        ])
+    }
+
+    fn tree_store(&self) -> gtk::TreeStore {
+        self.tree_view.model().unwrap().downcast().unwrap()
+    }
+
     pub fn new(lang: &str, settings: Rc<RefCell<AppSettings>>) -> Rc<Self> {
         let prefs = settings.borrow();
         let stack = Stack::new();
@@ -120,13 +136,7 @@ impl Sidebar {
         let search_entry = SearchEntry::new();
         search_entry.set_placeholder_text(Some(&tr(lang, "搜索")));
         search_entry.set_widget_name("workspace-search");
-        // 列:0 显示名,1 相对路径,2 图标名,3 字重(选中/标题层级视觉,对齐桌面)。
-        let tree_store = gtk::TreeStore::new(&[
-            glib::Type::STRING,
-            glib::Type::STRING,
-            glib::Type::STRING,
-            glib::Type::I32,
-        ]);
+        let tree_store = Self::new_store();
         let tree_view = gtk::TreeView::with_model(&tree_store);
         tree_view.set_headers_visible(false);
         tree_view.set_activate_on_single_click(true);
@@ -241,7 +251,10 @@ impl Sidebar {
         let this = Rc::new(Self {
             root,
             stack,
-            tree_store,
+            displayed_list: std::cell::Cell::new(false),
+            scan_cancel: RefCell::new(None),
+            rescan_requested: std::cell::Cell::new(false),
+            pending_reveal: RefCell::new(None),
             tree_view,
             search_entry,
             tree_scroll,
@@ -307,8 +320,8 @@ impl Sidebar {
         let weak = Rc::downgrade(&this);
         this.tree_view.connect_row_activated(move |view, path, _| {
             let Some(sidebar) = weak.upgrade() else { return };
-            let Some(iter) = sidebar.tree_store.iter(path) else { return };
-            let Ok(relative) = sidebar.tree_store.get_value(&iter, 1).get::<String>() else { return };
+            let Some(iter) = sidebar.tree_store().iter(path) else { return };
+            let Ok(relative) = sidebar.tree_store().get_value(&iter, 1).get::<String>() else { return };
             if sidebar.cached_entries.borrow().iter().any(|e| e.relative == relative && e.kind == WorkspaceKind::Folder) {
                 if view.row_expanded(path) {
                     view.collapse_row(path);
@@ -376,7 +389,7 @@ impl Sidebar {
                 let root = this_for_menu.current_workspace_root.borrow().clone();
                 let Some(_root_dir) = root else { return };
                 let target = match path.and_then(|p| {
-                    let store = &this_for_menu.tree_store;
+                    let store = &this_for_menu.tree_store();
                     store
                         .iter(&p)
                         .map(|iter| store.get_value(&iter, 1).get::<String>().unwrap_or_default())
@@ -444,7 +457,7 @@ impl Sidebar {
                 let (bin_x, bin_y) = view.convert_widget_to_bin_window_coords(x as i32, y as i32);
                 let row_path = view.path_at_pos(bin_x, bin_y).and_then(|(path, _c, _x, _y)| path);
                 let relative = row_path.and_then(|path| {
-                    let store = &this_for_begin.tree_store;
+                    let store = &this_for_begin.tree_store();
                     store.iter(&path).map(|iter| {
                         store.get_value(&iter, 1).get::<String>().unwrap_or_default()
                     })
@@ -540,38 +553,87 @@ impl Sidebar {
         // 搜索框可用性联动(macOS syncSearchAvailability)。
         self.search_entry.set_sensitive(root.is_some());
         if !same_workspace {
+            self.cancel_scan();
+            self.tree_view.set_model(Some(&Self::new_store()));
+            self.cached_entries.borrow_mut().clear();
             self.cancel_search();
             self.search_entry.set_text("");
         }
         self.tree_scroll.set_visible(root.is_some() && self.search_entry.text().trim().is_empty());
         self.empty_state.set_visible(root.is_none());
-        let Some(root_dir) = root else {
-            self.tree_store.clear();
-            self.cached_entries.borrow_mut().clear();
-            if self.current_page() == SidebarPage::Workspace {
-                self.stack.set_visible_child_name("workspace");
-            }
-            return;
-        };
-        let mut entries = scan_for_view(&root_dir, self.view_list_mode.get());
-        self.apply_sort(&mut entries);
-        if same_workspace && *self.cached_entries.borrow() == entries {
-            return;
-        }
-        self.rebuild_store(&entries, same_workspace);
-        *self.cached_entries.borrow_mut() = entries;
+        if root.is_none() { return; }
         if !same_workspace {
             self.stack.set_visible_child_name("workspace");
         }
+        self.refresh_entries();
+    }
+
+    pub(super) fn cancel_scan(&self) {
+        if let Some(cancel) = self.scan_cancel.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        self.rescan_requested.set(false);
+        self.pending_reveal.take();
+    }
+
+    fn refresh_entries(self: &Rc<Self>) {
+        let Some(root) = self.current_workspace_root.borrow().clone() else { return };
+        // 连续的监视事件合并为一次后续扫描，避免大工作区每次扫描都被下一次写入取消。
+        if self.scan_cancel.borrow().is_some() {
+            self.rescan_requested.set(true);
+            return;
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.scan_cancel.replace(Some(cancel.clone()));
+        let list = self.view_list_mode.get();
+        let order = self.list_order.get();
+        let ascending = self.sort_ascending.get();
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let stop = cancel.clone();
+            let result = gtk::gio::spawn_blocking(move || {
+                let mut entries = scan_until_cancelled(&root, list, || stop.load(Ordering::Relaxed));
+                if list {
+                    order.sort_cards(&mut entries);
+                } else if !ascending {
+                    Self::sort_descending(&mut entries);
+                }
+                entries
+            }).await;
+            if cancel.load(Ordering::Relaxed) { return; }
+            let Some(sidebar) = weak.upgrade() else { return };
+            match result {
+                Ok(entries) if *sidebar.cached_entries.borrow() != entries || sidebar.displayed_list.get() != list => {
+                    // GTK 对象只在主线程创建。分批填充未挂载的模型，旧视图可继续交互。
+                    let store = Self::new_store();
+                    let mut parents = HashMap::new();
+                    for (index, batch) in entries.chunks(128).enumerate() {
+                        if index > 0 {
+                            glib::timeout_future(std::time::Duration::from_millis(1)).await;
+                            if cancel.load(Ordering::Relaxed) { return; }
+                        }
+                        Self::append_rows(&store, list, batch, &mut parents);
+                    }
+                    sidebar.rebuild_store(&store);
+                    sidebar.displayed_list.set(list);
+                    sidebar.cached_entries.replace(entries);
+                }
+                Err(_) => log::warn!("[workspace] 扫描任务失败"),
+                _ => {}
+            }
+            sidebar.scan_cancel.take();
+            if sidebar.rescan_requested.replace(false) {
+                sidebar.refresh_entries();
+            }
+            if let Some(path) = sidebar.pending_reveal.take() {
+                // 等待扫描时用户可能已经切到了大纲页。
+                sidebar.select_workspace_path(&path);
+            }
+        });
     }
 
     /// 按排序方向翻转条目顺序(目录始终在前)。
-    fn apply_sort(&self, entries: &mut [WorkspaceEntry]) {
-        if self.view_list_mode.get() {
-            self.list_order.get().sort_cards(entries);
-            return;
-        }
-        let ascending = self.sort_ascending.get();
+    fn sort_descending(entries: &mut [WorkspaceEntry]) {
         entries.sort_by(|a, b| {
             let folder_a = a.kind == WorkspaceKind::Folder;
             let folder_b = b.kind == WorkspaceKind::Folder;
@@ -583,24 +645,19 @@ impl Sidebar {
                 } else {
                     std::cmp::Ordering::Equal
                 })
-                .then_with(|| {
-                    if ascending {
-                        a.relative.cmp(&b.relative)
-                    } else {
-                        b.relative.cmp(&a.relative)
-                    }
-                })
+                .then_with(|| b.relative.cmp(&a.relative))
         });
     }
 
-    fn rebuild_store(&self, entries: &[WorkspaceEntry], preserve_view: bool) {
-        if !preserve_view {
-            self.populate_store(entries);
+    fn rebuild_store(&self, store: &gtk::TreeStore) {
+        let old = self.tree_store();
+        if old.iter_n_children(None) == 0 {
+            self.tree_view.set_model(Some(store));
             return;
         }
         let relative_at = |path: &gtk::TreePath| {
-            let iter = self.tree_store.iter(path)?;
-            self.tree_store.get_value(&iter, 1).get::<String>().ok()
+            let iter = old.iter(path)?;
+            old.get_value(&iter, 1).get::<String>().ok()
         };
         let mut expanded = HashSet::new();
         self.tree_view.map_expanded_rows(|_, path| {
@@ -630,12 +687,12 @@ impl Sidebar {
             Some((relative_at(&row)?, align))
         });
 
-        self.populate_store(entries);
+        self.tree_view.set_model(Some(store));
 
         let mut folders_to_expand = Vec::new();
         let mut selection_path = None;
         let mut anchor_path = None;
-        self.tree_store.foreach(|model, path, iter| {
+        store.foreach(|model, path, iter| {
             let Ok(relative) = model.get_value(iter, 1).get::<String>() else {
                 return false;
             };
@@ -662,9 +719,8 @@ impl Sidebar {
     }
 
     /// 依当前视图模式填充树内容(树状 = 层级;列表 = 扁平卡片)。
-    fn populate_store(&self, entries: &[WorkspaceEntry]) {
-        self.tree_store.clear();
-        if self.view_list_mode.get() {
+    fn append_rows(store: &gtk::TreeStore, list: bool, entries: &[WorkspaceEntry], parent_iters: &mut HashMap<String, gtk::TreeIter>) {
+        if list {
             for entry in entries {
                 if entry.kind == WorkspaceKind::Folder {
                     continue;
@@ -691,39 +747,27 @@ impl Sidebar {
                     "<b>{}</b>\n<small>{directory} · {time_text}</small>\n<small>{preview}</small>",
                     glib::markup_escape_text(entry.display_name())
                 );
-                let iter = self.tree_store.append(None);
-                self.tree_store.set_value(&iter, 0, &markup.to_value());
-                self.tree_store.set_value(&iter, 1, &entry.relative.to_value());
-                self.tree_store.set_value(&iter, 3, &400.to_value());
+                let iter = store.append(None);
+                store.set_value(&iter, 0, &markup.to_value());
+                store.set_value(&iter, 1, &entry.relative.to_value());
+                store.set_value(&iter, 3, &400.to_value());
             }
             return;
         }
-        let mut parent_iters: Vec<(String, gtk::TreeIter)> = Vec::new();
         for entry in entries {
-            let depth = entry.relative.matches('/').count();
-            let parent = if depth == 0 {
-                None
-            } else {
-                let prefix = entry
-                    .relative
-                    .rsplit_once('/')
-                    .map(|(head, _)| head.to_string());
-                prefix.and_then(|head| {
-                    parent_iters.iter().find(|(path, _)| *path == head).map(|(_, iter)| *iter)
-                })
-            };
-            let iter = self.tree_store.append(parent.as_ref());
+            let parent = entry.relative.rsplit_once('/').and_then(|(dir, _)| parent_iters.get(dir));
+            let iter = store.append(parent);
             let escaped = glib::markup_escape_text(entry.display_name());
-            self.tree_store.set_value(&iter, 0, &escaped.to_value());
-            self.tree_store.set_value(&iter, 1, &entry.relative.to_value());
-            self.tree_store.set_value(
+            store.set_value(&iter, 0, &escaped.to_value());
+            store.set_value(&iter, 1, &entry.relative.to_value());
+            store.set_value(
                 &iter,
                 2,
                 &sidebar_icon_name(entry.kind == WorkspaceKind::Folder).to_value(),
             );
-            self.tree_store.set_value(&iter, 3, &400.to_value());
+            store.set_value(&iter, 3, &400.to_value());
             if entry.kind == WorkspaceKind::Folder {
-                parent_iters.push((entry.relative.clone(), iter));
+                parent_iters.insert(entry.relative.clone(), iter);
             }
         }
     }
@@ -827,6 +871,13 @@ impl Sidebar {
 
     /// 打开文档时在工作区树中定位并选中(对齐 macOS revealWorkspacePath)。
     pub fn reveal_workspace_path(&self, path: &std::path::Path) {
+        if self.current_workspace_root.borrow().as_ref().is_some_and(|root| path.starts_with(root)) {
+            self.stack.set_visible_child_name("workspace");
+            self.select_workspace_path(path);
+        }
+    }
+
+    fn select_workspace_path(&self, path: &std::path::Path) {
         let Some(root) = self.current_workspace_root.borrow().clone() else {
             return;
         };
@@ -835,7 +886,7 @@ impl Sidebar {
         };
         let relative = relative.to_string_lossy();
         let mut found = None;
-        self.tree_store.foreach(|store, tree_path, iter| {
+        self.tree_store().foreach(|store, tree_path, iter| {
             let row_relative = store
                 .get_value(iter, 1)
                 .get::<String>()
@@ -845,7 +896,11 @@ impl Sidebar {
             }
             found.is_some()
         });
+        self.pending_reveal.take();
         let Some(tree_path) = found else {
+            if self.scan_cancel.borrow().is_some() {
+                self.pending_reveal.replace(Some(path.to_path_buf()));
+            }
             return;
         };
         self.tree_view.expand_to_path(&tree_path);
@@ -854,7 +909,6 @@ impl Sidebar {
         self.tree_view
             .scroll_to_cell(Some(&tree_path), None, false, 0.0, 0.0);
         selection.select_path(&tree_path);
-        self.stack.set_visible_child_name("workspace");
     }
 
 
@@ -986,19 +1040,9 @@ impl Sidebar {
                     return;
                 }
             }
+            sidebar.cancel_scan();
             sidebar.refresh_entries();
         }))
-    }
-
-    /// 重扫当前工作区并按视图/排序重建(右键视图/排序/刷新命令的落点)。
-    fn refresh_entries(self: &Rc<Self>) {
-        let Some(root_dir) = self.current_workspace_root.borrow().clone() else {
-            return;
-        };
-        let mut entries = scan_for_view(&root_dir, self.view_list_mode.get());
-        self.apply_sort(&mut entries);
-        self.rebuild_store(&entries, true);
-        *self.cached_entries.borrow_mut() = entries;
     }
 
     /// 侧栏最小宽度:内容实测值与保底 232 取大(供 Paned 拖拽钳制)。
@@ -1012,8 +1056,8 @@ impl Sidebar {
         let (x, y) = self.tree_view.convert_widget_to_bin_window_coords(x, y);
         let hit = self.tree_view.path_at_pos(x, y)
             .and_then(|(path, _, _, _)| path)
-            .and_then(|path| self.tree_store.iter(&path))
-            .and_then(|iter| self.tree_store.get_value(&iter, 1).get::<String>().ok());
+            .and_then(|path| self.tree_store().iter(&path))
+            .and_then(|iter| self.tree_store().get_value(&iter, 1).get::<String>().ok());
         let Some(relative) = hit else { return String::new() };
         if self.cached_entries.borrow().iter().any(|entry| entry.relative == relative && entry.kind == WorkspaceKind::Folder) {
             relative
