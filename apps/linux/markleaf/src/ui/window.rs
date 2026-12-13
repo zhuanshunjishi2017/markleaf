@@ -4778,6 +4778,7 @@ impl AppWindow {
     /// 换行符切换:写回 TabDocument(保存时经 apply_newline 生效)并置脏。
     fn set_active_tab_newline(self: &Rc<Self>, name: &str) {
         let Some(state) = self.active_tab() else { return };
+        if state.document.borrow().read_only.read_only { return; }
         let policy = match name {
             "LF" => crate::documents::encoding::NewLinePolicy::Lf,
             "CRLF" => crate::documents::encoding::NewLinePolicy::Crlf,
@@ -4912,11 +4913,11 @@ impl AppWindow {
         }
         let document = state.document.borrow();
         self.encoding_button.borrow().set_label(&document.encoding.display_name());
-        self.encoding_button.borrow().set_sensitive(true);
+        self.encoding_button.borrow().set_sensitive(!document.read_only.read_only);
         self.newline_button
             .borrow()
             .set_label(document.newline.as_str());
-        self.newline_button.borrow().set_sensitive(true);
+        self.newline_button.borrow().set_sensitive(!document.read_only.read_only);
         self.mode_button.borrow().set_label(&self.tr_text(if state.source_mode.get() {
             "源码"
         } else {
@@ -5377,6 +5378,7 @@ impl AppWindow {
         state.document.borrow_mut().read_only.read_only = read_only;
         self.send_command(state, "setReadOnly", if read_only { "1" } else { "0" });
         self.update_tab_title(state);
+        self.refresh_status_bar_content(state);
         self.set_status(&self.tr_text(if read_only { "已开启只读模式" } else { "已关闭只读模式" }));
     }
 
@@ -5395,6 +5397,7 @@ impl AppWindow {
         if changed {
             self.send_command(state, "setReadOnly", if next.read_only { "1" } else { "0" });
             self.update_tab_title(state);
+            self.refresh_status_bar_content(state);
         }
     }
 

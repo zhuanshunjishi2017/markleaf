@@ -205,11 +205,20 @@ pub fn run(session: &Rc<Session>) {
     });
 }
 
+fn format_controls(window: &AppWindow, enabled: bool) -> bool {
+    let buttons = super::widgets::find_all_of_type(window.gtk_window(), gtk::MenuButton::static_type())
+        .into_iter().filter_map(|widget| widget.downcast::<gtk::MenuButton>().ok()).collect::<Vec<_>>();
+    ["UTF-8", "LF"].iter().all(|label| buttons.iter().any(|button| {
+        button.label().as_deref() == Some(*label) && button.is_sensitive() == enabled
+    }))
+}
+
 /// 2. 菜单切到只读:编辑器不可编辑,标题带「只读」。
 fn enter_read_only(session: &Rc<Session>, context: Rc<Context>) {
     println!("[probe] 只读场景:菜单切到只读");
     activate(&context.window, "toggleReadOnlyMode");
     wait_state(session, context.clone(), "切到只读", |state| state["editable"] == false, 40, |session, context| {
+        expect!(session, format_controls(&context.window, false), "只读时禁止更改编码和换行符");
         expect!(session, context.window.status_text() == "已开启只读模式", "状态栏应报只读已开启:{}", context.window.status_text());
         expect!(session, tab_title(&context).ends_with("只读"), "只读的标签标题应以「只读」结尾:{}", tab_title(&context));
         context.window.open_document_in_tab(&context.document);
@@ -248,6 +257,7 @@ fn leave_read_only(session: &Rc<Session>, context: Rc<Context>) {
     println!("[probe] 只读场景:解除只读");
     activate(&context.window, "toggleReadOnlyMode");
     wait_state(session, context.clone(), "解除只读", |state| state["editable"] == true, 40, |session, context| {
+        expect!(session, format_controls(&context.window, true), "解除只读后编码和换行符应可用");
         expect!(session, context.window.status_text() == "已关闭只读模式", "状态栏应报只读已关闭:{}", context.window.status_text());
         expect!(session, !tab_title(&context).contains("只读"), "解除只读后标题不该再带「只读」:{}", tab_title(&context));
         dirty_toggle(session, context);
