@@ -280,6 +280,19 @@ fn close_one_tab(session: &Rc<Session>, context: Rc<Context>, window: Rc<AppWind
     step(session, 500, move |session| {
         expect!(session, tab_title(&window) == "second.md", "要关的是 second:{:?}", tab_title(&window));
         expect!(session, context.windows.borrow().len() == 1, "前提:窗口表里有一个窗口");
+        activate_command(&window, "toggleReadOnlyMode");
+        step(session, 500, move |session| {
+            expect!(session, tab_title(&window).ends_with("只读"), "关闭前应切到只读");
+            read(session, window.clone(), "document.scrollingElement.scrollTop = 600", move |session, _| {
+                step(session, 250, move |session| close_scrolled_tab(session, context, window));
+            });
+        });
+    });
+}
+
+fn close_scrolled_tab(session: &Rc<Session>, context: Rc<Context>, window: Rc<AppWindow>) {
+    read(session, window.clone(), "document.scrollingElement.scrollTop", move |session, top| {
+        expect!(session, top.as_f64().is_some_and(|y| y > 500.0), "关闭前应已滚动:{top}");
         activate_command(&window, "closeCurrentTab");
         wait_tabs(session, window.clone(), 3, 40, |session, window| {
             expect!(session, window.closed_tab_count() == 1, "关掉的标签应进「已关闭」:{}", window.closed_tab_count());
@@ -454,12 +467,57 @@ fn restored_untitled(session: &Rc<Session>, context: Rc<Context>, window: Rc<App
 
 /// 10. 「重新打开关闭的标签」:恢复出来的已关闭记录能用来开 second.md。
 fn reopened_closed_tab(session: &Rc<Session>, context: Rc<Context>, window: Rc<AppWindow>) {
+    let moved = context.second.with_extension("moved");
+    std::fs::rename(&context.second, &moved).unwrap();
+    activate_command(&window, "restoreClosedTab");
+    step(session, 600, move |session| {
+        expect!(session, window.closed_tab_count() == 1 && tab_count(&window) == 3,
+            "文件暂不可读时应保留关闭记录");
+        std::fs::rename(moved, &context.second).unwrap();
+        retry_closed_tab(session, context, window);
+    });
+}
+
+fn retry_closed_tab(session: &Rc<Session>, context: Rc<Context>, window: Rc<AppWindow>) {
     activate_command(&window, "restoreClosedTab");
     wait_tabs(session, window.clone(), 4, 60, |session, window| {
         let paths = window.tab_paths();
         expect!(session, paths.iter().any(|path| path.ends_with("second.md")), "重新打开的应是 second.md:{paths:?}");
         expect!(session, window.closed_tab_count() == 0, "重新打开之后已关闭记录应清空:{}", window.closed_tab_count());
-        v1_manifest(session, context, window);
+        wait_text(session, window.clone(), "乙段正文", 80, |session, window| {
+            expect!(session, tab_title(&window).ends_with("只读"), "重新打开应保持只读");
+            step(session, 600, move |session| {
+                read(session, window.clone(), "document.scrollingElement.scrollTop", move |session, top| {
+                    println!("[probe] 重新打开后的阅读位置 {top}");
+                    expect!(session, top.as_f64().is_some_and(|y| (y - 600.0).abs() < 75.0), "阅读位置未恢复:{top}");
+                    reopen_source_tab(session, context, window);
+                });
+            });
+        });
+    });
+}
+
+fn reopen_source_tab(session: &Rc<Session>, context: Rc<Context>, window: Rc<AppWindow>) {
+    const SOURCE_VISIBLE: &str = "!!document.querySelector('#source-editor:not([hidden]) .cm-content')";
+    activate_command(&window, "sourceMode");
+    step(session, 600, move |session| {
+        read(session, window.clone(), SOURCE_VISIBLE, move |session, shown| {
+            expect!(session, shown == true, "关闭前应已切到源码模式:{shown}");
+            activate_command(&window, "closeCurrentTab");
+            wait_tabs(session, window, 3, 40, move |session, window| {
+                activate_command(&window, "restoreClosedTab");
+                wait_tabs(session, window, 4, 60, move |session, window| {
+                    wait_text(session, window, "乙段正文", 80, move |session, window| {
+                        step(session, 600, move |session| {
+                            read(session, window.clone(), SOURCE_VISIBLE, move |session, shown| {
+                                expect!(session, shown == true, "重新打开应恢复源码模式:{shown}");
+                                v1_manifest(session, context, window);
+                            });
+                        });
+                    });
+                });
+            });
+        });
     });
 }
 

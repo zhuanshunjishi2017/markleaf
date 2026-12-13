@@ -298,7 +298,13 @@ enum OpenedDocument {
     Read(std::io::Result<DocumentSnapshot>),
 }
 
+enum PendingOpen {
+    File(PathBuf, TabOpenRequest),
+    Reopen,
+}
+
 enum TabOpenRequest {
+    Restore(Box<crate::data::session::ClosedTab>),
     Normal,
     External(ExternalFileOpenMode),
     Replace,
@@ -332,6 +338,7 @@ struct TabState {
     /// 右键菜单的结构、菜单项的启用态、各编辑命令的前提条件都从这里读。
     command_state: RefCell<crate::bridge::command_state::CommandState>,
     close_after_save: std::cell::Cell<bool>,
+    waiting_for_tab_position: std::cell::Cell<bool>,
     // 仅在确认移除原标签后，才允许等待中的打开请求替换它。
     replacement: RefCell<Option<futures_channel::oneshot::Sender<()>>>,
     /// 文件的外部变化问到哪一步了(见 ExternalChangeUi)。
@@ -455,7 +462,7 @@ pub struct AppWindow {
     /// 标签状态按 TabPage 指针索引。
     tab_states: RefCell<Vec<Rc<TabState>>>,
     restore_waiters: RefCell<Option<Vec<futures_channel::oneshot::Sender<()>>>>,
-    pending_opens: RefCell<VecDeque<(PathBuf, TabOpenRequest)>>,
+    pending_opens: RefCell<VecDeque<PendingOpen>>,
     opening: std::cell::Cell<bool>,
     status_text: RefCell<gtk::Label>,
     /// 临时命令状态文本的清空定时器(Temporary 模式)。
@@ -2070,15 +2077,32 @@ impl AppWindow {
 
     // 同一窗口按用户选择的顺序创建标签。后续请求可以复用前一次刚建好的标签。
     fn enqueue_open(self: &Rc<Self>, path: &Path, request: TabOpenRequest) {
+        self.queue_open(PendingOpen::File(path.to_owned(), request));
+    }
+
+    fn queue_open(self: &Rc<Self>, pending: PendingOpen) {
         if !self.can_accept_tabs() { return; }
-        self.pending_opens.borrow_mut().push_back((path.to_owned(), request));
+        self.pending_opens.borrow_mut().push_back(pending);
         if self.opening.replace(true) { return; }
         let this = self.clone();
         glib::spawn_future_local(async move {
             while this.can_accept_tabs() {
                 let next = this.pending_opens.borrow_mut().pop_front();
-                let Some((path, request)) = next else { break };
-                this.open_one(path, request).await;
+                match next {
+                    Some(PendingOpen::File(path, request)) => this.open_one(path, request).await,
+                    Some(PendingOpen::Reopen) => {
+                        // 连按快捷键时，等前一次完成再取栈顶。失败或取消不能丢记录。
+                        let next = this.closed_tabs.borrow().iter().rev().find_map(|record| {
+                            Some((PathBuf::from(record.path.as_deref()?), record.clone()))
+                        });
+                        if let Some((path, record)) = next {
+                            this.open_one(path, TabOpenRequest::Restore(Box::new(record))).await;
+                        } else {
+                            this.set_status(&this.tr_text("没有可重新打开的标签"));
+                        }
+                    }
+                    None => break,
+                }
             }
             this.opening.set(false);
         });
@@ -2100,6 +2124,7 @@ impl AppWindow {
             let Some(state) = existing else { continue };
             window.tabs.borrow().set_selected_page(&state.page);
             match request {
+                TabOpenRequest::Restore(record) => self.consume_closed_tab(record),
                 TabOpenRequest::ReadOnly => window.confirm_open_read_only(state),
                 TabOpenRequest::Workspace { query: Some(query) } => {
                     if state.startup_cover.is_visible() {
@@ -2156,7 +2181,7 @@ impl AppWindow {
             Ok(OpenedDocument::Alias(alias)) => {
                 if !self.activate_open_tab(&alias, &request) {
                     // 解析期间原标签已关闭或另存为，重新按当前状态处理本次打开。
-                    self.pending_opens.borrow_mut().push_front((path, request));
+                    self.pending_opens.borrow_mut().push_front(PendingOpen::File(path, request));
                 }
             }
             Ok(OpenedDocument::Read(Ok(snapshot))) => {
@@ -2182,10 +2207,24 @@ impl AppWindow {
                     settings.remember_recent_file(&path_str, &name);
                     crate::app::persist_settings(&settings);
                 }
-                let page = if matches!(request, TabOpenRequest::ReadOnly) {
-                    target.create_read_only_tab_with_snapshot(path, snapshot)
-                } else {
-                    target.create_tab_with_snapshot(path, snapshot, None)
+                let page = match &request {
+                    TabOpenRequest::Restore(record) => {
+                        let restore = super::session_viewport::RestoreTab {
+                            source_mode: record.source_mode,
+                            viewport: super::session_viewport::Viewport {
+                                scroll_top: record.scroll_top,
+                                reading_anchor: record.reading_anchor.clone(),
+                                visual_selection: record.visual_selection,
+                                source_selection: record.source_selection,
+                            },
+                            ..Default::default()
+                        };
+                        let page = target.create_tab_inner(Some(path), snapshot, None, "markdown", record.read_only, Some(restore));
+                        self.consume_closed_tab(record);
+                        page
+                    }
+                    TabOpenRequest::ReadOnly => target.create_read_only_tab_with_snapshot(path, snapshot),
+                    _ => target.create_tab_with_snapshot(path, snapshot, None),
                 };
                 target.restore_tab_position(&page, position);
                 target.tabs.borrow().set_selected_page(&page);
@@ -2487,6 +2526,7 @@ impl AppWindow {
             last_editor_status: RefCell::new(None),
             command_state: RefCell::new(crate::bridge::command_state::CommandState::default()),
             close_after_save: std::cell::Cell::new(false),
+            waiting_for_tab_position: std::cell::Cell::new(false),
             replacement: RefCell::new(None),
             external_change_ui: std::cell::Cell::new(ExternalChangeUi::Idle),
             external_change_dialog: RefCell::new(None),
@@ -2999,6 +3039,13 @@ impl AppWindow {
     }
 
     fn handle_snapshot(self: &Rc<Self>, state: &Rc<TabState>, message: &EditorMessage) {
+        if message.request_id.as_deref() == Some("tab-position") {
+            if message.document_id == state.document.borrow().document_id {
+                state.viewport.borrow_mut().note_position(message.payload.as_ref());
+                self.finish_tab_position(state);
+            }
+            return;
+        }
         let Some(markdown) = message
             .payload
             .as_ref()
@@ -4083,6 +4130,23 @@ impl AppWindow {
         crate::editor::scheme::image_roots().set(state.webview.widget(), document_dir);
     }
 
+    // 只滚动、不编辑时没有保存快照。关闭前取一次实时位置，内核无响应时用缓存。
+    fn finish_tab_position(self: &Rc<Self>, state: &Rc<TabState>) {
+        if !state.waiting_for_tab_position.replace(false) || !self.tab_is_open(state) { return; }
+        let dirty = state.document.borrow().dirty;
+        let view = self.tabs.borrow().clone();
+        // 等待定位期间若收到编辑回包，重新走保存确认，不能把刚编辑的文档直接关闭。
+        if dirty {
+            view.close_page_finish(&state.page, false);
+            view.close_page(&state.page);
+        } else {
+            if self.close_queue.borrow().first() == Some(&state.page) {
+                self.close_queue.borrow_mut().remove(0);
+            }
+            view.close_page_finish(&state.page, true);
+        }
+    }
+
     fn wire_tab_view(self: &Rc<Self>) {
         let this = self.clone();
         self.tabs.borrow().connect_close_page(move |view, page| {
@@ -4095,6 +4159,20 @@ impl AppWindow {
             let Some(state) = matched else {
                 return glib::Propagation::Proceed;
             };
+            if state.document.borrow().path.is_some() && !state.startup_cover.is_visible() {
+                let id = state.document.borrow().document_id.clone();
+                let clean = !state.document.borrow().dirty;
+                state.waiting_for_tab_position.set(clean);
+                state.webview.post_to_editor(&HostMessage::request_snapshot(&id, 0, "tab-position"));
+                // 有修改时，读取位置与保存确认并行，仍由确认框决定是否关页。
+                if clean {
+                    let weak = Rc::downgrade(&this);
+                    glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || {
+                        if let Some(window) = weak.upgrade() { window.finish_tab_position(&state); }
+                    });
+                    return glib::Propagation::Stop;
+                }
+            }
             // 关一组标签时轮到队首了(见 close_tabs):干净的直接放行,页一移除就接着关下一个。
             let at_queue_head = this.close_queue.borrow().first().is_some_and(|head| head == page);
             if !state.document.borrow().dirty {
@@ -4207,6 +4285,10 @@ impl AppWindow {
                         path: Some(path.to_string_lossy().into_owned()),
                         read_only,
                         scroll_top: state.viewport.borrow().scroll_top,
+                        source_mode: state.source_mode.get(),
+                        reading_anchor: state.viewport.borrow().reading_anchor.clone(),
+                        visual_selection: state.viewport.borrow().visual_selection,
+                        source_selection: state.viewport.borrow().source_selection,
                     });
                     if let Some(record) = closed_record {
                         let history = std::mem::take(&mut *this.closed_tabs.borrow_mut());
@@ -7162,17 +7244,16 @@ impl AppWindow {
         self.sidebar.show_page(page);
     }
 
-    /// 重新打开最近关闭的标签:按记录的路径在新标签里打开。
     fn reopen_closed_tab(self: &Rc<Self>) {
-        let Some(record) = self.closed_tabs.borrow_mut().pop() else {
-            self.set_status(&self.tr_text("没有可重新打开的标签"));
-            return;
-        };
-        let Some(path) = record.path else {
-            self.set_status(&self.tr_text("没有可重新打开的标签"));
-            return;
-        };
-        self.open_document_in_tab(std::path::Path::new(&path));
+        self.queue_open(PendingOpen::Reopen);
+    }
+
+    fn consume_closed_tab(&self, record: &crate::data::session::ClosedTab) {
+        // 单文档替换可能刚把另一个标签放到栈顶，不能直接 pop。
+        let mut history = self.closed_tabs.borrow_mut();
+        if let Some(index) = history.iter().rposition(|entry| entry == record) {
+            history.remove(index);
+        }
     }
 
     /// 状态栏开关(只影响当前窗口)。

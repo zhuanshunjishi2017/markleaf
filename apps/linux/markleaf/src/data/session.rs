@@ -100,8 +100,8 @@ impl SessionTab {
 }
 
 /// 已关闭标签的一条记录:重新打开时按它回到关闭前的样子。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct ClosedTab {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
@@ -109,6 +109,10 @@ pub struct ClosedTab {
     pub read_only: bool,
     #[serde(default)]
     pub scroll_top: f64,
+    pub source_mode: bool,
+    pub reading_anchor: Option<ReadingAnchor>,
+    pub visual_selection: Option<SelectionRange>,
+    pub source_selection: Option<SelectionRange>,
 }
 
 /// 一个窗口的会话记录。
@@ -633,7 +637,7 @@ mod tests {
                     source_selection: None,
                 }],
                 active_tab: 0,
-                closed_tabs: vec![ClosedTab { path: Some("/tmp/old.md".into()), read_only: false, scroll_top: 12.0 }],
+                closed_tabs: vec![ClosedTab { path: Some("/tmp/old.md".into()), scroll_top: 12.0, ..Default::default() }],
             }],
         };
         let text = serde_json::to_string_pretty(&manifest).expect("serialize");
@@ -693,7 +697,7 @@ mod tests {
 
     #[test]
     fn closed_tab_history_keeps_the_latest_per_path_and_caps_at_twenty() {
-        let record = |path: &str, scroll_top: f64| ClosedTab { path: Some(path.into()), read_only: false, scroll_top };
+        let record = |path: &str, scroll_top: f64| ClosedTab { path: Some(path.into()), scroll_top, ..Default::default() };
         let mut history = Vec::new();
         for index in 0..CLOSED_TAB_LIMIT {
             history = push_closed_tab(history, &record(&format!("/tmp/{index}"), index as f64));

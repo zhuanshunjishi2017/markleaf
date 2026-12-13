@@ -145,7 +145,7 @@ mod tests {
         window.tabs.push(SessionTab::from_path("/docs/notes.md"));
         assert!(!changelog_only_window(&window, root));
         window.tabs.clear();
-        window.closed_tabs.push(ClosedTab { path: Some(path), read_only: true, scroll_top: 0.0 });
+        window.closed_tabs.push(ClosedTab { path: Some(path), read_only: true, ..Default::default() });
         assert!(changelog_only_window(&window, root));
     }
 
