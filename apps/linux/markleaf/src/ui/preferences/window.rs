@@ -85,6 +85,20 @@ fn file_page(lang: &str, owner: &Rc<AppWindow>, settings: &AppSettings) -> adw::
             commit(&owner_for_startup);
         },
     ));
+    let modes = crate::data::settings::ExternalFileOpenMode::OPTIONS;
+    let target = owner.clone();
+    startup.add(&tr_combo(
+        lang,
+        "外部文件打开方式",
+        &["在新窗口中打开", "在当前窗口的新标签页中打开", "在当前标签页中打开"].map(|key| tr(lang, key)),
+        modes.iter().position(|mode| *mode == settings.external_file_open_mode).unwrap_or_default() as u32,
+        move |index| {
+            if let Some(mode) = modes.get(index as usize) {
+                target.settings().borrow_mut().external_file_open_mode = *mode;
+                commit(&target);
+            }
+        },
+    ));
     page.add(&startup);
 
     let save = tr_group(lang, "保存选项");

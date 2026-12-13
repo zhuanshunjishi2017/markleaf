@@ -226,10 +226,8 @@ pub fn run() -> glib::ExitCode {
                     .or_else(|| windows.iter().rev().find(|w| w.can_accept_tabs())).cloned()
             };
             let window = existing.unwrap_or_else(|| new_window(app, &context, &settings, &windows_open, &archive_open));
-            window.present();
-            for path in paths {
-                window.open_external_document(&path);
-            }
+            if !window.gtk_window().is_visible() { window.present(); }
+            window.open_external_documents(&paths);
             if let Some(settings_existed) = launch_settings.take() {
                 window.present_startup_changelog(settings_existed);
                 crate::ui::updates::check_on_launch(&window);

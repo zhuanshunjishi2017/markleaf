@@ -39,6 +39,7 @@ pub fn restore_page_defaults(settings: &mut AppSettings, page: PreferencesPage) 
     match page {
         PreferencesPage::File => {
             settings.startup_action = defaults.startup_action;
+            settings.external_file_open_mode = defaults.external_file_open_mode;
             settings.auto_save_enabled = defaults.auto_save_enabled;
             settings.save_on_document_switch = defaults.save_on_document_switch;
             settings.snapshot_interval_seconds = defaults.snapshot_interval_seconds;

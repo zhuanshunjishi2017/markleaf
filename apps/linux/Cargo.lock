@@ -999,6 +999,7 @@ dependencies = [
  "encoding_rs",
  "env_logger",
  "flate2",
+ "futures-channel",
  "gdk4",
  "graphene-rs",
  "gtk4",

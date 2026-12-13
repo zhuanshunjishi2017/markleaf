@@ -9,7 +9,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::gio;
 
-use markleaf::data::settings::AppSettings;
+use markleaf::data::settings::{AppSettings, ExternalFileOpenMode};
 use markleaf::editor::webview::build_context;
 use markleaf::ui::window::AppWindow;
 
@@ -167,8 +167,9 @@ fn cancelled_close(session: &Rc<Session>, window: Rc<AppWindow>) {
                 let recent = window.gtk_window().lookup_action("openRecent").unwrap();
                 recent.activate(Some(&paths[1].to_variant()));
                 step(session, 600, move |session| {
-                    // 发起关闭:文档有了未保存的修改,弹确认框。点取消。
-                    activate_command(&window, "closeCurrentTab");
+                    // “当前标签页”打开最近文件也要确认。取消后原标签和关闭历史不变。
+                    let other = std::path::Path::new(&paths[1]).with_file_name("doc3.md");
+                    recent.activate(Some(&other.to_string_lossy().as_ref().to_variant()));
                     step(session, 500, move |session| {
                         let Some(dialog) = open_message_dialog("是否保存对“doc1.md”的修改？") else {
                             session.fail(format!("弄脏的文档关闭时应弹确认框;开着的:{:?}", super::widgets::message_dialog_headings()));
@@ -301,13 +302,40 @@ pub fn run(session: &Rc<Session>) {
             "并发请求、重复路径、链接与读取失败不得打乱标签顺序: {:?}", window.tab_paths());
         expect!(session, settings.borrow().recent_files.len() == 3, "打开失败与重复路径不应增加最近记录");
         second.present();
-        second.open_external_document(&alias);
+        second.open_external_documents(&[alias]);
         step(session, 700, move |session| {
             expect!(session, second.tab_paths().is_empty() && active_tab_index(&window) == Some(0),
                 "从外部打开链接应激活另一窗口的原标签");
-            second.gtk_window().close();
-            window.open_document_in_tab(&docs[2]);
-            check_outline(session, window);
+            let extra = |name: &str| {
+                let path = docs[0].with_file_name(name);
+                std::fs::write(&path, name).unwrap();
+                path
+            };
+            let a = extra("a.md");
+            let b = extra("b.md");
+            let c = extra("c.md");
+            let d = extra("d.md");
+            settings.borrow_mut().external_file_open_mode = ExternalFileOpenMode::NewTab;
+            second.open_external_documents(&[a.clone(), b.clone()]);
+            step(session, 900, move |session| {
+                expect!(session, tab_count(&second) == 2 && windows.borrow().len() == 2, "新标签模式应复用窗口");
+                second.select_tab(0);
+                settings.borrow_mut().external_file_open_mode = ExternalFileOpenMode::CurrentWindow;
+                second.open_external_documents(&[c.clone(), d.clone()]);
+                step(session, 1100, move |session| {
+                    let paths = second.tab_paths();
+                    expect!(session, paths.len() == 2 && paths[0].ends_with("/c.md") && paths[1].ends_with("/b.md")
+                        && active_tab_index(&second) == Some(0), "首个文件应原位替换:{paths:?}");
+                    expect!(session, windows.borrow().len() == 3, "后续文件应另开窗口");
+                    let third = windows.borrow()[2].clone();
+                    expect!(session, third.tab_paths() == [d.to_string_lossy()], "新窗口应显示 d.md");
+                    third.gtk_window().close();
+                    second.gtk_window().close();
+                    window.present();
+                    window.open_document_in_tab(&docs[2]);
+                    check_outline(session, window);
+                });
+            });
         });
     });
 }

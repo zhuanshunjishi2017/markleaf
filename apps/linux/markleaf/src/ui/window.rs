@@ -22,7 +22,7 @@ use crate::bridge::session_state::EditorSessionState;
 use crate::documents::conflict::{disk_matches, document_type_for, external_change, ConflictChoice, ExternalChange};
 use crate::documents::store::write_document_as;
 use crate::data::recovery::{discard_recovery, save_recovery, RecoveryEntry};
-use crate::data::settings::AppSettings;
+use crate::data::settings::{AppSettings, ExternalFileOpenMode};
 use crate::data::settings::StatusBarCommandDisplayMode;
 use crate::documents::controller::{EncodingDecision, ENCODING_CHOICES};
 use crate::documents::encoding::{apply_newline, detect, detect_newline};
@@ -300,7 +300,8 @@ enum OpenedDocument {
 
 enum TabOpenRequest {
     Normal,
-    External,
+    External(ExternalFileOpenMode),
+    Replace,
     ReadOnly,
     Workspace { query: Option<String> },
 }
@@ -331,6 +332,8 @@ struct TabState {
     /// 右键菜单的结构、菜单项的启用态、各编辑命令的前提条件都从这里读。
     command_state: RefCell<crate::bridge::command_state::CommandState>,
     close_after_save: std::cell::Cell<bool>,
+    // 仅在确认移除原标签后，才允许等待中的打开请求替换它。
+    replacement: RefCell<Option<futures_channel::oneshot::Sender<()>>>,
     /// 文件的外部变化问到哪一步了(见 ExternalChangeUi)。
     external_change_ui: std::cell::Cell<ExternalChangeUi>,
     /// 正开着的「文件已在外部修改」对话框:保存撞上外部修改时由冲突对话框取代它。
@@ -2036,8 +2039,19 @@ impl AppWindow {
         self.enqueue_open(path, TabOpenRequest::Normal);
     }
 
-    pub fn open_external_document(self: &Rc<Self>, path: &Path) {
-        self.enqueue_open(path, TabOpenRequest::External);
+    pub fn open_external_documents(self: &Rc<Self>, paths: &[PathBuf]) {
+        let mode = self.settings.borrow().external_file_open_mode;
+        for (index, path) in paths.iter().enumerate() {
+            self.enqueue_open(path, TabOpenRequest::External(mode.for_event(index)));
+        }
+    }
+
+    fn open_preferred_document(self: &Rc<Self>, path: &Path) {
+        let request = match self.settings.borrow().external_file_open_mode {
+            ExternalFileOpenMode::CurrentWindow => TabOpenRequest::Replace,
+            _ => TabOpenRequest::Normal,
+        };
+        self.enqueue_open(path, request);
     }
 
     fn open_workspace_document(self: &Rc<Self>, path: &Path, query: Option<String>) {
@@ -2062,7 +2076,7 @@ impl AppWindow {
 
     fn open_targets(self: &Rc<Self>, request: &TabOpenRequest) -> Vec<Rc<Self>> {
         let mut targets = vec![self.clone()];
-        if matches!(request, TabOpenRequest::External) {
+        if matches!(request, TabOpenRequest::External(_)) {
             targets.extend(self.windows.borrow().iter()
                 .filter(|w| !Rc::ptr_eq(w, self) && w.can_accept_tabs()).cloned());
         }
@@ -2084,7 +2098,7 @@ impl AppWindow {
                         window.find_workspace_query(query);
                     }
                 }
-                TabOpenRequest::External => window.present(),
+                TabOpenRequest::External(_) => window.present(),
                 _ => {}
             }
             return true;
@@ -2094,6 +2108,8 @@ impl AppWindow {
 
     async fn open_one(self: &Rc<Self>, path: PathBuf, request: TabOpenRequest) {
         if self.activate_open_tab(&path, &request) { return; }
+        let replace = matches!(request, TabOpenRequest::Replace | TabOpenRequest::External(ExternalFileOpenMode::CurrentWindow));
+        let original = replace.then(|| self.active_tab()).flatten();
         let candidates: Vec<PathBuf> = self.open_targets(&request).iter()
             .flat_map(|w| w.tab_states.borrow().iter()
                 .filter_map(|s| s.document.borrow().path.clone()).collect::<Vec<_>>())
@@ -2117,6 +2133,25 @@ impl AppWindow {
                 }
             }
             Ok(OpenedDocument::Read(Ok(snapshot))) => {
+                let target = if matches!(request, TabOpenRequest::External(ExternalFileOpenMode::NewWindow))
+                    && self.tabs.borrow().n_pages() > 0 {
+                    let Some(window) = self.create_window() else { return };
+                    window
+                } else {
+                    self.clone()
+                };
+                let mut position = None;
+                // 正在保存或已离开的标签不能替换，仍在新标签中完成打开请求。
+                if let Some(state) = original.filter(|state| self.tab_is_open(state)
+                    && state.page.is_selected() && !state.close_after_save.get() && !state.document.borrow().pending_save) {
+                    let (sender, closed) = futures_channel::oneshot::channel();
+                    state.replacement.replace(Some(sender));
+                    position = Some(self.tabs.borrow().page_position(&state.page));
+                    self.tabs.borrow().close_page(&state.page);
+                    if closed.await.is_err() || !self.can_accept_tabs() || self.activate_open_tab(&path, &request) {
+                        return;
+                    }
+                }
                 let path_str = path.to_string_lossy();
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
                 {
@@ -2125,12 +2160,22 @@ impl AppWindow {
                     crate::app::persist_settings(&settings);
                 }
                 let page = if matches!(request, TabOpenRequest::ReadOnly) {
-                    self.create_read_only_tab_with_snapshot(path, snapshot)
+                    target.create_read_only_tab_with_snapshot(path, snapshot)
                 } else {
-                    self.create_tab_with_snapshot(path, snapshot, None)
+                    target.create_tab_with_snapshot(path, snapshot, None)
                 };
-                self.tabs.borrow().set_selected_page(&page);
-                if matches!(request, TabOpenRequest::External) { self.present(); }
+                if let Some(pos) = position {
+                    let view = target.tabs.borrow();
+                    let pos = pos.min(view.n_pages() - 1);
+                    view.reorder_page(&page, pos);
+                    let mut states = target.tab_states.borrow_mut();
+                    if let Some(index) = states.iter().position(|state| state.page == page) {
+                        let state = states.remove(index);
+                        states.insert(pos as usize, state);
+                    }
+                }
+                target.tabs.borrow().set_selected_page(&page);
+                if matches!(request, TabOpenRequest::External(_)) { target.present(); }
                 if let TabOpenRequest::Workspace { query: Some(query) } = request {
                     if let Some(state) = self.tab_states.borrow().iter().find(|state| state.page == page) {
                         state.workspace_query.replace(Some(query));
@@ -2369,6 +2414,7 @@ impl AppWindow {
             last_editor_status: RefCell::new(None),
             command_state: RefCell::new(crate::bridge::command_state::CommandState::default()),
             close_after_save: std::cell::Cell::new(false),
+            replacement: RefCell::new(None),
             external_change_ui: std::cell::Cell::new(ExternalChangeUi::Idle),
             external_change_dialog: RefCell::new(None),
             noted_external_change: std::cell::Cell::new(None),
@@ -3087,6 +3133,8 @@ impl AppWindow {
             state.webview.widget().set_sensitive(true);
             if saved {
                 self.tabs.borrow().close_page(&state.page);
+            } else {
+                state.replacement.take();
             }
         }
         // 「保存后转只读」:保存失败(冲突等)就不转,内容原样留着等用户处置。
@@ -3108,7 +3156,8 @@ impl AppWindow {
 
     /// 一次保存没走到写盘那一步就被取消了(另存为没选位置):等着这次保存结果的关窗确认
     /// 中止,窗口留着。
-    fn save_did_not_happen(self: &Rc<Self>, _state: &Rc<TabState>) {
+    fn save_did_not_happen(self: &Rc<Self>, state: &Rc<TabState>) {
+        state.replacement.take();
         if self.close_save_next.borrow_mut().take().is_some() {
             self.close_prompts_cancelled();
         }
@@ -3521,7 +3570,7 @@ impl AppWindow {
         dialog.open(Some(&self.window), None::<&gio::Cancellable>, move |result| {
             if let Ok(file) = result {
                 if let Some(path) = file.path() {
-                    this.open_document_in_tab(&path);
+                    this.open_preferred_document(&path);
                 }
             }
         });
@@ -3995,7 +4044,8 @@ impl AppWindow {
             let writable = !state.document.borrow().read_only.read_only;
             let decision = super::disposition::decision_for_close(dirty, has_file, writable, this.settings.borrow().auto_save_enabled);
             if decision == super::disposition::Decision::AutoSave {
-                // 关标签也沿用「自动保存文件」:写成功之后由保存闭环再次请求关闭。
+                // 先解除这次关闭请求，保存成功后才能再次请求关闭。
+                view.close_page_finish(&closing.page, false);
                 closing.close_after_save.set(true);
                 closing.webview.widget().set_sensitive(false);
                 this.save_tab(&closing);
@@ -4033,6 +4083,7 @@ impl AppWindow {
                             closing.webview.widget().set_sensitive(true);
                         }
                         view.close_page_finish(&closing.page, false);
+                        closing.replacement.take();
                         // 取消:这一批到此为止,排在前面的已经关了,后面的留着。
                         if at_queue_head {
                             this.close_queue.borrow_mut().clear();
@@ -4054,6 +4105,9 @@ impl AppWindow {
                     .find(|s| s.page == *page)
                     .cloned();
                 if let Some(state) = matched {
+                    if let Some(sender) = state.replacement.take() {
+                        let _ = sender.send(());
+                    }
                     // 标签已移除:撤掉图片目录的登记,免得原生指针被新 WebView 复用后指到旧目录。
                     crate::editor::scheme::image_roots().remove(state.webview.widget());
                     if state.startup_cover.is_visible() && !state.document.borrow().pending_save {
@@ -4709,7 +4763,7 @@ impl AppWindow {
         let open_recent = gio::SimpleAction::new("openRecent", Some(glib::VariantTy::STRING));
         open_recent.connect_activate(move |_, parameter| {
             if let Some(path) = parameter.and_then(|v| v.str()).filter(|p| !p.is_empty()) {
-                this.open_document_in_tab(Path::new(path));
+                this.open_preferred_document(Path::new(path));
             }
         });
         self.window.add_action(&open_recent);

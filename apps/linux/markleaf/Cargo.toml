@@ -24,6 +24,7 @@ name = "probe"
 path = "src/bin/probe.rs"
 
 [dependencies]
+futures-channel = "0.3"
 gtk = { workspace = true }
 adw = { workspace = true }
 webkit = { workspace = true }

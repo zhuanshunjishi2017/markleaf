@@ -14,6 +14,24 @@ pub struct RecentEntry {
     pub at: i64,
 }
 
+/// 外部文件打开方式，与桌面设置的字段及枚举值一致。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ExternalFileOpenMode {
+    #[default]
+    NewWindow,
+    NewTab,
+    CurrentWindow,
+}
+
+impl ExternalFileOpenMode {
+    pub const OPTIONS: [Self; 3] = [Self::NewWindow, Self::NewTab, Self::CurrentWindow];
+
+    pub fn for_event(self, index: usize) -> Self {
+        if self == Self::CurrentWindow && index > 0 { Self::NewWindow } else { self }
+    }
+}
+
 /// 状态栏命令状态的显示策略(对齐 macOS StatusBarCommandDisplayMode)。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -152,6 +170,7 @@ pub struct AppSettings {
     pub image_default_directory: String,
     /// 启动时打开什么(对齐 macOS startupAction;默认恢复完整会话)。
     pub startup_action: crate::data::session::StartupAction,
+    pub external_file_open_mode: ExternalFileOpenMode,
     pub last_changelog_shown_version: Option<String>,
     pub auto_check_for_updates: bool,
     pub skipped_update_version: Option<String>,
@@ -345,6 +364,7 @@ impl Default for AppSettings {
             prefix_relative_with_dot_slash: true,
             clipboard_image_handling: "copyToAssets".into(),
             image_default_directory: String::new(),
+            external_file_open_mode: ExternalFileOpenMode::default(),
             startup_action: crate::data::session::StartupAction::RestoreSession,
             last_changelog_shown_version: None,
             auto_check_for_updates: true,
@@ -403,6 +423,20 @@ pub fn save_settings(path: &Path, settings: &AppSettings) -> std::io::Result<()>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn external_open_preferences_follow_desktop_routing() {
+        use super::ExternalFileOpenMode::*;
+        assert_eq!(AppSettings::default().external_file_open_mode, NewWindow);
+        for (mode, key) in [(NewWindow, "newWindow"), (NewTab, "newTab"), (CurrentWindow, "currentWindow")] {
+            let value = serde_json::json!({ "externalFileOpenMode": key });
+            let settings: AppSettings = serde_json::from_value(value).unwrap();
+            assert_eq!(settings.external_file_open_mode, mode);
+            assert_eq!(serde_json::to_value(settings).unwrap()["externalFileOpenMode"], key);
+            assert_eq!(mode.for_event(0), mode);
+            assert_eq!(mode.for_event(1), if mode == NewTab { NewTab } else { NewWindow });
+        }
+    }
 
     #[test]
     fn settings_without_the_startup_keys_get_the_defaults() {

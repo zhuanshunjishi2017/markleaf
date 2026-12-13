@@ -229,11 +229,14 @@ fn toggle_autosave(session: &Rc<Session>, context: Rc<Context>) {
         session.fail("文件页里找不到「自动保存文件」");
         return;
     };
+    let mode = find_combo(&window, "外部文件打开方式").expect("文件页外部文件打开方式");
+    expect!(session, mode.selected() == 0, "默认应在新窗口中打开");
+    mode.set_selected(2);
     expect!(session, !switch.is_active(), "自动保存默认应关着");
     switch.set_active(true);
     let settings_path = context.settings_path.clone();
     wait_for(session, "自动保存写入设置文件", 40, move || {
-        std::fs::read_to_string(&settings_path).is_ok_and(|text| text.contains("\"autoSaveEnabled\": true"))
+        std::fs::read_to_string(&settings_path).is_ok_and(|text| text.contains("\"autoSaveEnabled\": true") && text.contains("\"externalFileOpenMode\": \"currentWindow\""))
     }, move |session| code_highlight(session, context));
 }
 
@@ -452,6 +455,7 @@ fn reset_defaults(session: &Rc<Session>, context: Rc<Context>) {
                     session.fail("重开的文件页里找不到「自动保存文件」");
                     return;
                 };
+                expect!(session, find_combo(&window, "外部文件打开方式").is_some_and(|row| row.selected() == 0), "外部文件应恢复为新窗口");
                 expect!(session, !switch.is_active(), "恢复默认后自动保存应关着");
                 save_on_switch(session, context);
             });
