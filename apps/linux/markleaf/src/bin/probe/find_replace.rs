@@ -28,7 +28,7 @@ macro_rules! expect {
     };
 }
 
-const DOCUMENT: &str = "alpha Alpha alpha\n\n第二段 alpha 结束。\n\n```js\nalpha();\n```\n";
+const DOCUMENT: &str = "alpha Alpha alpha\n\n**第二**段 alpha 结束。\n\n```js\nalpha();\n```\n";
 
 /// 编辑器正文(判断替换结果)。
 const TEXT: &str = "document.querySelector('.ProseMirror')?.textContent ?? ''";

@@ -63,7 +63,7 @@ fn tree_skips_previews_and_cards_decode_the_document_prefix() {
         .flat_map(u16::to_le_bytes)
         .collect::<Vec<_>>();
     fs::write(root.path().join("b.txt"), utf16).unwrap();
-    fs::write(root.path().join("c.markdown"), "中".repeat(180)).unwrap();
+    fs::write(root.path().join("c.markdown"), "中".repeat(800)).unwrap();
     let tree = markleaf::workspace::model::scan_for_view(root.path(), false);
     assert_eq!(tree.len(), 3);
     assert!(tree.iter().all(|e| e.preview.is_empty()));

@@ -19,7 +19,7 @@ pub struct WorkspaceEntry {
     pub kind: WorkspaceKind,
     /// 列表模式卡片:修改时间(Unix 秒;目录/不可得 = 0)。
     pub modified: i64,
-    /// 列表模式卡片:首行内容预览(截断;目录/读取失败 = 空)。
+    /// 列表模式卡片:正文预览(截断;目录/读取失败 = 空)。
     pub preview: String,
 }
 
@@ -57,7 +57,7 @@ pub struct WorkspaceDelta {
     pub removed: Vec<WorkspaceEntry>,
 }
 
-fn is_markdown(name: &str) -> bool {
+pub(super) fn is_markdown(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     lower.ends_with(".md") || lower.ends_with(".markdown")
 }
@@ -110,7 +110,7 @@ fn scan_dir(root: &Path, relative_prefix: &str, previews: bool, out: &mut Vec<Wo
                 .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
                 .map(|d| d.as_secs() as i64)
                 .unwrap_or(0);
-            let preview = read_preview(&item.path());
+            let preview = read_preview(&item.path(), kind == WorkspaceKind::Markdown);
             out.push(WorkspaceEntry {
                 relative,
                 kind,
@@ -133,17 +133,18 @@ pub(super) fn open_document(path: &Path) -> std::io::Result<fs::File> {
 }
 
 /// 列表模式只读文件开头，沿用打开文档时的编码检测。
-fn read_preview(path: &Path) -> String {
+fn read_preview(path: &Path, markdown: bool) -> String {
     use std::io::Read;
     let Ok(file) = open_document(path) else {
         return String::new();
     };
-    let mut buffer = Vec::with_capacity(513);
-    if file.take(513).read_to_end(&mut buffer).is_err() {
+    const LIMIT: usize = 2048;
+    let mut buffer = Vec::with_capacity(LIMIT + 1);
+    if file.take((LIMIT + 1) as u64).read_to_end(&mut buffer).is_err() {
         return String::new();
     }
-    if buffer.len() > 512 {
-        buffer.truncate(512);
+    if buffer.len() > LIMIT {
+        buffer.truncate(LIMIT);
         // 字节上限可能正好切断 UTF-8 字符，不能据此把整段判作其他编码。
         if let Err(err) = std::str::from_utf8(&buffer) {
             if err.error_len().is_none() {
@@ -152,19 +153,16 @@ fn read_preview(path: &Path) -> String {
         }
     }
     let text = detect(&buffer).decoded.replace('\0', "�");
-    text.lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .map(|line| {
-            let mut chars = line.chars();
-            let head: String = chars.by_ref().take(60).collect();
-            if chars.next().is_some() {
-                format!("{head}…")
-            } else {
-                head
-            }
-        })
-        .unwrap_or_default()
+    let mut preview = String::new();
+    super::plain_text::visit_lines(&text, markdown, |_, line| {
+        if !preview.is_empty() { preview.push(' '); }
+        preview.push_str(line);
+        preview.chars().count() <= 60
+    });
+    let mut chars = preview.chars();
+    let mut head: String = chars.by_ref().take(60).collect();
+    if chars.next().is_some() { head.push('…'); }
+    head
 }
 
 /// 全量扫描(侧栏刷新数据源;文件数在产品语义内为中小规模,直接递归)。

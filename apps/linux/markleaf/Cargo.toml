@@ -30,6 +30,7 @@ webkit = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 encoding_rs = "0.8"
+regex = "1"
 notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
 chardetng = "0.1"
 sha2 = "0.10"

@@ -74,19 +74,21 @@ pub fn search_until_cancelled(root: &Path, query: &str, mode: SearchMode, cancel
         }
         if cancelled() { return Vec::new(); }
         let text = detect(&bytes).decoded;
-        for (index, line) in text.lines().enumerate() {
-            if cancelled() { return Vec::new(); }
-            let line = line.trim();
+        let markdown = super::model::is_markdown(&path.to_string_lossy());
+        super::plain_text::visit_lines(&text, markdown, |number, line| {
+            if cancelled() { return false; }
             let lower = line.to_lowercase();
             if let Some(offset) = lower.find(&query_lower) {
-                // 大小写转换会改变 UTF-8 字节长度，不能直接用命中偏移切原文。
-                let start = lower[..offset].chars().count().saturating_sub(24);
-                let mut excerpt = line.chars().skip(start).take(120).collect::<String>().replace('\0', "�");
-                if start > 0 { excerpt.insert(0, '…'); }
-                hits.push(SearchHit { path, line: index + 1, excerpt });
-                break;
+                // 大小写转换可能改变 UTF-8 字节长度，不能用命中偏移切原文。
+                let start = lower[..offset].chars().count().saturating_sub(2);
+                let excerpt = line.chars().skip(start).take(query_lower.chars().count() + 42)
+                    .collect::<String>().replace('\0', "�");
+                hits.push(SearchHit { path: path.clone(), line: number, excerpt });
+                return false;
             }
-        }
+            true
+        });
+        if cancelled() { return Vec::new(); }
     }
     hits
 }
