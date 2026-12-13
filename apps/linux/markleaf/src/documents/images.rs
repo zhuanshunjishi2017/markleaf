@@ -127,16 +127,16 @@ pub enum ImportError {
 
 /// 导入前的校验(对齐两端):扩展名在白名单里,且文件头与扩展名一致——改名成 `.png`
 /// 的其他文件在这里就被拒掉,不会在文档里留下一张破图。
-fn validate_image_file(source: &Path) -> Result<(), ImportError> {
+fn open_image_file(source: &Path) -> Result<std::fs::File, ImportError> {
     let Some(extension) = extension_of(source) else { return Err(ImportError::UnsupportedFormat) };
     if !IMPORT_EXTENSIONS.contains(&extension.as_str()) {
         return Err(ImportError::UnsupportedFormat);
     }
-    let mut file = std::fs::File::open(source).map_err(ImportError::Read)?;
+    let (mut file, _) = super::store::open_regular(source).map_err(ImportError::Read)?;
     let mut header = [0u8; 32];
     let filled = read_prefix(&mut file, &mut header).map_err(ImportError::Read)?;
     match detect_image(&header[..filled]) {
-        Some(kind) if kind.extension == extension || (kind == JPEG && extension == "jpeg") => Ok(()),
+        Some(kind) if kind.extension == extension || (kind == JPEG && extension == "jpeg") => Ok(file),
         _ => Err(ImportError::UnsupportedFormat),
     }
 }
@@ -216,11 +216,11 @@ pub fn import_image(
     placement: ImagePlacement,
     options: ImagePathOptions,
 ) -> Result<ImportedImage, ImportError> {
-    validate_image_file(source)?;
+    let file = open_image_file(source)?;
     let document_dir = document_directory(document_path);
     let (physical, unsaved_fallback) = match (placement, document_dir) {
         (ImagePlacement::CopyToAssets, Some(document_dir)) => {
-            (copy_into_assets(source, &document_dir.join("assets"))?, false)
+            (copy_into_assets(file, source, &document_dir.join("assets"))?, false)
         }
         (ImagePlacement::CopyToAssets, None) => (source.to_path_buf(), true),
         (ImagePlacement::ReferenceOriginal, _) => (source.to_path_buf(), false),
@@ -233,11 +233,15 @@ pub fn import_image(
 }
 
 /// 拷到 assets 目录,返回落点(同名时自动编号)。
-fn copy_into_assets(source: &Path, assets_dir: &Path) -> Result<PathBuf, ImportError> {
+fn copy_into_assets(mut file: std::fs::File, source: &Path, assets_dir: &Path) -> Result<PathBuf, ImportError> {
+    use std::io::Seek;
+    file.rewind().map_err(ImportError::Read)?;
     std::fs::create_dir_all(assets_dir).map_err(ImportError::Copy)?;
     let file_name = source.file_name().map(Path::new).unwrap_or_else(|| Path::new("image"));
     let target = unique_target(assets_dir, file_name);
-    match std::fs::copy(source, &target) {
+    // 从已验证的描述符复制。目标被抢先创建时保留对方的文件。
+    let mut output = std::fs::File::create_new(&target).map_err(ImportError::Copy)?;
+    match std::io::copy(&mut file, &mut output) {
         Ok(_) => Ok(target),
         Err(err) => {
             let _ = std::fs::remove_file(&target);
@@ -253,7 +257,7 @@ fn copy_into_assets(source: &Path, assets_dir: &Path) -> Result<PathBuf, ImportE
 /// `Path::file_stem` 把 `a.b` 的主干当成 `a`,扩展名当成 `b`,这里用不上它。
 pub fn unique_target(dir: &Path, file_name: &Path) -> PathBuf {
     let candidate = dir.join(file_name);
-    if !candidate.exists() {
+    if candidate.symlink_metadata().is_err() {
         return candidate;
     }
     let name = file_name.file_name().unwrap_or_default().to_string_lossy();
@@ -265,7 +269,7 @@ pub fn unique_target(dir: &Path, file_name: &Path) -> PathBuf {
     };
     (2..)
         .map(|index| dir.join(format!("{stem}-{index}{extension}")))
-        .find(|candidate| !candidate.exists())
+        .find(|candidate| candidate.symlink_metadata().is_err())
         .expect("序号总会遇到空位")
 }
 
@@ -380,9 +384,13 @@ pub enum ReadError {
 
 /// 读出一张本地图片的原始数据:先看大小上限,再读文件。
 pub fn read_local_original(path: &Path) -> Result<Vec<u8>, ReadError> {
-    let length = std::fs::metadata(path).map_err(ReadError::Io)?.len();
-    check_original_length(length)?;
-    std::fs::read(path).map_err(ReadError::Io)
+    use std::io::Read;
+    let (file, metadata) = super::store::open_regular(path).map_err(ReadError::Io)?;
+    check_original_length(metadata.len())?;
+    let mut data = Vec::new();
+    file.take(MAX_ORIGINAL_BYTES + 1).read_to_end(&mut data).map_err(ReadError::Io)?;
+    check_original_length(data.len() as u64)?;
+    Ok(data)
 }
 
 /// 大小上限(下载过程中每收到一段数据都会问一次)。
@@ -569,6 +577,26 @@ mod tests {
         std::fs::write(dir.join(".hidden"), png()).expect("写文件");
         assert_eq!(unique_target(&dir, Path::new(".hidden")), dir.join(".hidden-2"));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn image_import_rejects_pipes_and_preserves_dangling_links() {
+        let dir = temp_dir("special");
+        let pipe = dir.join("pipe.png");
+        rustix::fs::mkfifoat(rustix::fs::CWD, &pipe, rustix::fs::Mode::RUSR).unwrap();
+        assert!(open_image_file(&pipe).is_err());
+        assert!(read_local_original(&pipe).is_err());
+        let source = dir.join("图.png");
+        std::fs::write(&source, png()).unwrap();
+        let assets = dir.join("assets");
+        std::fs::create_dir(&assets).unwrap();
+        let missing = dir.join("missing");
+        std::os::unix::fs::symlink(&missing, assets.join("图.png")).unwrap();
+        let image = import_image(&source, Some(&dir.join("doc.md")), ImagePlacement::CopyToAssets, ImagePathOptions::default()).unwrap();
+        assert_eq!(image.physical, assets.join("图-2.png"));
+        assert_eq!(std::fs::read(image.physical).unwrap(), png());
+        assert!(!missing.exists());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
