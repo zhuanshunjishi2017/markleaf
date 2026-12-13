@@ -15,10 +15,11 @@ mod linux_tests {
         fs::write(dir.join("existing.md"), "x").expect("写测试文档");
 
         let (tx, rx) = mpsc::channel();
-        let _watcher = WorkspaceWatcher::new(&dir, 200, move || {
+        let watcher = WorkspaceWatcher::new(&dir, 200, move || {
             let _ = tx.send(());
         }).expect("启动工作区监视");
 
+        rx.recv_timeout(Duration::from_secs(5)).expect("递归监听完成后应请求校准");
         let entries = markleaf::workspace::model::scan_workspace(&dir);
         assert_eq!(entries.len(), 1);
         assert!(
@@ -31,6 +32,10 @@ mod linux_tests {
 
         let changed = rx.recv_timeout(Duration::from_secs(5)).is_ok();
         assert!(changed, "建文件应触发防抖后的变更回调");
+        fs::write(dir.join("pending.md"), "pending").unwrap();
+        drop(watcher);
+        assert!(matches!(rx.recv_timeout(Duration::from_secs(5)), Err(mpsc::RecvTimeoutError::Disconnected)),
+            "切走工作区后应停止回调并释放监视线程");
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -70,6 +70,7 @@ pub struct Sidebar {
     search_scroll: ScrolledWindow,
     search_status: gtk::Label,
     search_cancel: RefCell<Option<Arc<AtomicBool>>>,
+    search_again: std::cell::Cell<bool>,
     /// 大纲列表(第 0 列显示文本,第 1 列 position 字符串,第 2 列标题文本)。
     outline_store: gtk::TreeStore,
     outline_view: gtk::TreeView,
@@ -264,6 +265,7 @@ impl Sidebar {
             search_scroll,
             search_status,
             search_cancel: RefCell::new(None),
+            search_again: std::cell::Cell::new(false),
             outline_store,
             outline_view: outline_view.clone(),
             outline_cache: RefCell::new(Vec::new()),
@@ -564,6 +566,13 @@ impl Sidebar {
         if root.is_none() { return; }
         if !same_workspace {
             self.stack.set_visible_child_name("workspace");
+        } else if !self.search_entry.text().trim().is_empty() {
+            // 树模式只记录路径；即使树没变，正文命中也可能随外部编辑变化。
+            if self.search_cancel.borrow().is_some() {
+                self.search_again.set(true);
+            } else if self.search_debounce.borrow().is_none() {
+                self.start_search();
+            }
         }
         self.refresh_entries();
     }
@@ -1084,6 +1093,7 @@ impl Sidebar {
     }
 
     pub(super) fn cancel_search(&self) {
+        self.search_again.set(false);
         if let Some(timer) = self.search_debounce.borrow_mut().take() {
             timer.remove();
         }
@@ -1106,9 +1116,18 @@ impl Sidebar {
                 search_until_cancelled(&directory, &query, SearchMode::Combined, || stop.load(Ordering::Relaxed))
             }).await;
             if cancel.load(Ordering::Relaxed) { return; }
-            if let (Some(sidebar), Ok(hits)) = (weak.upgrade(), result) {
-                sidebar.search_cancel.borrow_mut().take();
-                sidebar.show_search_results(&hits, &root);
+            if let Some(sidebar) = weak.upgrade() {
+                sidebar.search_cancel.take();
+                match result {
+                    Ok(hits) => sidebar.show_search_results(&hits, &root),
+                    Err(_) => {
+                        log::warn!("[workspace] 搜索任务失败");
+                        sidebar.show_search_results(&[], &root);
+                    }
+                }
+                if sidebar.search_again.replace(false) {
+                    sidebar.start_search();
+                }
             }
         });
     }

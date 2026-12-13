@@ -373,8 +373,21 @@ pub fn run(session: &Rc<Session>) {
     let context = Rc::new(Context { _scratch: scratch, window, locked });
     let started = context.clone();
     step(session, 600, move |session| {
-        workspace_match(session, started, |session, context| {
-            wait_loaded(session, context, 80, open_and_type);
+        let entry = find_by_name(started.window.gtk_window(), "workspace-search").unwrap()
+            .downcast::<gtk::SearchEntry>().unwrap();
+        entry.set_text("外部修改");
+        step(session, 900, move |session| {
+            let view = find_by_name(started.window.gtk_window(), "workspace-results").unwrap()
+                .downcast::<gtk::TreeView>().unwrap();
+            expect!(session, view.model().unwrap().iter_n_children(None) == 0, "写入前应无结果");
+            std::fs::write(&started.locked, "alpha alpha\n外部修改\n").unwrap();
+            step(session, 1800, move |session| {
+                expect!(session, view.model().unwrap().iter_n_children(None) == 1,
+                    "工作区文档只改正文时也应刷新当前搜索结果");
+                workspace_match(session, started, |session, context| {
+                    wait_loaded(session, context, 80, open_and_type);
+                });
+            });
         });
     });
 }

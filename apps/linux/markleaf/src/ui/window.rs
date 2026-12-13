@@ -4951,12 +4951,7 @@ impl AppWindow {
             "refresh" => {
                 refresh();
             }
-            "closeWorkspace" => {
-                self.sidebar.set_workspace_root(None);
-                *self.workspace_root.borrow_mut() = None;
-                *self.watcher.borrow_mut() = None;
-                self.set_status(&self.tr_text("已关闭工作区"));
-            }
+            "closeWorkspace" => self.close_workspace(),
             _ => {}
         }
     }
