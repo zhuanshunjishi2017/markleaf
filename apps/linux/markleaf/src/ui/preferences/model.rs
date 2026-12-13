@@ -40,6 +40,8 @@ pub fn restore_page_defaults(settings: &mut AppSettings, page: PreferencesPage) 
         PreferencesPage::File => {
             settings.startup_action = defaults.startup_action;
             settings.external_file_open_mode = defaults.external_file_open_mode;
+            settings.multi_tab_enabled = defaults.multi_tab_enabled;
+            settings.workspace_open_in_new_tab = defaults.workspace_open_in_new_tab;
             settings.auto_save_enabled = defaults.auto_save_enabled;
             settings.save_on_document_switch = defaults.save_on_document_switch;
             settings.snapshot_interval_seconds = defaults.snapshot_interval_seconds;
@@ -179,6 +181,8 @@ mod tests {
         // 恢复「文件」不能顺手改掉外观、最近项目、会话位置或用户快捷键。
         let mut settings = AppSettings {
             startup_action: StartupAction::NewDocument,
+            multi_tab_enabled: false,
+            workspace_open_in_new_tab: false,
             auto_save_enabled: true,
             save_on_document_switch: false,
             snapshot_interval_seconds: 99,
@@ -195,6 +199,7 @@ mod tests {
         };
         restore_page_defaults(&mut settings, PreferencesPage::File);
         assert_eq!(settings.startup_action, StartupAction::RestoreSession);
+        assert!(settings.multi_tab_enabled && settings.workspace_open_in_new_tab);
         assert!(!settings.auto_save_enabled);
         assert!(settings.save_on_document_switch);
         assert_eq!(settings.snapshot_interval_seconds, 30);

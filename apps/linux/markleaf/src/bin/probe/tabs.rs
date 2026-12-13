@@ -329,11 +329,28 @@ pub fn run(session: &Rc<Session>) {
                     expect!(session, windows.borrow().len() == 3, "后续文件应另开窗口");
                     let third = windows.borrow()[2].clone();
                     expect!(session, third.tab_paths() == [d.to_string_lossy()], "新窗口应显示 d.md");
-                    third.gtk_window().close();
-                    second.gtk_window().close();
-                    window.present();
-                    window.open_document_in_tab(&docs[2]);
-                    check_outline(session, window);
+                    settings.borrow_mut().multi_tab_enabled = false;
+                    third.apply_preferences_to_all();
+                    activate_command(&third, "newPlainText");
+                    step(session, 600, move |session| {
+                        expect!(session, tab_count(&third) == 1 && third.tab_paths().is_empty(),
+                            "单文档新建文本应替换原文档");
+                        third.open_document_in_tab(&a);
+                        step(session, 900, move |session| {
+                            expect!(session, tab_count(&third) == 1 && third.tab_paths() == [a.to_string_lossy()],
+                                "单文档打开应复用当前标签");
+                            third.open_document_recovered(None, "# 恢复草稿".into());
+                            expect!(session, windows.borrow().len() == 4 && tab_count(&third) == 1,
+                                "单文档恢复应另开窗口并保留原文档");
+                            settings.borrow_mut().multi_tab_enabled = true;
+                            third.apply_preferences_to_all();
+                            third.gtk_window().close();
+                            second.gtk_window().close();
+                            window.present();
+                            window.open_document_in_tab(&docs[2]);
+                            check_outline(session, window);
+                        });
+                    });
                 });
             });
         });

@@ -85,20 +85,56 @@ fn file_page(lang: &str, owner: &Rc<AppWindow>, settings: &AppSettings) -> adw::
             commit(&owner_for_startup);
         },
     ));
-    let modes = crate::data::settings::ExternalFileOpenMode::OPTIONS;
+    use crate::data::settings::ExternalFileOpenMode;
+    let labels = [
+        tr(lang, "在新窗口中打开"),
+        tr(lang, "在当前窗口的新标签页中打开"),
+        tr(lang, "在当前标签页中打开"),
+    ];
     let target = owner.clone();
-    startup.add(&tr_combo(
-        lang,
-        "外部文件打开方式",
-        &["在新窗口中打开", "在当前窗口的新标签页中打开", "在当前标签页中打开"].map(|key| tr(lang, key)),
-        modes.iter().position(|mode| *mode == settings.external_file_open_mode).unwrap_or_default() as u32,
-        move |index| {
-            if let Some(mode) = modes.get(index as usize) {
-                target.settings().borrow_mut().external_file_open_mode = *mode;
-                commit(&target);
-            }
-        },
-    ));
+    let updating = Rc::new(std::cell::Cell::new(false));
+    let guard = updating.clone();
+    let external = tr_combo(lang, "外部文件打开方式", &labels, 0, move |index| {
+        if guard.get() { return; }
+        let multi = target.settings().borrow().multi_tab_enabled;
+        target.settings().borrow_mut().external_file_open_mode = match index {
+            0 => ExternalFileOpenMode::NewWindow,
+            1 if multi => ExternalFileOpenMode::NewTab,
+            _ => ExternalFileOpenMode::CurrentWindow,
+        };
+        commit(&target);
+    });
+    let target = owner.clone();
+    let guard = updating.clone();
+    let workspace = tr_combo(lang, "工作区文件打开方式",
+        &["在新标签页中打开", "在当前标签中打开"].map(|key| tr(lang, key)), 0, move |index| {
+            if guard.get() { return; }
+            target.settings().borrow_mut().workspace_open_in_new_tab = index == 0;
+            commit(&target);
+        });
+    startup.add(&external);
+    startup.add(&workspace);
+    // 单文档模式只提供有效目标。重建列表时不要让 GTK 的默认选项写回设置。
+    let refresh = move |settings: &AppSettings| {
+        updating.set(true);
+        let multi = settings.multi_tab_enabled;
+        let modes = ExternalFileOpenMode::OPTIONS;
+        let options: Vec<_> = modes.iter().zip(&labels)
+            .filter(|(mode, _)| multi || **mode != ExternalFileOpenMode::NewTab).collect();
+        let names = options.iter().map(|(_, label)| label.as_str()).collect::<Vec<_>>();
+        external.set_model(Some(&gtk::StringList::new(&names)));
+        external.set_selected(options.iter().position(|(mode, _)| **mode == settings.external_file_open_mode).unwrap_or(0) as u32);
+        workspace.set_sensitive(multi);
+        workspace.set_selected(u32::from(multi && !settings.workspace_open_in_new_tab));
+        updating.set(false);
+    };
+    refresh(settings);
+    let target = owner.clone();
+    startup.add(&tr_switch(lang, "启用多标签页", settings.multi_tab_enabled, move |on| {
+        target.settings().borrow_mut().multi_tab_enabled = on;
+        commit(&target);
+        refresh(&target.settings().borrow());
+    }));
     page.add(&startup);
 
     let save = tr_group(lang, "保存选项");

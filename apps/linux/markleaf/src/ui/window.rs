@@ -1723,6 +1723,7 @@ impl AppWindow {
     }
 
     fn apply_preferences(self: &Rc<Self>) {
+        self.refresh_tab_mode();
         let old_language = self.lang();
         let new_language = crate::l10n::resolve_language(&self.settings.borrow().display_language);
         let language_changed = new_language != old_language;
@@ -2125,7 +2126,15 @@ impl AppWindow {
             if let Some(ready) = ready { let _ = ready.await; }
         }
         if !self.can_accept_tabs() || self.activate_open_tab(&path, &request) { return; }
-        let replace = matches!(request, TabOpenRequest::Replace | TabOpenRequest::External(ExternalFileOpenMode::CurrentWindow));
+        let replace = {
+            let settings = self.settings.borrow();
+            match request {
+                TabOpenRequest::External(mode) => mode == ExternalFileOpenMode::CurrentWindow,
+                TabOpenRequest::Workspace { .. } => !settings.multi_tab_enabled || !settings.workspace_open_in_new_tab,
+                TabOpenRequest::Replace => true,
+                _ => !settings.multi_tab_enabled,
+            }
+        };
         let original = replace.then(|| self.active_tab()).flatten();
         let candidates: Vec<PathBuf> = self.open_targets(&request).iter()
             .flat_map(|w| w.tab_states.borrow().iter()
@@ -2161,13 +2170,9 @@ impl AppWindow {
                 // 正在保存或已离开的标签不能替换，仍在新标签中完成打开请求。
                 if let Some(state) = original.filter(|state| self.tab_is_open(state)
                     && state.page.is_selected() && !state.close_after_save.get() && !state.document.borrow().pending_save) {
-                    let (sender, closed) = futures_channel::oneshot::channel();
-                    state.replacement.replace(Some(sender));
-                    position = Some(self.tabs.borrow().page_position(&state.page));
-                    self.tabs.borrow().close_page(&state.page);
-                    if closed.await.is_err() || !self.can_accept_tabs() || self.activate_open_tab(&path, &request) {
-                        return;
-                    }
+                    let Some(index) = self.close_for_replacement(&state).await else { return };
+                    position = Some(index);
+                    if self.activate_open_tab(&path, &request) { return; }
                 }
                 let path_str = path.to_string_lossy();
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -2181,16 +2186,7 @@ impl AppWindow {
                 } else {
                     target.create_tab_with_snapshot(path, snapshot, None)
                 };
-                if let Some(pos) = position {
-                    let view = target.tabs.borrow();
-                    let pos = pos.min(view.n_pages() - 1);
-                    view.reorder_page(&page, pos);
-                    let mut states = target.tab_states.borrow_mut();
-                    if let Some(index) = states.iter().position(|state| state.page == page) {
-                        let state = states.remove(index);
-                        states.insert(pos as usize, state);
-                    }
-                }
+                target.restore_tab_position(&page, position);
                 target.tabs.borrow().set_selected_page(&page);
                 if matches!(request, TabOpenRequest::External(_)) { target.present(); }
                 if let TabOpenRequest::Workspace { query: Some(query) } = request {
@@ -2250,7 +2246,7 @@ impl AppWindow {
                 return false;
             }
         };
-        let window = if new_window {
+        let window = if new_window || (!self.settings.borrow().multi_tab_enabled && self.active_tab().is_some()) {
             let Some(window) = self.create_window() else { return false; };
             window
         } else {
@@ -2289,6 +2285,17 @@ impl AppWindow {
 
     /// 以恢复内容打开:文件存在则以恢复 markdown 载入并置脏(保留快照至下次保存)。
     pub fn open_document_recovered(self: &Rc<Self>, path: Option<&Path>, markdown: String) {
+        // 单文档模式下恢复草稿不替换当前内容，也不把草稿藏在不可见的标签里。
+        if !self.settings.borrow().multi_tab_enabled && self.active_tab().is_some() {
+            if let Some(window) = self.create_window() {
+                window.load_recovered_document(path, markdown);
+                return;
+            }
+        }
+        self.load_recovered_document(path, markdown);
+    }
+
+    fn load_recovered_document(self: &Rc<Self>, path: Option<&Path>, markdown: String) {
         let Some(path) = path else {
             let page = self.create_tab_inner(
                 None,
@@ -2329,8 +2336,50 @@ impl AppWindow {
         self.create_tab_inner(Some(path), snapshot, None, "markdown", true, None)
     }
 
-    fn create_tab_blank_with_type(self: &Rc<Self>, document_type: &str) {
+    async fn close_for_replacement(self: &Rc<Self>, state: &Rc<TabState>) -> Option<i32> {
+        if state.replacement.borrow().is_some() || state.close_after_save.get() || state.document.borrow().pending_save {
+            return None;
+        }
+        let (sender, closed) = futures_channel::oneshot::channel();
+        state.replacement.replace(Some(sender));
+        let position = self.tabs.borrow().page_position(&state.page);
+        self.tabs.borrow().close_page(&state.page);
+        closed.await.ok()?;
+        self.can_accept_tabs().then_some(position)
+    }
+
+    fn restore_tab_position(&self, page: &adw::TabPage, position: Option<i32>) {
+        if let Some(pos) = position {
+            let view = self.tabs.borrow();
+            let pos = pos.min(view.n_pages() - 1);
+            view.reorder_page(page, pos);
+            let mut states = self.tab_states.borrow_mut();
+            if let Some(index) = states.iter().position(|state| state.page == *page) {
+                let state = states.remove(index);
+                states.insert(pos as usize, state);
+            }
+        }
+    }
+
+    fn create_tab_blank_with_type(self: &Rc<Self>, document_type: &'static str) {
+        if !self.settings.borrow().multi_tab_enabled {
+            if let Some(state) = self.active_tab() {
+                let this = self.clone();
+                glib::spawn_future_local(async move {
+                    if !this.tab_is_open(&state) || !state.page.is_selected() { return; }
+                    if let Some(pos) = this.close_for_replacement(&state).await {
+                        this.add_blank_document(document_type, Some(pos));
+                    }
+                });
+                return;
+            }
+        }
+        self.add_blank_document(document_type, None);
+    }
+
+    fn add_blank_document(self: &Rc<Self>, document_type: &str, position: Option<i32>) {
         let page = self.create_tab_inner(None, DocumentSnapshot::default(), None, document_type, false, None);
+        self.restore_tab_position(&page, position);
         self.tabs.borrow().set_selected_page(&page);
     }
 
@@ -2405,6 +2454,7 @@ impl AppWindow {
         };
         let tab_name = self.tab_display_name(&document);
         page.set_title(tab_name.as_str());
+        if page.is_selected() { self.refresh_tab_mode(); }
 
         let session = Rc::new(RefCell::new(EditorSessionState::new()));
         session.borrow_mut().start_document(&document_id);
@@ -4019,6 +4069,7 @@ impl AppWindow {
         let read_only = if document.read_only.read_only { self.tr_text("只读") } else { String::new() };
         let title = if read_only.is_empty() { format!("{name}{marker}") } else { format!("{name}{marker} · {read_only}") };
         state.page.set_title(&title);
+        if state.page.is_selected() { self.refresh_tab_mode(); }
     }
 
     /// 把标签当前的文档目录登记给图片 scheme(相对路径的图片按它解析)。
@@ -4678,7 +4729,16 @@ impl AppWindow {
         }
     }
 
+    fn refresh_tab_mode(&self) {
+        let enabled = self.settings.borrow().multi_tab_enabled;
+        self.tab_bar.set_visible(enabled);
+        let title = self.tabs.borrow().selected_page().filter(|_| !enabled)
+            .map(|page| page.title()).filter(|title| !title.is_empty());
+        self.window.set_title(Some(title.as_deref().unwrap_or("MarkLeaf")));
+    }
+
     fn refresh_selected_tab_ui(self: &Rc<Self>) {
+        self.refresh_tab_mode();
         self.refresh_status_bar_visibility();
         if let Some(state) = self.active_tab() {
             self.save_action.set_enabled(menu_policy::is_save_enabled(&self.menu_state_for(&state)));

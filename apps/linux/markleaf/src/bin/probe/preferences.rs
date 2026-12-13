@@ -231,7 +231,22 @@ fn toggle_autosave(session: &Rc<Session>, context: Rc<Context>) {
     };
     let mode = find_combo(&window, "外部文件打开方式").expect("文件页外部文件打开方式");
     expect!(session, mode.selected() == 0, "默认应在新窗口中打开");
-    mode.set_selected(2);
+    let multi = find_switch(&window, "启用多标签页").expect("多标签开关");
+    let workspace = find_combo(&window, "工作区文件打开方式").expect("工作区打开方式");
+    expect!(session, multi.is_active() && workspace.selected() == 0, "默认应启用多标签和工作区新标签");
+    workspace.set_selected(1);
+    mode.set_selected(1);
+    let bar = super::widgets::find_of_type(context.window.gtk_window(), adw::TabBar::static_type()).unwrap();
+    multi.set_active(false);
+    expect!(session, !bar.is_visible() && context.window.gtk_window().title().is_some_and(|title| title.contains(".md")),
+        "关闭多标签应隐藏标签栏并显示当前文档标题");
+    expect!(session, !workspace.is_sensitive() && workspace.selected() == 0, "单文档模式应禁用工作区选项");
+    expect!(session, mode.model().unwrap().n_items() == 2 && mode.selected() == 1, "新标签应回退到当前标签");
+    multi.set_active(true);
+    expect!(session, bar.is_visible() && context.window.gtk_window().title().as_deref() == Some("MarkLeaf"),
+        "启用多标签应恢复标签栏和应用标题");
+    expect!(session, workspace.is_sensitive() && workspace.selected() == 1 && mode.selected() == 2, "应保留工作区选择和外部打开回退");
+
     expect!(session, !switch.is_active(), "自动保存默认应关着");
     switch.set_active(true);
     let settings_path = context.settings_path.clone();

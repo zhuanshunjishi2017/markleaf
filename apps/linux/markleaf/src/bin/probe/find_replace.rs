@@ -322,7 +322,8 @@ fn workspace_match(
         view.row_activated(&gtk::TreePath::from_indices(&[0]), view.column(0).as_ref());
         expect!(session, entry.text().is_empty(), "打开后应退出工作区搜索");
         wait_count(session, context, "1 / 1", 90, move |session, context| {
-            expect!(session, context.window.tab_paths().len() == 1, "重复命中不应另开标签");
+            let paths = context.window.tab_paths();
+            expect!(session, paths.len() == 1 && paths[0].ends_with("find.md"), "工作区应原位打开且重复命中不另开标签:{paths:?}");
             let find = search_entry(&context.window, "查找").unwrap();
             expect!(session, find.text() == "第二段" && find.is_mapped(), "正文命中应打开文内查找");
             next(session, context);
@@ -361,12 +362,15 @@ pub fn run(session: &Rc<Session>) {
     }
     let settings = Rc::new(RefCell::new(AppSettings {
         display_language: "zh-Hans".into(),
+        workspace_open_in_new_tab: false,
         ..AppSettings::default()
     }));
     let windows = Rc::new(RefCell::new(Vec::new()));
     let web_context = build_context(&root);
     let window = AppWindow::new(&app, &web_context, settings, windows.clone());
     window.open_workspace(scratch.path());
+    // 先开一个不同的文档，工作区正文命中应原位替换它并定位到匹配处。
+    window.open_document_in_tab(&locked);
     window.present();
     windows.borrow_mut().push(window.clone());
 

@@ -171,6 +171,8 @@ pub struct AppSettings {
     /// 启动时打开什么(对齐 macOS startupAction;默认恢复完整会话)。
     pub startup_action: crate::data::session::StartupAction,
     pub external_file_open_mode: ExternalFileOpenMode,
+    pub multi_tab_enabled: bool,
+    pub workspace_open_in_new_tab: bool,
     pub last_changelog_shown_version: Option<String>,
     pub auto_check_for_updates: bool,
     pub skipped_update_version: Option<String>,
@@ -192,6 +194,9 @@ impl AppSettings {
     /// 把设置拉回桌面端约定的合法范围。加载旧设置、偏好设置保存前都调用;
     /// 未知枚举值回退默认,避免把非法值发给内核。
     pub fn normalize(&mut self) {
+        if !self.multi_tab_enabled && self.external_file_open_mode == ExternalFileOpenMode::NewTab {
+            self.external_file_open_mode = ExternalFileOpenMode::CurrentWindow;
+        }
         self.export.normalize();
         self.sql_formatter_dialect = super::code_formatters::normalize_dialect(&self.sql_formatter_dialect).into();
         self.zoom_percent = self.zoom_percent.clamp(50, 300);
@@ -365,6 +370,8 @@ impl Default for AppSettings {
             clipboard_image_handling: "copyToAssets".into(),
             image_default_directory: String::new(),
             external_file_open_mode: ExternalFileOpenMode::default(),
+            multi_tab_enabled: true,
+            workspace_open_in_new_tab: true,
             startup_action: crate::data::session::StartupAction::RestoreSession,
             last_changelog_shown_version: None,
             auto_check_for_updates: true,
