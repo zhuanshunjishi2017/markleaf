@@ -367,7 +367,24 @@ pub fn restore_plan(tab: &SessionTab, snapshot: bool, file: bool) -> RestorePlan
 }
 
 /// 已关闭标签历史的推进(对齐 macOS ClosedTabHistoryPolicy.push):
-/// 同一条记录(同路径、同只读)只留最新的一次,新的放在末尾,超过上限丢最旧的。
+/// 仅在工作区操作成功后调用。临时读不到文件时仍保留原记录供重试。
+pub fn sync_closed_paths(history: &mut Vec<ClosedTab>, old: &Path, new: Option<&Path>) {
+    history.retain_mut(|entry| {
+        let Some(path) = entry.path.as_deref() else { return true };
+        let Ok(suffix) = Path::new(path).strip_prefix(old) else { return true };
+        let Some(base) = new else { return false };
+        let target = if suffix.as_os_str().is_empty() { base.to_owned() } else { base.join(suffix) };
+        entry.path = Some(target.to_string_lossy().into_owned());
+        true
+    });
+    // 目标路径可能还有旧记录，按原来的关闭顺序保留最新一条。
+    let mut seen = std::collections::HashSet::new();
+    history.reverse();
+    history.retain(|entry| entry.path.as_ref().is_none_or(|path| seen.insert(path.clone())));
+    history.reverse();
+}
+
+/// 同一路径只留最新的一次,新的放在末尾,超过上限丢最旧的。
 /// 未命名文档(没有路径)关掉之后内容已经不在了,重新打开只能是空白文档,
 /// 所以不记——调用方不要为它调用这个函数。
 pub fn push_closed_tab(history: Vec<ClosedTab>, record: &ClosedTab) -> Vec<ClosedTab> {
@@ -693,6 +710,22 @@ mod tests {
         assert_eq!(window_size(120, -5, (1100, 760), (1920, 1080)), (1100, 760));
         assert_eq!(window_size(1280, 800, (1100, 760), (1920, 1080)), (1280, 800));
         assert_eq!(window_size(4000, 3000, (1100, 760), (1920, 1080)), (1920, 1080));
+    }
+
+    #[test]
+    fn closed_paths_follow_workspace_changes_and_preserve_the_latest_state() {
+        let record = |path: &str| ClosedTab { path: Some(path.into()), ..Default::default() };
+        let mut history = vec![record("/new/a.md"), record("/older/a.md"), record("/old/a.md")];
+        history[2].read_only = true;
+        sync_closed_paths(&mut history, Path::new("/old"), Some(Path::new("/new")));
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[0], record("/older/a.md"));
+        assert_eq!(history[1].path.as_deref(), Some("/new/a.md"));
+        assert!(history[1].read_only);
+        sync_closed_paths(&mut history, Path::new("/new/a.md"), Some(Path::new("/new/b.md")));
+        assert_eq!(history[1].path.as_deref(), Some("/new/b.md"));
+        sync_closed_paths(&mut history, Path::new("/new"), None);
+        assert_eq!(history, vec![record("/older/a.md")]);
     }
 
     #[test]

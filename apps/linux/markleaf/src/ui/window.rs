@@ -5834,6 +5834,8 @@ impl AppWindow {
             windows.push(self.clone());
         }
         for window in windows {
+            crate::data::session::sync_closed_paths(&mut window.closed_tabs.borrow_mut(), old, new);
+            window.refresh_menu_actions();
             let mut changed = false;
             for state in window.tab_states.borrow().clone() {
                 let Some(path) = state.document.borrow().path.clone() else { continue };
