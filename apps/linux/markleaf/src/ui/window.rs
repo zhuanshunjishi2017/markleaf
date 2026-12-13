@@ -1110,6 +1110,16 @@ impl AppWindow {
                 },
             );
         }
+        let weak = Rc::downgrade(&this);
+        sidebar_for_handler.set_import_handler(move |count, error| {
+            if let Some(window) = weak.upgrade() {
+                if let Some(error) = error {
+                    window.set_status(&window.tr_fmt("导入失败：%@", &[&error]));
+                } else if count > 0 {
+                    window.set_status(&window.tr_fmt("已导入 %d 个文件", &[&count]));
+                }
+            }
+        });
         // 树内拖拽移动:文件系统移动 + 已打开标签同步(path/标题/恢复快照)。
         {
             let this_for_move = this.clone();
@@ -5575,8 +5585,8 @@ impl AppWindow {
         let root = root.to_path_buf();
         let dir_relative = dir_relative.to_string();
         let default_name = self.tr_text(if markdown { "未命名.md" } else { "未命名.txt" });
+        let default_name = crate::workspace::mutation::suggested_name(&root, &dir_relative, &default_name);
         let this = self.clone();
-        let dir_relative = dir_relative.to_string();
         let kind = if markdown { NewFileKind::Markdown } else { NewFileKind::PlainText };
         // 用户输入的名字经 new_file_name 定形:已带 md/markdown/txt 就原样用,否则补扩展名;
         // 同名已存在时报错(对齐 macOS)。
@@ -5608,7 +5618,8 @@ impl AppWindow {
         let root = root.to_path_buf();
         let dir_relative = dir_relative.to_string();
         let this = self.clone();
-        self.prompt_text_input(&self.tr_text("新建文件夹"), "", move |name| {
+        let initial = crate::workspace::mutation::suggested_name(&root, &dir_relative, &self.tr_text("新建文件夹"));
+        self.prompt_text_input(&self.tr_text("新建文件夹"), &initial, move |name| {
             if name.is_empty() {
                 return;
             }

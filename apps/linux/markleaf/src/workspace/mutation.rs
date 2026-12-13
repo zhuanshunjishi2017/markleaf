@@ -13,33 +13,60 @@ fn resolve(root: &Path, relative: &str) -> PathBuf {
     root.join(safe)
 }
 
-pub fn unique_path(target: &Path) -> PathBuf {
-    // 同名去重:未命名.md → 未命名-2.md → 未命名-3.md(保留扩展名)。
-    if !target.exists() {
-        return target.to_path_buf();
-    }
-    let stem = target
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let ext = target
-        .extension()
-        .map(|s| format!(".{}", s.to_string_lossy()))
-        .unwrap_or_default();
-    for index in 2..1000 {
-        let candidate = target.with_file_name(format!("{stem}-{index}{ext}"));
-        if !candidate.exists() {
-            return candidate;
+// 与 macOS 的 availableWorkspaceName 一致。候选仅用于建议；实际创建必须独占。
+fn candidates(target: &Path) -> impl Iterator<Item = PathBuf> + '_ {
+    let stem = target.file_stem().unwrap_or_default();
+    std::iter::once(target.to_path_buf()).chain((2u64..).map(move |index| {
+        let mut name = stem.to_os_string();
+        name.push(format!(" {index}"));
+        if let Some(ext) = target.extension() {
+            name.push(".");
+            name.push(ext);
         }
-    }
-    target.with_file_name(format!("{stem}-new{ext}"))
+        target.with_file_name(name)
+    }))
 }
 
-fn ensure_parent(target: &Path) -> std::io::Result<()> {
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent)?;
+pub fn suggested_name(root: &Path, directory: &str, name: &str) -> String {
+    let target = resolve(root, directory).join(name);
+    let suggested = candidates(&target)
+        .find(|path| path.symlink_metadata().is_err())
+        .and_then(|path| path.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .unwrap_or_else(|| name.to_string());
+    suggested
+}
+
+fn destination(root: &Path, relative: &str) -> std::io::Result<PathBuf> {
+    let root_abs = root.canonicalize()?;
+    let mut dir = root.to_path_buf();
+    for part in relative.split('/').filter(|s| !s.is_empty()) {
+        if part == "." || part == ".." { return Err(NameError::NotSingleSegment.into()); }
+        dir.push(part);
+        match fs::create_dir(&dir) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
+            result => result?,
+        }
+        if !dir.canonicalize()?.starts_with(&root_abs) || !dir.is_dir() {
+            return Err(NameError::NotSingleSegment.into());
+        }
     }
-    Ok(())
+    Ok(dir)
+}
+
+pub fn import_file(root: &Path, directory: &str, source: &Path) -> std::io::Result<PathBuf> {
+    let name = source.file_name().ok_or(NameError::NotSingleSegment)?;
+    if !source.is_file() { return Err(std::io::ErrorKind::InvalidInput.into()); }
+    let dir = destination(root, directory)?;
+    let mut temp = tempfile::NamedTempFile::new_in(&dir)?;
+    std::io::copy(&mut fs::File::open(source)?, temp.as_file_mut())?;
+    for path in candidates(&dir.join(name)) {
+        match temp.persist_noclobber(&path) {
+            Ok(_) => return Ok(path),
+            Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => temp = e.file,
+            Err(e) => return Err(e.error),
+        }
+    }
+    Err(NameError::AlreadyExists.into())
 }
 
 /// 名字不可用的情形;文案经 [`std::fmt::Display`] 按进程级语言给出。
@@ -122,32 +149,40 @@ pub fn new_file_name(requested: &str, kind: NewFileKind) -> Result<String, NameE
 /// `requested` 是用户输入的名字(Some)或缺省名(None);用户输入的名字按 [`new_file_name`]
 /// 定形,同名已存在时报错;缺省名同名自动追加序号。
 pub fn create_file(root: &Path, dir_relative: &str, requested: Option<&str>, kind: NewFileKind) -> std::io::Result<PathBuf> {
-    let dir = resolve(root, dir_relative);
-    let target = match requested {
-        // 用户给了名字:同名已存在就报错,不替用户改名(对齐 macOS)。
-        Some(input) => {
-            let target = dir.join(new_file_name(input, kind)?);
-            if target.exists() {
-                return Err(NameError::AlreadyExists.into());
-            }
-            target
-        }
-        None => unique_path(&dir.join(crate::l10n::t(match kind {
+    use std::io::Write;
+    let name = match requested {
+        Some(input) => new_file_name(input, kind)?,
+        None => crate::l10n::t(match kind {
             NewFileKind::Markdown => "未命名.md",
             NewFileKind::PlainText => "未命名.txt",
-        }))),
+        }),
     };
-    ensure_parent(&target)?;
-    fs::write(&target, if kind == NewFileKind::Markdown { "# \n" } else { "" })?;
-    Ok(target)
+    let dir = destination(root, dir_relative)?;
+    for path in candidates(&dir.join(name)) {
+        match fs::File::create_new(&path) {
+            Ok(mut file) => {
+                if kind == NewFileKind::Markdown {
+                    file.write_all(b"# \n")?;
+                }
+                return Ok(path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                if requested.is_some() { return Err(NameError::AlreadyExists.into()); }
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Err(NameError::AlreadyExists.into())
 }
 
-/// 在相对目录下新建文件夹;名字先过 [`single_segment_name`]。
+/// 用户已在输入框确认名称，发生冲突时不擅自更名。
 pub fn create_folder(root: &Path, dir_relative: &str, name: &str) -> std::io::Result<PathBuf> {
-    let dir = resolve(root, dir_relative);
-    let target = unique_path(&dir.join(single_segment_name(name)?));
-    fs::create_dir_all(&target)?;
-    Ok(target)
+    let name = single_segment_name(name)?;
+    let target = destination(root, dir_relative)?.join(name);
+    match fs::create_dir(&target) {
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(NameError::AlreadyExists.into()),
+        result => result.map(|_| target),
+    }
 }
 
 /// 重命名(同目录内);返回新相对路径。目标同名已存在时报错。
@@ -343,6 +378,37 @@ mod tests {
 mod file_tests {
     use super::*;
     use crate::workspace::{model::scan_workspace, search::{SearchMode, search_workspace}};
+
+    #[test]
+    fn imports_and_new_files_do_not_clobber_existing_names_or_dangling_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let src = root.join("会议.md");
+        fs::write(&src, "incoming").unwrap();
+        let folder = create_folder(root, "", "docs").unwrap();
+        assert!(create_folder(root, "", "docs").is_err());
+        fs::write(folder.join("会议.md"), "old").unwrap();
+        let missing = root.join("missing");
+        std::os::unix::fs::symlink(&missing, folder.join("会议 2.md")).unwrap();
+        assert_eq!(suggested_name(root, "docs", "会议.md"), "会议 3.md");
+        assert!(create_file(root, "docs", Some("会议 2.md"), NewFileKind::Markdown).is_err());
+        assert_eq!(import_file(root, "docs", &src).unwrap(), folder.join("会议 3.md"));
+        assert_eq!(fs::read(folder.join("会议 3.md")).unwrap(), b"incoming");
+        assert_eq!(fs::read(folder.join("会议.md")).unwrap(), b"old");
+        assert!(!missing.exists());
+    }
+
+    #[test]
+    fn concurrent_default_names_are_distinct() {
+        let dir = tempfile::tempdir().unwrap();
+        let names = std::thread::scope(|s| {
+            let tasks: Vec<_> = (0..12).map(|_| s.spawn(|| {
+                create_file(dir.path(), "", None, NewFileKind::Markdown).unwrap()
+            })).collect();
+            tasks.into_iter().map(|task| task.join().unwrap()).collect::<std::collections::HashSet<_>>()
+        });
+        assert_eq!(names.len(), 12);
+    }
 
     #[test]
     fn imported_markdown_is_listed_searchable_and_copied_with_its_encoding() {

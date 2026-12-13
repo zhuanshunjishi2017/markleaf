@@ -32,6 +32,7 @@ fn stack_page_title(name: &str) -> Option<&'static str> {
 #[allow(deprecated)]
 type OpenPathHandler = Box<dyn Fn(&PathBuf)>;
 type ContextCommandHandler = Box<dyn Fn(&ContextTarget, &str, &str)>;
+type ImportHandler = Box<dyn Fn(usize, Option<String>)>;
 type MoveEntryHandler = Box<dyn Fn(&str, &str)>;
 
 /// 右键目标类别:工作区背景 / 文件夹 / 文件。
@@ -90,6 +91,7 @@ pub struct Sidebar {
     on_context_command: RefCell<ContextCommandHandler>,
     /// 树内拖拽移动回调(旧相对路径, 目标目录相对路径)。
     on_move_entry: RefCell<MoveEntryHandler>,
+    on_import: RefCell<ImportHandler>,
     /// 当前打开的工作区右键 Popover(防手势重复触发叠加)。
     active_workspace_popover: RefCell<Option<gtk::Popover>>,
     /// 界面语言(创建时由窗口传入;右键菜单等延迟构建的文案用它)。
@@ -248,6 +250,7 @@ impl Sidebar {
             sort_ascending: std::cell::Cell::new(true),
             on_context_command: RefCell::new(Box::new(|_, _, _| {})),
             on_move_entry: RefCell::new(Box::new(|_, _| {})),
+            on_import: RefCell::new(Box::new(|_, _| {})),
             active_workspace_popover: RefCell::new(None),
             lang: RefCell::new(lang.to_string()),
             stack_pages: vec![
@@ -431,53 +434,17 @@ impl Sidebar {
                     _ => *start_cell = None,
                 }
             });
-            drag.connect_drag_end(move |gesture, _x_drag, _y_drag| {
-                let Some((start_x, start_y, source_relative)) = start.borrow_mut().take() else {
-                    return;
-                };
-                let (end_x, end_y) = gesture.offset().unwrap_or((start_x, start_y));
-                let (end_x, end_y) = (start_x + end_x, start_y + end_y);
+            drag.connect_drag_end(move |_, dx, dy| {
+                let Some((x, y, source_relative)) = start.borrow_mut().take() else { return };
                 let view = &this_for_end.tree_view;
-                let (bin_x, bin_y) = view.convert_widget_to_bin_window_coords(end_x as i32, end_y as i32);
-                let row_path = view.path_at_pos(bin_x, bin_y).and_then(|(path, _c, _x, _y)| path);
-                // 落点:文件夹行 = 其下;文件行/背景 = 其所在目录(默认根)。
-                let target_dir = row_path.and_then(|path| {
-                    let store = &this_for_end.tree_store;
-                    store.iter(&path).map(|iter| {
-                        store.get_value(&iter, 1).get::<String>().unwrap_or_default()
-                    })
-                });
-                let target_dir = match target_dir {
-                    Some(hit) => {
-                        let is_folder = this_for_end
-                            .cached_entries
-                            .borrow()
-                            .iter()
-                            .any(|entry| entry.relative == hit && entry.kind == WorkspaceKind::Folder);
-                        if is_folder {
-                            if source_relative == hit
-                                || hit.starts_with(&format!("{source_relative}/"))
-                            {
-                                return; // 拖进自身或自身子目录:忽略。
-                            }
-                            if let Some(parent) = source_relative.rsplit_once('/') {
-                                if parent.0 == hit {
-                                    return; // 同目录:忽略。
-                                }
-                            }
-                            hit
-                        } else {
-                            match hit.rsplit_once('/') {
-                                Some((parent, _)) => parent.to_string(),
-                                None => String::new(),
-                            }
-                        }
-                    }
-                    None => String::new(),
-                };
-                let same_dir = source_relative.rsplit_once('/').map(|(parent, _)| parent).unwrap_or("")
-                    == target_dir;
-                if same_dir || source_relative == target_dir {
+                let (end_x, end_y) = ((x + dx) as i32, (y + dy) as i32);
+                if !view.drag_check_threshold(x as i32, y as i32, end_x, end_y)
+                    || !(0..view.width()).contains(&end_x) || !(0..view.height()).contains(&end_y) {
+                    return;
+                }
+                let target_dir = this_for_end.drop_directory(end_x, end_y);
+                if source_relative.rsplit_once('/').map_or("", |(parent, _)| parent) == target_dir
+                    || std::path::Path::new(&target_dir).starts_with(&source_relative) {
                     return;
                 }
                 (this_for_end.on_move_entry.borrow())(&source_relative, &target_dir);
@@ -485,45 +452,29 @@ impl Sidebar {
             this_for_drag.tree_view.add_controller(drag);
         }
 
-        // 外部文件拖入(DropTarget):.md/.txt 拷贝到工作区根。
-        {
-            let this_for_drop = this.clone();
-            let this_for_drop_signal = this_for_drop.clone();
-            let drop_target = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
-            drop_target.connect_drop(move |_drop_target, value, _x, _y| {
-                let Ok(file_list) = value.get::<gdk::FileList>() else {
-                    return false;
-                };
-                let Some(root_dir) = this_for_drop_signal.current_workspace_root.borrow().clone() else {
-                    return false;
-                };
-                let mut copied = 0usize;
-                for file in file_list.files() {
-                    let Some(path) = file.path() else { continue };
-                    let ext = path
-                        .extension()
-                        .map(|e| e.to_string_lossy().to_lowercase())
-                        .unwrap_or_default();
-                    if ext != "md" && ext != "markdown" && ext != "txt" {
-                        continue;
-                    }
-                    let name = path
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| format!("import.{ext}"));
-                    let target = crate::workspace::mutation::unique_path(&root_dir.join(&name));
-                    if std::fs::copy(&path, &target).is_ok() {
-                        copied += 1;
-                    }
+        // 内部移动与外部导入遵循相同的落点规则。
+        let weak = Rc::downgrade(&this);
+        let drop_target = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
+        drop_target.connect_drop(move |_, value, x, y| {
+            let Some(sidebar) = weak.upgrade() else { return false };
+            let Ok(files) = value.get::<gdk::FileList>() else { return false };
+            let Some(root) = sidebar.current_workspace_root.borrow().clone() else { return false };
+            let directory = sidebar.drop_directory(x as i32, y as i32);
+            let mut copied = 0;
+            let mut error = None;
+            for path in files.files().iter().filter_map(|file| file.path()) {
+                let ext = path.extension().and_then(|ext| ext.to_str()).unwrap_or("").to_ascii_lowercase();
+                if !matches!(ext.as_str(), "md" | "markdown" | "txt") { continue; }
+                match crate::workspace::mutation::import_file(&root, &directory, &path) {
+                    Ok(_) => copied += 1,
+                    Err(e) => error = Some(e.to_string()),
                 }
-                if copied > 0 {
-                    sidebar_refresh_signal(&this_for_drop_signal);
-                    return true;
-                }
-                false
-            });
-            this_for_drop.tree_view.add_controller(drop_target);
-        }
+            }
+            if copied > 0 { sidebar.refresh_entries(); }
+            (sidebar.on_import.borrow())(copied, error);
+            copied > 0
+        });
+        this.tree_view.add_controller(drop_target);
 
         // 搜索结果单击 → 打开命中文件。
         {
@@ -999,6 +950,24 @@ impl Sidebar {
         min_w.max(232)
     }
 
+    fn drop_directory(&self, x: i32, y: i32) -> String {
+        let (x, y) = self.tree_view.convert_widget_to_bin_window_coords(x, y);
+        let hit = self.tree_view.path_at_pos(x, y)
+            .and_then(|(path, _, _, _)| path)
+            .and_then(|path| self.tree_store.iter(&path))
+            .and_then(|iter| self.tree_store.get_value(&iter, 1).get::<String>().ok());
+        let Some(relative) = hit else { return String::new() };
+        if self.cached_entries.borrow().iter().any(|entry| entry.relative == relative && entry.kind == WorkspaceKind::Folder) {
+            relative
+        } else {
+            relative.rsplit_once('/').map_or_else(String::new, |(dir, _)| dir.to_owned())
+        }
+    }
+
+    pub fn set_import_handler(&self, handler: impl Fn(usize, Option<String>) + 'static) {
+        *self.on_import.borrow_mut() = Box::new(handler);
+    }
+
     /// 注入树内拖拽移动回调(窗口层执行文件系统移动与标签同步)。
     pub fn set_move_entry_handler(&self, handler: impl Fn(&str, &str) + 'static) {
         *self.on_move_entry.borrow_mut() = Box::new(handler);
@@ -1058,17 +1027,7 @@ impl Sidebar {
     }
 }
 
-/// 侧栏列:可选图标 + 文本(行高 26 对齐桌面),文本字重随 weight 列。
-/// 刷新信号:委托右键命令回调走窗口层 refresh(refresh 动作已在窗口实现)。
-fn sidebar_refresh_signal(sidebar: &Rc<Sidebar>) {
-    (sidebar.on_context_command.borrow())(
-        &ContextTarget::Root,
-        "refresh",
-        "",
-    );
-}
-
-
+/// 侧栏列:可选图标 + 文本，文本字重随 weight 列。
 #[allow(deprecated)]
 fn append_sidebar_column(
     view: &gtk::TreeView,

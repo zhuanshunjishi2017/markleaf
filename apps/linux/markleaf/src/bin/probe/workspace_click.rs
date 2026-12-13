@@ -20,6 +20,21 @@ fn tree(sidebar: &Sidebar) -> gtk::TreeView {
         .unwrap()
 }
 
+async fn drag_between(pointer: &Pointer, start: (i32, i32), end: (i32, i32)) {
+    pointer.move_to(start.0, start.1);
+    pause(100).await;
+    pointer.main_button(true);
+    for i in 1..=18 {
+        pointer.move_to(
+            start.0 + (end.0 - start.0) * i / 18,
+            start.1 + (end.1 - start.1) * i / 18,
+        );
+        pause(35).await;
+    }
+    pause(200).await;
+    pointer.main_button(false);
+    pause(500).await;
+}
 async fn click(pointer: &Pointer, view: &gtk::TreeView, path: &str) {
     let path = gtk::TreePath::from_string(path).unwrap();
     let rect = view.background_area(Some(&path), None);
@@ -50,20 +65,84 @@ pub fn run(session: &Rc<Session>) {
         let log = opened.clone();
         sidebar.set_open_handler(move |path| log.borrow_mut().push(path.clone()));
         sidebar.set_workspace_root(Some(first.clone()));
+        let source = gtk::Label::new(Some("Drag files"));
+        source.set_height_request(70);
+        let drag = gtk::DragSource::new();
+        drag.set_actions(gtk::gdk::DragAction::COPY);
+        let incoming = gtk::gio::File::for_path(other.join(name));
+        drag.connect_prepare(move |_, _, _| {
+            let files = gtk::gdk::FileList::from_array(std::slice::from_ref(&incoming));
+            Some(gtk::gdk::ContentProvider::for_value(&files.to_value()))
+        });
+        source.add_controller(drag);
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        content.append(&sidebar.root);
+        content.append(&source);
         let window = gtk::Window::builder()
             .default_width(400)
             .default_height(520)
-            .child(&sidebar.root)
+            .child(&content)
             .build();
         window.present();
         let pointer = Pointer::open(&gtk::gdk::Display::default().unwrap()).unwrap();
         pause(500).await;
         let view = tree(&sidebar);
         click(&pointer, &view, "0").await;
-        if !view.row_expanded(&gtk::TreePath::from_string("0").unwrap()) || !opened.borrow().is_empty() {
+        if !view.row_expanded(&gtk::TreePath::from_string("0").unwrap())
+            || !opened.borrow().is_empty()
+        {
             return session.fail("single click should expand the folder only");
         }
         click(&pointer, &view, "0:0").await;
+        let start = super::x11::root_center(&pointer, source.upcast_ref()).unwrap();
+        let end = root_point(&pointer, view.upcast_ref(), 130.0, 12.0).unwrap();
+        drag_between(&pointer, start, end).await;
+        if std::fs::read_to_string(first.join("child/A & B 2.markdown"))
+            .as_deref()
+            .ok()
+            != Some("two")
+            || std::fs::read_to_string(first.join("child").join(name))
+                .as_deref()
+                .ok()
+                != Some("one")
+        {
+            return session.fail(
+                "external drop should import into the folder without overwriting the original",
+            );
+        }
+        let move_root = first.clone();
+        let weak = Rc::downgrade(&sidebar);
+        sidebar.set_move_entry_handler(move |src, dest| {
+            markleaf::workspace::mutation::move_entry(&move_root, src, dest).unwrap();
+            weak.upgrade()
+                .unwrap()
+                .set_workspace_root(Some(move_root.clone()));
+        });
+        let empty = root_point(&pointer, view.upcast_ref(), 130.0, 230.0).unwrap();
+        let row = |path: &str| {
+            let rect = view.background_area(Some(&gtk::TreePath::from_string(path).unwrap()), None);
+            root_point(
+                &pointer,
+                view.upcast_ref(),
+                130.0,
+                f64::from(rect.y() + rect.height() / 2),
+            )
+            .unwrap()
+        };
+        drag_between(&pointer, row("0:0"), empty).await;
+        if !first.join("A & B 2.markdown").is_file() {
+            return session.fail(format!(
+                "failed to move to root: {:?}",
+                std::fs::read_dir(&first).unwrap().collect::<Vec<_>>()
+            ));
+        }
+        drag_between(&pointer, row("1"), row("0")).await;
+        if !first.join("child/A & B 2.markdown").is_file() || opened.borrow().len() != 1 {
+            return session.fail(format!(
+                "drag into folder failed or opened file: {:?}",
+                opened.borrow()
+            ));
+        }
         sidebar.set_workspace_root(Some(other.clone()));
         pause(400).await;
         click(&pointer, &view, "0").await;
