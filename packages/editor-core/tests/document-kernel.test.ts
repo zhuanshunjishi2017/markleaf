@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { decodeDocument, detectEncoding, detectNewLine, encodeDocument, normalizeNewLines, readPreview, type NativeCodec } from '../src/document/encoding'
 import { documentPlainText, documentSnippet } from '../src/document/projection'
-import { dirtyAfterSave, ownsRecoveryFile, parseRecovery, serializeRecovery, validateSave } from '../src/document/transactions'
+import { dirtyAfterSave, ownsRecoveryFile, parseRecovery, selectRecoveries, serializeRecovery, validateSave } from '../src/document/transactions'
 
 const codec: NativeCodec = {
   decode(bytes, name) {
@@ -55,6 +55,9 @@ describe('DOM-free document semantics', () => {
   it('trims an incomplete preview character only for a bounded prefix', () => {
     const prefix = [...Buffer.from('text 中', 'utf8')].slice(0, -1)
     expect(readPreview(prefix, true, codec)).toBe('text ')
+    const le = Buffer.from('Hello中', 'utf16le')
+    expect(readPreview([...le.subarray(0, -1)], true, codec)).toBe('Hello')
+    expect(readPreview([...le.swap16().subarray(0, -1)], true, codec)).toBe('Hello')
     expect(() => readPreview(prefix, false, codec)).toThrow()
   })
   it('rejects external changes and preserves edits arriving during save', () => {
@@ -68,6 +71,8 @@ describe('DOM-free document semantics', () => {
   it('keeps empty snapshots and exact revisions in one recovery envelope', () => {
     const record = { documentId: '00000000-0000-0000-0000-000000000001', documentPath: null, markdown: '', revision: '9007199254740993', timestamp: '2026-09-11T00:00:00.000Z', displayName: null }
     expect(parseRecovery(serializeRecovery(record))).toEqual(record)
+    const older = { ...record, revision: '9007199254740992' }
+    expect(selectRecoveries([older, record, older])).toEqual([record])
     expect(parseRecovery(JSON.stringify({ ...record, revision: 3 }), 'legacy').markdown).toBe('legacy')
     expect(() => parseRecovery('{"schema":2}')).toThrow('schema')
     expect(ownsRecoveryFile('doc-42-00000000000000000000000000000001.recovery.json', record.documentId)).toBe(true)
