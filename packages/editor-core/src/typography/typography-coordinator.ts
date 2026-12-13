@@ -16,7 +16,7 @@ type Entries = ReturnType<typeof extractProjectionSnapshots>
 type Item = { snapshot: ProjectionSnapshot; job: TypographyJob; done: boolean; plan?: MeasuredPlan; reason?: string }
 type Check = { item: Item; line: number; lines: MeasuredLine[]; widths: LineMeasurement[]; replan: boolean; retrying: boolean; done: boolean }
 type Cycle = {
-  token: number; revision: number; entries: Entries; items: Item[]; cursor: number; started: number
+  token: number; revision: number; entries: Entries; items: Item[]; cursor: number; pending?: (Item | Check)[]; started: number
   phase: 'planning' | 'verify'; checks: Check[]; round: number; changed: boolean
   reasons: Record<string, number>; budgetReasons: Record<string, number>; cacheHits: number
   maxSliceMs: number; maxOperationMs: number; revisions: number
@@ -168,7 +168,7 @@ export function createTypographyCoordinator(options: {
   function beginChecks(c: Cycle) {
     const ids = new Set(plans(c).map(p => p.snapshotId))
     c.checks = c.items.filter(i => ids.has(i.snapshot.id)).map(item => ({ item, line: 0, lines: [], widths: [], replan: false, retrying: false, done: false }))
-    c.phase = 'verify'; c.cursor = 0; c.changed = false
+    c.phase = 'verify'; c.pending = undefined; c.cursor = 0; c.changed = false
   }
   function checkOne(c: Cycle, check: Check, cp: LayoutCheckpoint) {
     const item = check.item, work = item.job.work
@@ -237,8 +237,8 @@ export function createTypographyCoordinator(options: {
     const cpFor = (item: Item): LayoutCheckpoint => ({ work: item.job.work, shouldYield: () => clock() >= deadline, isCancelled: () => !live(c) })
     for (let operations = 0; operations < 4096 && clock() < deadline; operations++) {
       if (!live(c)) { cancelCycle(); schedule(); return }
-      const pending = c.phase === 'planning' ? c.items.filter(i => !i.done) : c.checks.filter(v => !v.done)
-      if (!pending.length) {
+      const pending = c.pending ??= c.phase === 'planning' ? c.items.filter(i => !i.done) : c.checks.filter(v => !v.done)
+      if (c.cursor === pending.length) {
         if (!current(c)) { invalidate('style'); return }
         if (c.phase === 'planning') {
           previous = undefined
@@ -253,7 +253,8 @@ export function createTypographyCoordinator(options: {
         }
         finish(c); return
       }
-      const next = pending[c.cursor++ % pending.length]!
+      const next = pending[c.cursor++]!
+      if (next.done) continue
       const item = 'job' in next ? next : next.item
       const start = clock()
       item.job.work.run(() => {
@@ -263,6 +264,9 @@ export function createTypographyCoordinator(options: {
           else if (result.status === 'fallback') { fail(c, item, result.reason); item.done = true }
         } else checkOne(c, next as Check, cpFor(item))
       })
+      if (!next.done) pending.push(next)
+      // Release consumed queue entries even when a single job takes many slices.
+      if (c.cursor >= 4096 && c.cursor * 2 >= pending.length) { pending.splice(0, c.cursor); c.cursor = 0 }
       c.maxOperationMs = Math.max(c.maxOperationMs, clock() - start)
     }
     schedule()

@@ -119,8 +119,7 @@ describe('shared editing interactions', () => {
     expect(mount.querySelectorAll('.markleaf-themed-selection').length).toBeGreaterThan(0)
 
     document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }))
-    await new Promise(resolve => setTimeout(resolve, 20))
-    expect(mount.classList.contains('markleaf-managed-selection-active')).toBe(false)
+    await vi.waitFor(() => expect(mount.classList.contains('markleaf-managed-selection-active')).toBe(false))
     expect(highlights.get('markleaf-selection')?.ranges).toHaveLength(1)
   })
 
@@ -496,9 +495,30 @@ describe('shared editing interactions', () => {
     expect(mount.classList.contains('markleaf-managed-selection-active')).toBe(true)
 
     document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }))
-    await new Promise(resolve => setTimeout(resolve, 20))
-    expect(mount.classList.contains('markleaf-managed-selection-active')).toBe(false)
+    await vi.waitFor(() => expect(mount.classList.contains('markleaf-managed-selection-active')).toBe(false))
     expect(editor.view.hasFocus()).toBe(true)
+  })
+
+  it('does not let deferred mouseup cleanup end a newer drag or refocus a destroyed view', () => {
+    const { editor, mount } = setup('drag twice', true)
+    const paragraph = editor.view.dom.querySelector('p')!
+    vi.spyOn(editor.view, 'posAtCoords').mockReturnValue({ pos: 1, inside: -1 })
+    const down = () => paragraph.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, buttons: 1 }))
+    const up = () => document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }))
+    vi.useFakeTimers()
+    try {
+      down()
+      up()
+      down()
+      vi.advanceTimersByTime(60)
+      expect(mount.classList.contains('markleaf-managed-selection-active')).toBe(true)
+      up()
+      const focus = vi.spyOn(editor.view, 'focus')
+      editor.destroy()
+      vi.advanceTimersByTime(60)
+      expect(focus).not.toHaveBeenCalled()
+      expect(mount.classList.contains('markleaf-managed-selection-active')).toBe(false)
+    } finally { vi.useRealTimers() }
   })
 
   it('auto-scrolls the document while a managed drag is held near the viewport edge', () => {

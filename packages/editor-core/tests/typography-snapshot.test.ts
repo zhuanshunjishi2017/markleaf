@@ -15,6 +15,24 @@ function setup(text: string) {
   return editor
 }
 describe('typography snapshot', () => {
+  it('preserves first-line indentation without projecting a full-width line past the paragraph', () => {
+    const editor = setup('印刷样式中文 English\n\nregular')
+    const paragraph = editor.view.dom.querySelector('p')!
+    paragraph.style.textIndent = '2em'
+    const [indented, regular] = extractProjectionSnapshots(editor.view, 0, 0)
+    expect(indented).toMatchObject({ eligible: false, reason: 'author-alignment' })
+    expect(regular?.eligible).toBe(true)
+    paragraph.style.textIndent = '0px'
+    expect(extractProjectionSnapshots(editor.view, 0, 0)[0]?.eligible).toBe(true)
+  })
+
+  it('keeps huge text blocks on native layout without disabling adjacent short paragraphs', () => {
+    const editor = setup('数据x '.repeat(8200) + 'End\n\nregular')
+    const [huge, regular] = extractProjectionSnapshots(editor.view, 0, 0)
+    expect(huge).toMatchObject({ eligible: false, reason: 'budget-exceeded' })
+    expect(regular?.eligible).toBe(true)
+  })
+
   it('includesTheAutomaticCjkSpacingPreferenceInTheMeasuredEnvironment', () => {
     const editor = setup('中文English中文'), root = document.documentElement
     const previous = root.classList.contains('markleaf-cjk-autospace')

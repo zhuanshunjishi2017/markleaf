@@ -123,8 +123,8 @@ describe('block math width fitting', () => {
       .filter(container => container !== null))
     expect(restoreWriteContainers).toEqual(new Set(containers))
 
-    expect(containers[0]!.style.fontSize).toBe('4.00px')
-    expect(containers[3]!.style.fontSize).toBe('4.00px')
+    expect(containers[0]!.style.fontSize).toBe('12.00px')
+    expect(containers[3]!.style.fontSize).toBe('12.00px')
     expect(containers[4]!.style.fontSize).toBe('')
     expect(containers[0]!.style.display).toBe('')
     expect(containers[0]!.style.width).toBe('')

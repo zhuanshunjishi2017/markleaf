@@ -5,8 +5,6 @@ import { resolveMermaidTheme } from './typography'
 // Document serialization and typography shared by native hosts and VS Code.
 import { renderEscapedCaptionHtml } from './editor'
 import { applyExportPagination, exportPaginationCss, type ExportPaginationOptions } from './export-pagination'
-import { renderMathInHtml } from './export-math'
-import { katexCss } from './export-katex-css'
 import { renderMermaidInHtml, type MermaidThemeName } from './mermaid'
 
 export function escapeHtml(text: string): string {
@@ -154,6 +152,7 @@ function removeTextPrefix(element: HTMLElement, length: number): void {
 }
 
 export type ExportHtmlInput = {
+  signal?: AbortSignal
   rawBodyHtml: string
   resolved: { rootClass: string; css: string }
   format: string
@@ -179,12 +178,14 @@ export type ExportHtmlInput = {
 }
 
 export async function generateExportHtml({
-  rawBodyHtml, resolved, format, mermaidTheme, strictRendering = false, header = '', footer = '', fontSize = 16,
+  signal, rawBodyHtml, resolved, format, mermaidTheme, strictRendering = false, header = '', footer = '', fontSize = 16,
   lineHeight = 1.6, maxWidth = 820, visualCjkAutoSpacing = true, allowTableColumnResize = true,
   colorSchemeCss = '', baseCss, title = '', language = 'zh-CN',
   imageCaptureMode = 'scroll', fontFamily,
   keepTablesTogether = false, keepHeadingsWithNextBlock = false, editorLoc,
 }: ExportHtmlInput): Promise<string> {
+  const [{ renderMathInHtml }, { katexCss }] = await Promise.all([import('./export-math'), import('./export-katex-css')])
+  signal?.throwIfAborted()
   const isPdf = format === 'pdf'
   const isImage = format === 'image'
   const bodyHtml = await renderMermaidInHtml(renderEditorHtmlForExport(
@@ -194,7 +195,8 @@ export async function generateExportHtml({
     { keepTablesTogether, keepHeadingsWithNextBlock },
     visualCjkAutoSpacing,
     allowTableColumnResize,
-  ), mermaidTheme ?? resolveMermaidTheme(resolved.css))
+  ), mermaidTheme ?? resolveMermaidTheme(resolved.css), strictRendering, signal)
+  signal?.throwIfAborted()
   const rootClass = [
     resolved.rootClass,
     imageCaptureMode === 'fullSurface' ? 'markleaf-capture-full-surface' : '',

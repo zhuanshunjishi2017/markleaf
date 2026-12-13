@@ -1,4 +1,5 @@
 import type { EditorView } from '@tiptap/pm/view'
+import { longTextThreshold } from '../long-document'
 import type { DiagnosticReason, ParagraphSnapshot, StyleRun } from '@markleaf/typography'
 import { graphemeOffsets, supportsTypographyText, typographySpacingRules } from '@markleaf/typography'
 
@@ -35,6 +36,11 @@ export function extractProjectionSnapshots(view: EditorView, revision: number, f
   view.state.doc.descendants((node, pos) => {
     if (!node.isTextblock) return true
     const fail = (reason: DiagnosticReason) => results.push({ eligible: false, nodeFrom: pos, nodeTo: pos + node.nodeSize, reason })
+    // Snapshot construction itself measures styles and segments graphemes
+    // synchronously, before the line planner can yield to its frame budget.
+    if (node.content.size >= longTextThreshold || view.state.doc.childCount > 2500) {
+      fail('budget-exceeded'); return false
+    }
     const $pos = view.state.doc.resolve(pos)
     let isListParagraph = false
     for (let depth = 0; depth <= $pos.depth; depth++) {
@@ -51,7 +57,12 @@ export function extractProjectionSnapshots(view: EditorView, revision: number, f
     if (!element) { fail('unsupported-block'); return false }
     const computed = element.ownerDocument.defaultView!.getComputedStyle(element)
     const explicitAlign = String(node.attrs.textAlign ?? node.attrs.alignment ?? element.style.textAlign ?? '')
-    if (explicitAlign && explicitAlign !== 'justify') { fail('author-alignment'); return false }
+    // Plans assume one width for every line. An authored first-line indent
+    // needs native wrapping or the projected first line overflows by that indent.
+    const indent = computed.textIndent
+    if ((explicitAlign && explicitAlign !== 'justify') || (indent && !/^0(?:px|%)?$/.test(indent))) {
+      fail('author-alignment'); return false
+    }
     if (computed.direction === 'rtl' || /vertical/.test(computed.writingMode)) { fail('unsupported-text'); return false }
     let unsupported = false
     node.forEach(child => {
