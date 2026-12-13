@@ -9,7 +9,7 @@ use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 use gtk::prelude::*;
 use gtk::{Orientation, ScrolledWindow, SearchEntry, Stack};
 
-use crate::workspace::model::{scan_workspace, WorkspaceEntry, WorkspaceKind};
+use crate::workspace::model::{scan_for_view, WorkspaceEntry, WorkspaceKind};
 use crate::workspace::search::{search_until_cancelled, SearchMode, SearchHit};
 
 /// 按界面语言查文案(缺键回退原文)。
@@ -525,7 +525,7 @@ impl Sidebar {
             }
             return;
         };
-        let mut entries = scan_workspace(&root_dir);
+        let mut entries = scan_for_view(&root_dir, self.view_list_mode.get());
         self.apply_sort(&mut entries);
         if same_workspace && *self.cached_entries.borrow() == entries {
             return;
@@ -937,7 +937,7 @@ impl Sidebar {
         let Some(root_dir) = self.current_workspace_root.borrow().clone() else {
             return;
         };
-        let mut entries = scan_workspace(&root_dir);
+        let mut entries = scan_for_view(&root_dir, self.view_list_mode.get());
         self.apply_sort(&mut entries);
         self.rebuild_store(&entries, true);
         *self.cached_entries.borrow_mut() = entries;

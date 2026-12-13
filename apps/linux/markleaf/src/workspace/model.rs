@@ -2,7 +2,7 @@
 // 忽略隐藏条目;排序:目录在前、名称字典序(侧栏树/列表数据源)。
 use std::fs;
 
-use encoding_rs;
+use crate::documents::encoding::detect;
 use std::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,7 +48,7 @@ fn is_plain_text(name: &str) -> bool {
     name.to_ascii_lowercase().ends_with(".txt")
 }
 
-fn scan_dir(root: &Path, relative_prefix: &str, out: &mut Vec<WorkspaceEntry>) {
+fn scan_dir(root: &Path, relative_prefix: &str, previews: bool, out: &mut Vec<WorkspaceEntry>) {
     let Ok(read) = fs::read_dir(root) else {
         return;
     };
@@ -74,8 +74,13 @@ fn scan_dir(root: &Path, relative_prefix: &str, out: &mut Vec<WorkspaceEntry>) {
                 modified: 0,
                 preview: String::new(),
             });
-            scan_dir(&item.path(), &relative, out);
-        } else if is_markdown(&name) {
+            scan_dir(&item.path(), &relative, previews, out);
+        } else if file_type.is_file() && is_document(&name) {
+            let kind = if is_markdown(&name) { WorkspaceKind::Markdown } else { WorkspaceKind::PlainText };
+            if !previews {
+                out.push(WorkspaceEntry { relative, kind, modified: 0, preview: String::new() });
+                continue;
+            }
             let modified = item
                 .metadata()
                 .ok()
@@ -86,22 +91,7 @@ fn scan_dir(root: &Path, relative_prefix: &str, out: &mut Vec<WorkspaceEntry>) {
             let preview = read_preview(&item.path());
             out.push(WorkspaceEntry {
                 relative,
-                kind: WorkspaceKind::Markdown,
-                modified,
-                preview,
-            });
-        } else if is_plain_text(&name) {
-            let modified = item
-                .metadata()
-                .ok()
-                .and_then(|meta| meta.modified().ok())
-                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| d.as_secs() as i64)
-                .unwrap_or(0);
-            let preview = read_preview(&item.path());
-            out.push(WorkspaceEntry {
-                relative,
-                kind: WorkspaceKind::PlainText,
+                kind,
                 modified,
                 preview,
             });
@@ -109,17 +99,37 @@ fn scan_dir(root: &Path, relative_prefix: &str, out: &mut Vec<WorkspaceEntry>) {
     }
 }
 
-/// 列表模式卡片预览:读前 512 字节取首个非空行,截 60 字符(失败即空)。
+// 枚举后文件仍可能被替换。打开时避免等待管道写端，并在读取前核对实际类型。
+pub(super) fn open_document(path: &Path) -> std::io::Result<fs::File> {
+    use rustix::fs::{open, Mode, OFlags};
+    let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
+    let file = fs::File::from(open(path, flags, Mode::empty())?);
+    if !file.metadata()?.is_file() {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    Ok(file)
+}
+
+/// 列表模式只读文件开头，沿用打开文档时的编码检测。
 fn read_preview(path: &Path) -> String {
     use std::io::Read;
-    let Ok(mut file) = fs::File::open(path) else {
+    let Ok(file) = open_document(path) else {
         return String::new();
     };
-    let mut buffer = [0u8; 512];
-    let Ok(read) = file.read(&mut buffer) else {
+    let mut buffer = Vec::with_capacity(513);
+    if file.take(513).read_to_end(&mut buffer).is_err() {
         return String::new();
-    };
-    let (text, _, _) = encoding_rs::UTF_8.decode(&buffer[..read]);
+    }
+    if buffer.len() > 512 {
+        buffer.truncate(512);
+        // 字节上限可能正好切断 UTF-8 字符，不能据此把整段判作其他编码。
+        if let Err(err) = std::str::from_utf8(&buffer) {
+            if err.error_len().is_none() {
+                buffer.truncate(err.valid_up_to());
+            }
+        }
+    }
+    let text = detect(&buffer).decoded.replace('\0', "�");
     text.lines()
         .map(str::trim)
         .find(|line| !line.is_empty())
@@ -137,8 +147,12 @@ fn read_preview(path: &Path) -> String {
 
 /// 全量扫描(侧栏刷新数据源;文件数在产品语义内为中小规模,直接递归)。
 pub fn scan_workspace(root: &Path) -> Vec<WorkspaceEntry> {
+    scan_for_view(root, true)
+}
+
+pub fn scan_for_view(root: &Path, previews: bool) -> Vec<WorkspaceEntry> {
     let mut entries = Vec::new();
-    scan_dir(root, "", &mut entries);
+    scan_dir(root, "", previews, &mut entries);
     // 排序:目录在前,其余名称字典序(与桌面侧栏一致)。
     entries.sort_by(|a, b| {
         let folder_a = a.kind == WorkspaceKind::Folder;

@@ -1,6 +1,7 @@
 // 工作区搜索:名称/内容;内容走 UTF-8 快路径,非 UTF-8 经编码检测解码后搜索
 // (GBK 等历史文档可命中);结果带行号与摘录。
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use crate::documents::encoding::detect;
@@ -37,7 +38,7 @@ fn scan_files(root: &Path, cancelled: &impl Fn() -> bool) -> Vec<PathBuf> {
             }
             if file_type.is_dir() {
                 stack.push(item.path());
-            } else if super::model::is_document(&name) {
+            } else if file_type.is_file() && super::model::is_document(&name) {
                 files.push(item.path());
             }
         }
@@ -70,14 +71,15 @@ pub fn search_until_cancelled(root: &Path, query: &str, mode: SearchMode, cancel
                 }
             }
             SearchMode::Content => {
-                let Ok(bytes) = fs::read(&path) else {
+                let mut bytes = Vec::new();
+                if super::model::open_document(&path).and_then(|mut f| f.read_to_end(&mut bytes)).is_err() {
                     continue;
-                };
+                }
                 let text = detect(&bytes).decoded;
                 for (index, line) in text.lines().enumerate() {
                     if cancelled() { return Vec::new(); }
                     if line.to_lowercase().contains(&query_lower) {
-                        let excerpt = line.trim().chars().take(120).collect();
+                        let excerpt = line.trim().chars().take(120).collect::<String>().replace('\0', "�");
                         hits.push(SearchHit {
                             path,
                             line: index + 1,

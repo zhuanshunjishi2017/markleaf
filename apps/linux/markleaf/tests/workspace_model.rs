@@ -52,3 +52,37 @@ fn entry_display_name_from_relative() {
     };
     assert_eq!(entry.display_name(), "d.md");
 }
+
+#[test]
+fn tree_skips_previews_and_cards_decode_the_document_prefix() {
+    let root = tempfile::tempdir().unwrap();
+    let (gbk, _, _) = encoding_rs::GBK.encode("中文测试");
+    fs::write(root.path().join("a.md"), gbk).unwrap();
+    let utf16 = std::iter::once(0xfeffu16)
+        .chain("\n 中文测试".encode_utf16())
+        .flat_map(u16::to_le_bytes)
+        .collect::<Vec<_>>();
+    fs::write(root.path().join("b.txt"), utf16).unwrap();
+    fs::write(root.path().join("c.markdown"), "中".repeat(180)).unwrap();
+    let tree = markleaf::workspace::model::scan_for_view(root.path(), false);
+    assert_eq!(tree.len(), 3);
+    assert!(tree.iter().all(|e| e.preview.is_empty()));
+    let cards = scan_workspace(root.path());
+    assert_eq!(cards[0].preview, "中文测试");
+    assert_eq!(cards[1].preview, "中文测试");
+    assert_eq!(cards[2].preview, format!("{}…", "中".repeat(60)));
+}
+
+#[test]
+fn workspace_does_not_read_special_files_or_follow_links() {
+    use markleaf::workspace::search::{search_workspace, SearchMode};
+    use rustix::fs::{mkfifoat, Mode, CWD};
+    let root = tempfile::tempdir().unwrap();
+    let outside = tempfile::NamedTempFile::new().unwrap();
+    fs::write(outside.path(), "needle").unwrap();
+    std::os::unix::fs::symlink(outside.path(), root.path().join("link.md")).unwrap();
+    mkfifoat(CWD, root.path().join("pipe.txt"), Mode::RUSR | Mode::WUSR).unwrap();
+    assert!(scan_workspace(root.path()).is_empty());
+    assert!(search_workspace(root.path(), ".", SearchMode::Name).is_empty());
+    assert!(search_workspace(root.path(), "needle", SearchMode::Content).is_empty());
+}
