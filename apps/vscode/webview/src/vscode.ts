@@ -4,20 +4,20 @@ import '../../../../packages/styles/minimal.css'
 import './vscode.css'
 import {
   collapseSourceEditor, createEditor, executeEditorCommand, getEditorCommandPresentation, selectEditorContextAt,
-  getMarkdown, getFootnoteLabels, getEditorCommandState, exportEditorSelection, pasteMarkdownTextWithResult, pasteClipboardContentWithResult, setCodeBlockControlHandlers,
+  getMarkdown, pendingCodeFormats, getFootnoteLabels, getEditorCommandState, exportEditorSelection, pasteMarkdownTextWithResult, pasteClipboardContentWithResult, setCodeBlockControlHandlers,
   setImageResourceResolver, updateEditorMarkdown,
   exportSelectedMermaidImage, normalizeContextMenuCaretPosition, rerenderMermaidElements,
 } from '@markleaf/editor-core'
-import { chromeLabel, localizeChrome } from './vscode-chrome-strings'
+import { chromeLabel, isChromeLabel } from './vscode-chrome-strings'
 import { vscodePasteStatus } from './vscode-paste-status'
 import { createExportDialog } from './vscode-export-dialog'
-import { renderExportSnapshot } from './vscode-export'
+import { monitorRendering, largeDocument } from './vscode-loading'
 import { exportStrings } from './vscode-export-strings'
 import { createFindBar } from './vscode-find'
 import { createReadingView } from './vscode-reading'
 import { defaultSettings, type MarkLeafSettings } from './vscode-settings'
 import { applyPlainSourceEdit, sourceForPlainEdit } from './vscode-plain-blocks'
-import { TextDocumentSync } from './vscode-sync'
+import { initialSnapshot, TextDocumentSync } from './vscode-sync'
 import { createEditorInteractions } from '@markleaf/editor-core'
 import { formatActions, formatCommandsWithInput, isFormatCommand, resolveShortcuts, shortcutLabel, type ShortcutSettings } from './vscode-shortcuts'
 import { bindFormatShortcuts } from './vscode-shortcut-keys'
@@ -30,9 +30,26 @@ declare function acquireVsCodeApi(): {
   setState(state: { mode: 'read' | 'edit'; scrollTop: number }): void
 }
 
-const vscode = acquireVsCodeApi()
+function localizeChrome(language: string): void {
+  document.documentElement.lang = language
+  for (const el of document.querySelectorAll<HTMLElement>('[data-ui], #toolbar [data-action], #toolbar [data-command]')) {
+    const key = el.dataset.ui || el.dataset.command || el.dataset.action || ''
+    if (!isChromeLabel(key)) continue
+    const label = chromeLabel(key, language)
+    if (el.dataset.uiIcon !== undefined) { el.title = label; el.setAttribute('aria-label', label) }
+    else el.textContent = label
+  }
+}
+
+function connect() {
+  let api: ReturnType<typeof acquireVsCodeApi> | undefined
+  window.dispatchEvent(new CustomEvent('markleaf-connect', { detail: (value: ReturnType<typeof acquireVsCodeApi>) => { api = value } }))
+  return api ?? acquireVsCodeApi()
+}
+const vscode = connect()
 const post = (message: WebviewMessage): void => vscode.postMessage(message)
 const mount = document.querySelector<HTMLElement>('#editor')!
+const rendering = monitorRendering(mount)
 const modeButton = document.querySelector<HTMLButtonElement>('#mode')!
 const status = document.querySelector<HTMLElement>('#sync-status')!
 const count = document.querySelector<HTMLElement>('#word-count')!
@@ -57,6 +74,9 @@ let customCss = ''
 let language = 'zh-Hans'
 let actionInFlight = false
 let actionState: ReturnType<typeof createEditor>['state'] | undefined
+let editingReported: boolean | undefined
+let draftRequested = false
+let draftOpened = false
 let noticeError = ''
 let pasteResult: ReturnType<typeof pasteClipboardContentWithResult> | undefined
 let renderingFailed = false
@@ -72,6 +92,18 @@ const imageUrls = new Map<string, string>()
 const requestedImages = new Set<string>()
 const pendingImages = new Set<string>()
 const waitingImages = new Map<string, Set<HTMLImageElement>>()
+
+let pruneTimer: ReturnType<typeof setTimeout> | undefined
+function pruneImages() {
+  clearTimeout(pruneTimer)
+  if (!imageUrls.size) return
+  pruneTimer = setTimeout(() => {
+    const used = new Set([...mount.querySelectorAll<HTMLImageElement>('img[data-markleaf-path]')].map(image => image.dataset.markleafPath))
+    const paths = [...imageUrls.keys()].filter(path => !used.has(path))
+    for (const path of paths) imageUrls.delete(path)
+    if (paths.length) post({ type: 'releaseImages', paths })
+  }, 1200)
+}
 
 function imageUrl(path: string): string {
   if (/^https?:\/\//i.test(path)) return path
@@ -155,10 +187,12 @@ const sync = new TextDocumentSync({
           },
         })
         editor.on('update', ({ transaction }) => {
-          if (!suppressUpdate && transaction.docChanged) {
+          if (!suppressUpdate && canEditDocument() && editor?.isEditable && transaction.docChanged) {
             pasteResult = undefined
             renderSource = sourceForPlainEdit(editor!, transaction, renderSource) ?? getMarkdown(editor!)
             lastDocument = editor!.state.doc
+            pruneImages()
+            if (window.document.getElementById('resource-status')?.textContent) rendering.refresh()
             sync.change(renderSource)
           }
         })
@@ -184,6 +218,9 @@ const sync = new TextDocumentSync({
         requestAnimationFrame(() => window.scrollTo(0, top))
       }
       lastDocument = editor.state.doc
+      pruneImages()
+      rendering.refresh()
+      window.dispatchEvent(new Event('markleaf-loaded'))
       renderSource = document.markdown
       return renderSource
     } finally { suppressUpdate = false }
@@ -194,6 +231,15 @@ const sync = new TextDocumentSync({
 function updateStatus(): void {
     if (!editor) return
     const editable = canEditDocument()
+    if (editingReported !== editable) {
+      editingReported = editable
+      post({ type: 'editing', enabled: editable })
+    }
+    if (!sync.conflict) draftRequested = draftOpened = false
+    else if (!draftRequested) {
+      draftRequested = true
+      post({ type: 'preserveDraft', markdown: sync.markdown })
+    }
     if (editor.isEditable !== editable) {
       if (!editable) collapseSourceEditor(editor)
       editor.setEditable(editable, false)
@@ -204,7 +250,7 @@ function updateStatus(): void {
     modeButton.setAttribute('aria-pressed', String(mode === 'read'))
     modeButton.disabled = !writable || !!sync.conflict || renderingFailed
     for (const button of document.querySelectorAll<HTMLButtonElement>('[data-edit]')) button.disabled = !editable
-    noticeText.textContent = sync.conflict ?? noticeError
+    noticeText.textContent = draftOpened && sync.conflict ? chromeLabel('draftOpened', language) : sync.conflict ?? noticeError
     notice.hidden = !noticeText.textContent
     recover.hidden = !sync.conflict
     status.textContent = chromeLabel(renderingFailed ? 'failed' : sync.conflict ? 'conflict' : sync.pending ? 'syncing' : !writable ? 'readonly' : mode === 'read' ? 'readMode' : 'synced', language)
@@ -291,7 +337,22 @@ function action(action: HostAction, formatCommand?: string): void {
   runNextAction()
 }
 
+const waitingFlushes = new Set<number>()
+function flushWhenSettled(requestId: number): void {
+  const formatting = editor ? pendingCodeFormats(editor) : []
+  if (formatting.length) {
+    void Promise.allSettled(formatting).then(() => { if (!disposed) flushWhenSettled(requestId) })
+  } else if (!sync.conflict && (actionState || pendingActions.some(item => item.state))) {
+    waitingFlushes.add(requestId)
+  } else sync.flush(requestId)
+}
+
 function runNextAction(): void {
+  if (waitingFlushes.size && (sync.conflict || (!actionState && !pendingActions.some(item => item.state)))) {
+    const requests = [...waitingFlushes]
+    waitingFlushes.clear()
+    for (const id of requests) flushWhenSettled(id)
+  }
   if (disposed || sync.pending || sync.conflict || actionInFlight || pendingActions[0]?.loading) return
   const pending = pendingActions.shift()
   if (!pending) return
@@ -524,14 +585,20 @@ document.addEventListener('focusout', () => queueMicrotask(updateFocus))
 function editorInputTarget(target: EventTarget | null): boolean {
   return target instanceof Element && (mount.contains(target) || !!target.closest('.markleaf-expanded-source'))
 }
+let composition = 0
 document.addEventListener('compositionstart', event => {
-  if (editorInputTarget(event.target)) sync.setComposing(true)
+  if (editorInputTarget(event.target)) {
+    composition++
+    sync.setComposing(true)
+  }
 }, true)
 document.addEventListener('compositionend', event => {
   if (!editorInputTarget(event.target)) return
+  const current = composition
   // Let ProseMirror and expanded formula source inputs commit their final DOM.
   setTimeout(() => {
-    if (editor && !suppressUpdate && editor.state.doc !== lastDocument) {
+    if (disposed || current !== composition) return
+    if (editor?.isEditable && canEditDocument() && !suppressUpdate && editor.state.doc !== lastDocument) {
       lastDocument = editor.state.doc
       renderSource = getMarkdown(editor)
       sync.change(renderSource)
@@ -603,20 +670,53 @@ function updateTheme(): void {
 const themeObserver = new MutationObserver(updateTheme)
 themeObserver.observe(document.body, { attributes: true, attributeFilter: ['class', 'data-vscode-theme-id'] })
 
+let activeExport: { id: number; controller: AbortController } | undefined
+let loading: ExtensionMessage[] | undefined
 window.addEventListener('message', (event: MessageEvent<ExtensionMessage>) => {
   const message = event.data
+  if (loading) {
+    const last = loading.at(-1)
+    const merged = last?.type === 'document' && (message?.type === 'document' || message?.type === 'documentChanges')
+      ? initialSnapshot(last, message) : undefined
+    if (merged) loading[loading.length - 1] = merged
+    else loading.push(message)
+    return
+  }
+  if (!editor && message?.type === 'document' && largeDocument(message.markdown)) {
+    loading = [message]
+    rendering.loading(message.markdown)
+    // Give the webview a paint before the synchronous Markdown parser starts.
+    setTimeout(() => {
+      const queued = loading!
+      loading = undefined
+      if (!disposed) { rendering.parsing(); queued.forEach(receive) }
+    }, 40)
+  } else receive(message)
+})
+function receive(message: ExtensionMessage) {
   if (!message || typeof message.type !== 'string') return
   try {
     switch (message.type) {
       case 'exportOptions': closeToolbarMenus(); exportDialog.open(message.options, language); updateFocus(); break
       case 'exportFinished': exportDialog.finished(message.message, message.error); break
-      case 'renderExport':
-        void renderExportSnapshot(message.markdown, message.title, message.options, message.settings, message.language)
-          .then(result => post({ type: 'exportRendered', requestId: message.requestId, result }),
-            error => post({ type: 'exportRendered', requestId: message.requestId, error: error instanceof Error ? error.message : String(error) }))
+      case 'stopExport':
+        if (activeExport?.id === message.requestId) activeExport.controller.abort()
         break
+      case 'renderExport': {
+        activeExport?.controller.abort()
+        const controller = new AbortController()
+        activeExport = { id: message.requestId, controller }
+        const { requestId, markdown, title, options, settings, language } = message
+        void import('./vscode-export').then(module => module.renderExportSnapshot(markdown, title, options, settings, language, controller.signal))
+          .then(result => { if (!controller.signal.aborted) post({ type: 'exportRendered', requestId, result }) },
+            error => { if (!controller.signal.aborted) post({ type: 'exportRendered', requestId, error: error instanceof Error ? error.message : String(error) }) })
+          .finally(() => { if (activeExport?.controller === controller) activeExport = undefined })
+        break
+      }
       case 'documentChanges': sync.receiveChanges(message); break
       case 'document': sync.receiveDocument(message); break
+      case 'permission': writable = message.writable; updateStatus(); break
+      case 'draftOpened': draftOpened = true; updateStatus(); break
       case 'recovered': recover.disabled = false; pendingActions.length = 0; sync.reset(message.document); break
       case 'requestAction': action(message.action); break
       case 'requestFormatCommand': runFormatCommand(message.command); break
@@ -627,11 +727,17 @@ window.addEventListener('message', (event: MessageEvent<ExtensionMessage>) => {
       case 'actionFinished': actionInFlight = false; actionState = undefined; interactions?.clearHighlight(); runNextAction(); break
       case 'accepted': sync.accept(message.sequence, message.version); break
       case 'rejected': sync.reject(message.sequence, message.error); break
-      case 'flush': sync.flush(message.requestId); break
+      case 'flush': flushWhenSettled(message.requestId); break
       case 'command': command(message.command, message.text, true); break
       case 'images':
         for (const [path, url] of Object.entries(message.urls)) {
+          const refresh = imageUrls.has(path)
           imageUrls.set(path, url)
+          if (refresh && url) {
+            for (const image of mount.querySelectorAll<HTMLImageElement>('img[data-markleaf-path]')) {
+              if (image.dataset.markleafPath === path) image.src = url
+            }
+          }
           requestedImages.delete(path)
           for (const image of waitingImages.get(path) ?? []) {
             if (image.dataset.markleafPath === path && url) image.src = url
@@ -664,18 +770,21 @@ window.addEventListener('message', (event: MessageEvent<ExtensionMessage>) => {
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
+    rendering.failed(!sync.pending && !sync.conflict)
     renderingFailed = true
     editor?.setEditable(false, false)
     mount.dataset.readOnly = 'true'
     modeButton.disabled = true
-    noticeError = `加载文档失败：${message}`
+    noticeError = chromeLabel('failed', language) + ' · ' + message
     noticeText.textContent = noticeError
-    status.textContent = '文档加载失败'
+    status.textContent = chromeLabel('failed', language)
     notice.hidden = false
     post({ type: 'error', message })
   }
-})
+}
 window.addEventListener('pagehide', () => {
+  activeExport?.controller.abort()
+  rendering.dispose()
   reportFocus(null)
   disposed = true
   for (const reader of fileReaders) reader.abort()
@@ -692,6 +801,7 @@ window.addEventListener('pagehide', () => {
   exportDialog.dispose()
   cancelAnimationFrame(scrollFrame)
   clearTimeout(zoomTimer)
+  clearTimeout(pruneTimer)
   editor?.destroy()
 })
 updateShortcuts({ overrides: {}, scope: 'user' })
