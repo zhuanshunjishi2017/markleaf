@@ -1,3 +1,4 @@
+import { verifyAssets } from './assets.mjs'
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -26,6 +27,7 @@ if (values.help) {
   const output = values.out
     ? resolve(root, values.out)
     : resolve(root, '../../artifacts', `markleaf-vscode-${manifest.version}${suffix}.vsix`)
+  await verifyAssets(root)
   const files = await listFiles({ cwd: root, packageManager: PackageManager.None })
   const staging = await mkdtemp(join(tmpdir(), 'markleaf-vscode-package-'))
   try {
@@ -37,6 +39,7 @@ if (values.help) {
     }
     await copyFile(join(root, '.vscodeignore'), join(staging, '.vscodeignore'))
     await writeFile(join(staging, 'package.json'), JSON.stringify({ ...manifest, publisher }, null, 2) + '\n')
+    await verifyAssets(staging)
     const packaged = join(staging, 'extension.vsix')
     await createVSIX({
       cwd: staging,

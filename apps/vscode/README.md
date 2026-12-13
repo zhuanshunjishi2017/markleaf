@@ -4,7 +4,7 @@
 
 在 VS Code 中阅读和可视化编辑 Markdown，复用 MarkLeaf 的 Tiptap/ProseMirror 编辑内核、KaTeX、Mermaid 和排版样式。扩展由 TypeScript 编写，运行时使用 VS Code 提供的 API 与 Webview，没有 Electron 依赖或独立桌面壳。
 
-**0.3.1 需要 VS Code 1.120 或更高版本。** 顶栏按格式、编辑、视图和导出分组，底栏可切换源码、编码、换行和缩放。长文的普通段落按修改范围同步，公式优先显示视口附近的内容，本地图片批量解析。扩展提供 38 项设置和 70 项可配置格式操作。
+**0.3.2 需要 VS Code 1.120 或更高版本。** 顶栏按格式、编辑、视图和导出分组，底栏可切换源码、编码、换行和缩放。长文的普通段落按修改范围同步，公式优先显示视口附近的内容，本地图片批量解析。扩展提供 38 项设置和 70 项可配置格式操作。
 
 通过“视图 → 大纲”开启文档侧栏。大纲采用 Windows 桌面端相同的标题层级关系，提供搜索、展开/折叠、定位当前标题与键盘导航；正文滚动时当前可见目录项会保持在侧栏视野内。侧栏及分割线填满可用高度，目录列表独立滚动，长标题悬停可查看全文。大纲显示继续遵循 `markleaf.showOutline` 设置。
 
@@ -26,19 +26,19 @@
 
 PDF、图片、预览与打印使用已安装的 **Chrome/Edge**，扩展不捆绑或下载浏览器。自动查找失败时会提示选择可执行文件；也可在 **MarkLeaf: Export Browser Path**（`markleaf.exportBrowserPath`，机器级设置）填写路径。macOS 示例：`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`。不连接用户现有浏览器会话，每次使用临时配置，完成或取消后释放。
 
-导出先等待编辑同步，再从 VS Code `TextDocument` 获取本次快照，不保存或修改 Markdown。未同步冲突、图片读取或公式/图表解析失败会停止导出并保留原错误。图片通过文档 URI 读取，本地、工作区与 HTTP/HTTPS 图片嵌入为数据；单张限制 16 MiB，联网图片需要可访问，文档字体使用本机已安装字体，只有 KaTeX 字体内嵌。长任务可取消，已经写出的分片会在结果中列出。
+导出先等待编辑同步，再从 VS Code `TextDocument` 获取本次快照，不保存或修改 Markdown。未同步冲突、图片读取或公式/图表解析失败会停止导出并保留原错误。图片通过文档 URI 读取，本地、工作区与 HTTP/HTTPS 图片嵌入为数据；单张限制 16 MiB，联网图片需要可访问，文档字体使用本机已安装字体，只有 KaTeX 字体内嵌。长任务可取消，已经写出的分片会在结果中列出。 嵌入图片按最终出现次数计算，编码后的总大小上限为 64 MiB。
 
 远程扩展宿主可使用其文件系统和浏览器导出文件；需要在该宿主安装浏览器。交互预览与打印限定本地桌面 VS Code 窗口，SSH/WSL 窗口请先导出文件再到本机打开。Windows/Linux/远程与真实打印设备仍需在对应环境验收。
 
 ## 安装和打开
 
-本地构建得到 `artifacts/markleaf-vscode-0.3.1.vsix` 后，在 VS Code 扩展菜单选择 **Install from VSIX…**，或从仓库根目录执行：
+本地构建得到 `artifacts/markleaf-vscode-0.3.2.vsix` 后，在 VS Code 扩展菜单选择 **Install from VSIX…**，或从仓库根目录执行：
 
 ```bash
-code --install-extension artifacts/markleaf-vscode-0.3.1.vsix
+code --install-extension artifacts/markleaf-vscode-0.3.2.vsix
 ```
 
-0.3.1 需要 VS Code 1.120 或以上版本。Markdown 和常见别名（如 `.mdown`、`.mkd`）默认使用可视编辑器。资源管理器的 **MarkLeaf: 打开文档** 也可打开 JSON、源码、日志和无扩展名文本，这些文件使用原生文本编辑器，保留原文、编码和换行。已打开的 Markdown 源码可通过 **Reopen Editor With… → MarkLeaf** 或 **Ctrl/Cmd+Shift+V** 切换。
+0.3.2 需要 VS Code 1.120 或以上版本。Markdown 和常见别名（如 `.mdown`、`.mkd`）默认使用可视编辑器。资源管理器的 **MarkLeaf: 打开文档** 也可打开 JSON、源码、日志和无扩展名文本，这些文件使用原生文本编辑器，保留原文、编码和换行。已打开的 Markdown 源码可通过 **Reopen Editor With… → MarkLeaf** 或 **Ctrl/Cmd+Shift+V** 切换。
 
 升级 VSIX 后请先保存文档，再运行 **Developer: Reload Window（开发人员: 重新加载窗口）**，使当前窗口重新加载扩展及其配置声明。如果设置页仍只有旧选项，或提示“没有注册配置 markleaf.shortcuts”，也请重新加载整个窗口后再录入键位；仅重启扩展宿主可能留下旧的设置注册状态。
 
@@ -127,9 +127,11 @@ MarkLeaf 菜单仅显示 `markleaf.shortcuts` 的生效配置。VS Code 公共�
 
 VS Code 的 `TextDocument` 是文档事实源，负责保存、未保存标记和编辑历史。“源码 / 并排”打开原生 Markdown 编辑器，共用同一份文档。连续输入按同步批次撤销，中文组合输入在提交后同步；底部“已同步到 VS Code”表示编辑已进入文本缓冲区，是否写入磁盘以 VS Code 的未保存标记为准。
 
-Webview 同时只提交一次编辑，收到版本确认后再提交期间累积的新内容，自身编辑确认不重建编辑器。如果其他视图同时修改文件，过期编辑不会覆盖新版本，未同步内容保留在 MarkLeaf，并提供“将未同步内容打开为草稿”。草稿由 VS Code 打开后，MarkLeaf 重新加载文件当前内容；请在源码中合并草稿。
+每个视图按顺序提交更改。遇到版本冲突时，MarkLeaf 会在旁边打开未命名草稿保留本地内容。使用“将未同步内容打开为草稿”回到草稿并刷新原视图，手动合并后保存。
 
-每个文件允许一个 MarkLeaf 可视化视图，可与原生源码并排。隐藏视图保留上下文以保护未完成输入。日常保存会等待文档同步；VS Code 退出时可能跳过保存参与者，因此关闭窗口前应确认同步完成，冲突内容应先打开为草稿。
+一个文件可以分屏打开多个 MarkLeaf 视图，也可与源码并排。所有视图共享一个保存协调器。建议关闭窗口前确认同步完成并保存草稿，VS Code 退出时可能跳过保存参与者。
+
+超长纯文本先显示可读的开头，正文加载期间显示“正在加载…”。图片、公式与图表可稍后补齐。超宽表格与公式在块内滚动，按住 Alt 单击图表可以放大。
 
 若输入法组词期间触发保存，VS Code 可能先写入已确认的文字。保持文档打开，组词提交并同步后，扩展会自动补存一次。
 
@@ -137,7 +139,7 @@ Webview 同时只提交一次编辑，收到版本确认后再提交期间累积
 
 通过“视图 → 排版与设置…”选择常用选项，再选择“全部 MarkLeaf 设置…”；也可在扩展详情的齿轮菜单选择 **扩展设置 / Extension Settings**，或直接搜索设置键（如 `markleaf.fontSize`）。设置和帮助入口从 VS Code 读取当前扩展 ID，Windows、macOS、Linux 使用相同逻辑。设置遵循已有的用户、工作区或工作区文件夹作用域。
 
-当前包版本为 **0.3.1**，默认发布者为 `markleaf`，扩展 ID 为 `markleaf.markleaf`。在仓库根目录执行 `corepack pnpm package:vscode --publisher <发布者ID>` 可覆盖本次打包的身份，生成 `artifacts/markleaf-vscode-0.3.1-<发布者ID>.vsix`；源配置不被改写。默认打包仍生成 `artifacts/markleaf-vscode-0.3.1.vsix`，也可通过 `--out` 指定输出路径（相对于扩展目录，或使用绝对路径）。设置和帮助按当前安装包的实际扩展 ID 路由；如果已有 `@ext:` 筛选导致列表为空，请清除筛选后从扩展详情重新打开设置。`markleaf.*` 配置键保持不变，无需迁移用户设置。扩展版本来自 `apps/vscode/package.json` 的 `version`，不跟随仓库包或原生产品版本。
+当前包版本为 **0.3.2**，默认发布者为 `markleaf`，扩展 ID 为 `markleaf.markleaf`。在仓库根目录执行 `corepack pnpm package:vscode --publisher <发布者ID>` 可覆盖本次打包的身份，生成 `artifacts/markleaf-vscode-0.3.2-<发布者ID>.vsix`；源配置不被改写。默认打包仍生成 `artifacts/markleaf-vscode-0.3.2.vsix`，也可通过 `--out` 指定输出路径（相对于扩展目录，或使用绝对路径）。设置和帮助按当前安装包的实际扩展 ID 路由；如果已有 `@ext:` 筛选导致列表为空，请清除筛选后从扩展详情重新打开设置。`markleaf.*` 配置键保持不变，无需迁移用户设置。扩展版本来自 `apps/vscode/package.json` 的 `version`，不跟随仓库包或原生产品版本。
 
 导出和快捷键窗口固定标题与操作区，中间内容独立滚动；窄窗口菜单限制在可见区域内，公式与图表浮层沿用共享内核的层级和定位。
 
@@ -176,7 +178,7 @@ corepack pnpm install:vscode
 corepack pnpm package:vscode
 ```
 
-安装入口依次准备共享内核、VS Code Webview 和扩展宿主。打包入口先统一编译内核，再编译两个扩展包，生成 `artifacts/markleaf-vscode-0.3.1.vsix`。仅编译使用 `corepack pnpm build:vscode`；适配层测试单独使用 `corepack pnpm test:vscode`。
+安装入口依次准备共享内核、VS Code Webview 和扩展宿主。打包入口先统一编译内核，再编译两个扩展包，生成 `artifacts/markleaf-vscode-0.3.2.vsix`。仅编译使用 `corepack pnpm build:vscode`；适配层测试单独使用 `corepack pnpm test:vscode`。
 
 开发运行可使用已有 VS Code，无需安装额外桌面运行时：
 
@@ -190,7 +192,6 @@ code --new-window --extensionDevelopmentPath="$PWD/apps/vscode" path/to/document
 | 目录                                              | 职责                                                   |
 | ----------------------------------------------- | ---------------------------------------------------- |
 | `packages/editor-core/src/index.ts`             | 共享渲染内核入口（`@markleaf/editor-core`），三端共用               |
-| `packages/editor-core/dist/document-kernel.cjs` | 共享无 DOM 文档产物：由扩展进程加载                                 |
 | `apps/vscode/webview/src/vscode.ts`             | 扩展前端入口：扩展协议、设置、导出、快捷键装配                              |
 | `apps/vscode/src/extension.ts`                  | 扩展进程：VS Code 文档适配层（`TextDocument` / `WorkspaceEdit`） |
 | `packages/editor-web/src/main.ts`               | Windows/macOS 入口，配合 `protocol.ts` 原生宿主协议             |
@@ -198,4 +199,4 @@ code --new-window --extensionDevelopmentPath="$PWD/apps/vscode" path/to/document
 
 构建输出：扩展前端 `apps/vscode/dist/webview`（由 `webviewHtml()` 经 `.vite/manifest.json` 读取），扩展进程 `apps/vscode/dist/extension.js`，原生前端 `packages/editor-web/dist`。
 
-内核由仓库 `build:kernel` 统一编译。Webview 原样加载 `dist/renderer/` 的 JS/CSS，扩展进程加载无 DOM 的 `document-kernel.cjs`（`@markleaf/editor-core/document`）和纯类型契约。`TextDocument` 仍拥有实际文档与保存生命周期，DOM 渲染入口不进入 Node 进程。
+扩展构建和打包时会校验 Webview 入口、动态模块、样式、许可证和文件摘要。共享渲染产物直接复制到 Webview。扩展进程使用 VS Code 文档接口，独立的无 DOM 文档内核不随 VSIX 分发。
