@@ -13,6 +13,7 @@ fn entry(id: &str, saved_at: i64) -> RecoveryEntry {
         markdown: String::new(),
         revision: "1".into(),
         saved_at,
+        save_format: None,
         display_name: None,
     }
 }

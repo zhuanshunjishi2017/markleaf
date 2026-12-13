@@ -55,7 +55,8 @@ pub fn save_as_base_name(entry: &RecoveryEntry, recovered_stem: &str) -> String 
         .as_deref()
         .filter(|name| !name.is_empty())
         .unwrap_or(recovered_stem);
-    format!("{stem}.md")
+    let ext = if entry.save_format.as_ref().is_some_and(|format| format.plain_text) { "txt" } else { "md" };
+    format!("{stem}.{ext}")
 }
 
 /// 顶部说明:1 个用单数文案,其余用复数模板(%d 替换为数量)。
@@ -324,9 +325,9 @@ fn open_entry(list: &RecoveryList, row: usize) {
     let Some(entry) = list.entries.borrow().get(row).cloned() else {
         return;
     };
-    let RecoveryEntry { path, markdown, .. } = entry;
+    let RecoveryEntry { path, markdown, save_format, .. } = entry;
     list.window
-        .open_document_recovered(path.as_deref().map(Path::new), markdown);
+        .open_recovery_buffer(path.as_deref().map(Path::new), markdown, save_format);
 }
 
 /// 处理完一条:删除快照并移出列表;还有剩余则选中相邻行,否则关闭对话框
@@ -349,13 +350,23 @@ fn remove_entry(list: &RecoveryList, dialog: &gtk::Dialog, row: usize) {
     refresh_availability(list, dialog);
 }
 
+fn recovery_bytes(entry: &RecoveryEntry, original: Option<&[u8]>, dialog: &gtk::Dialog, lang: &str) -> Option<Vec<u8>> {
+    match entry.encoded_bytes(original) {
+        Ok(bytes) => Some(bytes),
+        Err(name) => {
+            present_alert(dialog, lang, &crate::l10n::trf(lang, "当前内容无法无损转换为 %@。", &[&name]));
+            None
+        }
+    }
+}
+
 /// 「保存」:以恢复内容覆盖原文件并打开。原文件不存在等失败时弹提示,
 /// 返回 false 让快照留在列表里。
 fn save_to_original(list: &RecoveryList, dialog: &gtk::Dialog, row: usize) -> bool {
     let Some(entry) = list.entries.borrow().get(row).cloned() else {
         return false;
     };
-    let Some(path) = entry.path.map(PathBuf::from) else {
+    let Some(path) = entry.path.as_deref().map(PathBuf::from) else {
         return false;
     };
     // 恢复是用户明确选择覆盖原文件:以磁盘当前内容为冲突基线。
@@ -370,7 +381,8 @@ fn save_to_original(list: &RecoveryList, dialog: &gtk::Dialog, row: usize) -> bo
             return false;
         }
     };
-    match write_document(&path, entry.markdown.as_bytes(), &current) {
+    let Some(bytes) = recovery_bytes(&entry, Some(&current.bytes), dialog, &list.lang) else { return false };
+    match write_document(&path, &bytes, &current) {
         Ok(()) => {
             list.window.open_document_in_tab(&path);
             true
@@ -404,7 +416,10 @@ fn prompt_save_as(list: &Rc<RecoveryList>, dialog: &gtk::Dialog, row: usize) {
         };
         // 文件选择器已就覆盖做过确认:新文件用空基线,已有文件以其当前内容为基线。
         let expected = read_document(&path).unwrap_or_default();
-        match write_document(&path, entry.markdown.as_bytes(), &expected) {
+        let original = entry.path.as_deref().filter(|_| entry.save_format.is_none())
+            .and_then(|path| read_document(Path::new(path)).ok());
+        let Some(bytes) = recovery_bytes(&entry, original.as_ref().map(|file| file.bytes.as_slice()), &dialog, &list.lang) else { return };
+        match write_document(&path, &bytes, &expected) {
             Ok(()) => {
                 list.window.open_document_in_tab(&path);
                 remove_entry(&list, &dialog, row);

@@ -5,9 +5,56 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use crate::documents::controller::{EncodingDecision, ENCODING_CHOICES};
+use crate::documents::encoding::{NewLinePolicy, apply_newline, detect, detect_newline};
+
+/// 快照正文为 UTF-8，写回文档时另按原来的保存格式编码。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveFormat {
+    pub encoding: String,
+    pub bom: bool,
+    pub new_line: String,
+    pub plain_text: bool,
+}
+
+impl SaveFormat {
+    pub fn capture(encoding: EncodingDecision, newline: &NewLinePolicy, plain_text: bool) -> Self {
+        Self {
+            encoding: encoding.display_name(),
+            bom: encoding.bom,
+            new_line: newline.as_str().into(),
+            plain_text,
+        }
+    }
+
+    pub fn resolve(&self) -> Option<(EncodingDecision, NewLinePolicy)> {
+        let mut encoding = if let Some(label) = ENCODING_CHOICES.iter().find(|label| label.eq_ignore_ascii_case(&self.encoding)) {
+            EncodingDecision::from_menu_choice(label)?
+        } else {
+            let codec = encoding_rs::Encoding::for_label(self.encoding.as_bytes())?;
+            if codec.name().eq_ignore_ascii_case(&self.encoding) {
+                EncodingDecision { encoding: codec, ..EncodingDecision::utf8() }
+            } else {
+                return None;
+            }
+        };
+        encoding.bom = self.bom;
+        let newline = match self.new_line.as_str() {
+            "LF" => NewLinePolicy::Lf,
+            "CRLF" => NewLinePolicy::Crlf,
+            "CR" => NewLinePolicy::Cr,
+            "MIXED" => NewLinePolicy::Mixed,
+            _ => return None,
+        };
+        Some((encoding, newline))
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RecoveryEntry {
+    #[serde(rename = "saveFormat", default, skip_serializing_if = "Option::is_none")]
+    pub save_format: Option<SaveFormat>,
     #[serde(rename = "documentId")]
     pub document_id: String,
     #[serde(rename = "path")]
@@ -21,6 +68,25 @@ pub struct RecoveryEntry {
     /// 旧快照没有该字段,读取时为 None。
     #[serde(rename = "displayName", default, skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
+}
+
+impl RecoveryEntry {
+    /// 旧快照没有格式信息时，仅从原文件推断，不能借用另存为目标的格式。
+    pub fn encoded_bytes(&self, original: Option<&[u8]>) -> Result<Vec<u8>, String> {
+        let (encoding, newline) = if let Some(format) = &self.save_format {
+            format.resolve().ok_or_else(|| format.encoding.clone())?
+        } else if let Some(bytes) = original.filter(|bytes| !bytes.is_empty()) {
+            let detection = detect(bytes);
+            (EncodingDecision::from_detection(&detection), detect_newline(&detection.decoded))
+        } else {
+            return Ok(self.markdown.as_bytes().to_vec());
+        };
+        let text = apply_newline(&self.markdown, newline);
+        if !encoding.can_encode_losslessly(&text) {
+            return Err(encoding.display_name());
+        }
+        Ok(encoding.encode(&text))
+    }
 }
 
 fn entry_path(dir: &Path, document_id: &str) -> PathBuf {
@@ -108,6 +174,7 @@ pub fn list_recovery(dir: &Path) -> Vec<RecoveryEntry> {
                 .map(|v| v.to_string().trim_matches('"').to_string())
                 .unwrap_or_else(|| "0".into()),
             saved_at: meta.get("savedAt").and_then(|v| v.as_i64()).unwrap_or(0),
+            save_format: None,
             display_name: meta.get("displayName").and_then(|v| v.as_str()).map(str::to_string),
         });
     }
@@ -155,6 +222,7 @@ mod tests {
             markdown: markdown.to_string(),
             revision: "3".into(),
             saved_at: 0,
+            save_format: None,
             display_name: Some("a.md".into()),
         }
     }

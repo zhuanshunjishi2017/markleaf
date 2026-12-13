@@ -41,6 +41,8 @@ pub struct SelectionRange {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SessionTab {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub save_format: Option<super::recovery::SaveFormat>,
     /// 文件路径;未命名文档为空。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
@@ -85,6 +87,7 @@ impl SessionTab {
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_else(|| path.to_string()),
             untitled_sequence: None,
+            save_format: None,
             detached_file_extension: None,
             dirty: false,
             document_id: None,
@@ -109,7 +112,7 @@ pub struct ClosedTab {
     #[serde(skip)]
     pub draft: Option<std::rc::Rc<str>>,
     #[serde(skip)]
-    pub plain_text: bool,
+    pub save_format: Option<super::recovery::SaveFormat>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
     #[serde(default)]
@@ -645,6 +648,7 @@ mod tests {
                     path: Some("/tmp/ws/a.md".into()),
                     title: "a.md".into(),
                     untitled_sequence: None,
+                    save_format: None,
                     detached_file_extension: None,
                     dirty: true,
                     document_id: Some("doc-1".into()),
@@ -818,6 +822,7 @@ mod tests {
             markdown: String::new(),
             revision: "0".into(),
             saved_at: 0,
+            save_format: None,
             display_name: None,
         };
         let offered = unrestored_recoveries(vec![entry("doc-a"), entry("doc-crash"), entry("doc-untitled"), entry("doc-b-not-dirty")], &manifest);

@@ -17,6 +17,7 @@ fn sample_entry(document_id: &str) -> RecoveryEntry {
         markdown: "x".into(),
         revision: "1".into(),
         saved_at: 0,
+        save_format: None,
         display_name: None,
     }
 }
@@ -30,6 +31,7 @@ fn save_list_discard_round_trip() {
         markdown: "# 草稿\n\n未保存内容".into(),
         revision: "42".into(),
         saved_at: 1_700_000_000,
+        save_format: None,
         display_name: None,
     };
     save_recovery(&dir, &entry).expect("保存");
@@ -50,6 +52,7 @@ fn large_revision_keeps_64bit_precision_as_string() {
         // 超过 i32 的修订号:字符串承载,不丢失精度。
         revision: "9223372036854775807".into(),
         saved_at: 0,
+        save_format: None,
         display_name: None,
     };
     save_recovery(&dir, &entry).expect("保存");
@@ -73,6 +76,7 @@ fn concurrent_save_same_id_leaves_no_partial_file() {
                         markdown: format!("writer {i}"),
                         revision: "1".into(),
                         saved_at: i as i64,
+                        save_format: None,
                         display_name: None,
                     },
                 )
@@ -129,4 +133,31 @@ fn discard_all_removes_every_snapshot() {
     assert_eq!(list_recovery(&dir).len(), 3);
     discard_all(&dir);
     assert!(list_recovery(&dir).is_empty());
+}
+
+#[test]
+fn recovered_files_preserve_encoding_bom_and_newlines_or_refuse_lossy_output() {
+    use markleaf::data::recovery::SaveFormat;
+    use markleaf::documents::store::{read_document, write_document};
+    let dir = temp_dir("format");
+    let path = dir.join("a.md");
+    let original = [0xff, 0xfe, 65, 0, 13, 0, 10, 0];
+    std::fs::write(&path, original).unwrap();
+    let mut draft = sample_entry("format");
+    draft.markdown = "中\n".into();
+    let expected = [0xff, 0xfe, 0x2d, 0x4e, 13, 0, 10, 0];
+    assert_eq!(draft.encoded_bytes(Some(&original)).unwrap(), expected);
+    draft.save_format = Some(SaveFormat {
+        encoding: "UTF-16LE".into(), bom: true, new_line: "CRLF".into(), plain_text: true,
+    });
+    save_recovery(&dir, &draft).unwrap();
+    let restored = list_recovery(&dir).pop().unwrap();
+    let bytes = restored.encoded_bytes(None).unwrap();
+    write_document(&path, &bytes, &read_document(&path).unwrap()).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), expected);
+    draft.save_format.as_mut().unwrap().encoding = "US-ASCII".into();
+    assert_eq!(draft.encoded_bytes(None).unwrap_err(), "US-ASCII");
+    draft.save_format.as_mut().unwrap().encoding = "GB2312".into();
+    assert_eq!(draft.encoded_bytes(None).unwrap(), [0xd6, 0xd0, 13, 10]);
+    std::fs::remove_dir_all(dir).unwrap();
 }

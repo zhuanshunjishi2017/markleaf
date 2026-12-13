@@ -407,6 +407,12 @@ struct TabDocument {
     encoding_before_conversion: Option<EncodingDecision>,
 }
 
+impl TabDocument {
+    fn save_format(&self) -> crate::data::recovery::SaveFormat {
+        crate::data::recovery::SaveFormat::capture(self.encoding, &self.newline, self.document_type == "plainText")
+    }
+}
+
 impl Default for TabDocument {
     fn default() -> Self {
         Self {
@@ -1524,6 +1530,7 @@ impl AppWindow {
         if dirty {
             let (_config, state_dir) = crate::app::storage_dirs();
             let entry = RecoveryEntry {
+                save_format: Some(state.document.borrow().save_format()),
                 document_id,
                 path: path.map(|p| p.to_string_lossy().into_owned()),
                 markdown: markdown.to_string(),
@@ -1969,6 +1976,7 @@ impl AppWindow {
             .map(|state| {
                 let document = state.document.borrow();
                 let mut tab = crate::data::session::SessionTab {
+                    save_format: (document.path.is_none() || document.dirty).then(|| document.save_format()),
                     path: document.path.as_ref().map(|path| path.to_string_lossy().into_owned()),
                     title: self.tab_display_name(&document),
                     untitled_sequence: document.untitled_sequence,
@@ -2319,17 +2327,28 @@ impl AppWindow {
 
     /// 以恢复内容打开:文件存在则以恢复 markdown 载入并置脏(保留快照至下次保存)。
     pub fn open_document_recovered(self: &Rc<Self>, path: Option<&Path>, markdown: String) {
+        self.open_recovery_buffer(path, markdown, None);
+    }
+
+    pub(super) fn open_recovery_buffer(
+        self: &Rc<Self>, path: Option<&Path>, markdown: String, save_format: Option<crate::data::recovery::SaveFormat>,
+    ) {
+        let restore = super::session_viewport::RestoreTab {
+            detached_plain_text: save_format.as_ref().is_some_and(|format| format.plain_text),
+            save_format,
+            ..Default::default()
+        };
         // 单文档模式下恢复草稿不替换当前内容，也不把草稿藏在不可见的标签里。
         if !self.settings.borrow().multi_tab_enabled && self.active_tab().is_some() {
             if let Some(window) = self.create_window() {
-                window.load_recovered_document(path, markdown);
+                window.load_recovered_document(path, markdown, restore);
                 return;
             }
         }
-        self.load_recovered_document(path, markdown);
+        self.load_recovered_document(path, markdown, restore);
     }
 
-    fn load_recovered_document(self: &Rc<Self>, path: Option<&Path>, markdown: String) {
+    fn load_recovered_document(self: &Rc<Self>, path: Option<&Path>, markdown: String, restore: super::session_viewport::RestoreTab) {
         let Some(path) = path else {
             let page = self.create_tab_inner(
                 None,
@@ -2337,7 +2356,7 @@ impl AppWindow {
                 Some(markdown),
                 "markdown",
                 false,
-                None,
+                Some(restore),
             );
             self.tabs.borrow().set_selected_page(&page);
             return;
@@ -2352,7 +2371,8 @@ impl AppWindow {
                     Ok(Ok(snapshot)) => snapshot,
                     _ => DocumentSnapshot::default(),
                 };
-            this.create_tab_with_snapshot(path, snapshot, Some(recovered));
+            let page = this.create_tab_inner(Some(path), snapshot, Some(recovered), "markdown", false, Some(restore));
+            this.tabs.borrow().set_selected_page(&page);
         });
     }
 
@@ -2473,12 +2493,19 @@ impl AppWindow {
             open_read_only,
             path.as_deref().map(crate::bridge::read_only::file_is_writable),
         );
-        let (default_encoding, default_newline) = self.new_document_defaults();
+        // 正文从磁盘重读时遵循当前文件。只有恢复缓冲区时才使用记录的保存格式。
+        let (encoding, newline) = if path.is_none() || recovered_markdown.is_some() {
+            restore.save_format.as_ref().and_then(|format| format.resolve()).unwrap_or_else(|| {
+                if path.is_none() { self.new_document_defaults() } else { (decision, newline) }
+            })
+        } else {
+            (decision, newline)
+        };
         let document = TabDocument {
             path: path.clone(),
             disk: snapshot,
-            encoding: if path.is_none() { default_encoding } else { decision },
-            newline: if path.is_none() { default_newline } else { newline },
+            encoding,
+            newline,
             document_id: document_id.clone(),
             document_type: document_type.to_string(),
             dirty: recovered_markdown.is_some(),
@@ -3095,6 +3122,7 @@ impl AppWindow {
             }
             let (_config, state_dir) = crate::app::storage_dirs();
             let entry = RecoveryEntry {
+                save_format: Some(state.document.borrow().save_format()),
                 document_id,
                 path: path.map(|p| p.to_string_lossy().into_owned()),
                 markdown,
@@ -4318,7 +4346,7 @@ impl AppWindow {
                         crate::data::session::ClosedTab {
                             path: document.path.as_ref().map(|p| p.to_string_lossy().into_owned()),
                             untitled_sequence: document.untitled_sequence,
-                            plain_text: document.path.is_none() && document.document_type == "plainText",
+                            save_format: document.path.is_none().then(|| document.save_format()),
                             draft: document.path.is_none().then(|| document.recovered_markdown.as_deref().map(Rc::from)).flatten(),
                             read_only: document.read_only.read_only,
                             scroll_top: viewport.scroll_top,
@@ -7294,7 +7322,8 @@ impl AppWindow {
     fn closed_viewport(record: &crate::data::session::ClosedTab) -> super::session_viewport::RestoreTab {
         super::session_viewport::RestoreTab {
             untitled_sequence: record.untitled_sequence,
-            detached_plain_text: record.plain_text,
+            detached_plain_text: record.save_format.as_ref().is_some_and(|format| format.plain_text),
+            save_format: record.save_format.clone(),
             source_mode: record.source_mode,
             viewport: super::session_viewport::Viewport {
                 scroll_top: record.scroll_top,

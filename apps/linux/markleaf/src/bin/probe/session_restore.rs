@@ -252,7 +252,11 @@ pub fn run(session: &Rc<Session>) {
     // 标签顺序取决于谁先读完。
     let window = context.new_window();
     // 未命名文档:带着内容打开(未保存的未命名文档都是这样来的),之后在里面加粗一段。
+    context.settings.borrow_mut().default_encoding = "GB2312".into();
+    context.settings.borrow_mut().new_line_style = "crlf".into();
     window.open_document_recovered(None, long_document("草稿", "丁段正文"));
+    context.settings.borrow_mut().default_encoding = "UTF-8".into();
+    context.settings.borrow_mut().new_line_style = "lf".into();
     window.open_workspace(&context.workspace);
     window.present();
     let files = Rc::new(vec![context.first.clone(), context.second.clone(), context.locked.clone()]);
@@ -459,6 +463,11 @@ fn restored_untitled(session: &Rc<Session>, context: Rc<Context>, window: Rc<App
                 expect!(session, bold == serde_json::json!(["丁段正文"]), "未保存的加粗应原样回来:{bold:?}");
                 let title = tab_title(&window);
                 expect!(session, title == "未命名 1 •", "恢复之后未命名文档应照旧是未保存的:{title:?}");
+                let buttons = super::widgets::find_all_of_type(window.gtk_window(), gtk::MenuButton::static_type())
+                    .into_iter().filter_map(|widget| widget.downcast::<gtk::MenuButton>().ok()?.label()).collect::<Vec<_>>();
+                for label in ["GB2312", "CRLF"] {
+                    expect!(session, buttons.iter().any(|value| value == label), "恢复后应保留 {label}:{buttons:?}");
+                }
                 reopened_closed_tab(session, context, window);
             });
         });
