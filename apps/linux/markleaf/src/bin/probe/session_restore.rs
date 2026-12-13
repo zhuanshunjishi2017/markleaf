@@ -382,6 +382,9 @@ fn save_then_restore(session: &Rc<Session>, context: Rc<Context>) {
 
     let window = context.new_window();
     window.restore_session(&record);
+    // 模拟恢复期间的外部打开：此时活动文件也存在于另一窗口。
+    // 必须先恢复本窗口，再优先激活这里的副本。
+    window.open_external_documents(std::slice::from_ref(&context.first));
     window.present();
     window.restore_maximized_if_needed();
     // 标签在线程池里读,读回来才建;三个都建出来再逐个看。

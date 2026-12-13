@@ -220,6 +220,16 @@ pub fn run() -> glib::ExitCode {
                 return;
             };
             let paths: Vec<PathBuf> = files.iter().filter_map(|file| file.path()).collect();
+            // 先保留启动提示，避免更新日志窗口成为本次文件打开的目标。
+            let launch = launch_settings.take();
+            // GApplication 在带文件启动时只发 open。先让 activate 沿用正常的
+            // 会话恢复与快照检查，再交给窗口队列等待所有恢复标签就绪。
+            if windows_open.borrow().is_empty()
+                && settings.borrow().startup_action == crate::data::session::StartupAction::RestoreSession
+                && !read_manifest(&session_path()).windows.is_empty()
+            {
+                app.activate();
+            }
             let existing = {
                 let windows = windows_open.borrow();
                 windows.iter().rev().find(|w| w.can_accept_tabs() && w.gtk_window().is_active())
@@ -228,7 +238,7 @@ pub fn run() -> glib::ExitCode {
             let window = existing.unwrap_or_else(|| new_window(app, &context, &settings, &windows_open, &archive_open));
             if !window.gtk_window().is_visible() { window.present(); }
             window.open_external_documents(&paths);
-            if let Some(settings_existed) = launch_settings.take() {
+            if let Some(settings_existed) = launch {
                 window.present_startup_changelog(settings_existed);
                 crate::ui::updates::check_on_launch(&window);
             }

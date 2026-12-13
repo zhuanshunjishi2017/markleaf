@@ -454,6 +454,7 @@ pub struct AppWindow {
     menu_bar_hover_guard: RefCell<Option<SelectionGuard>>,
     /// 标签状态按 TabPage 指针索引。
     tab_states: RefCell<Vec<Rc<TabState>>>,
+    restore_waiters: RefCell<Option<Vec<futures_channel::oneshot::Sender<()>>>>,
     pending_opens: RefCell<VecDeque<(PathBuf, TabOpenRequest)>>,
     opening: std::cell::Cell<bool>,
     status_text: RefCell<gtk::Label>,
@@ -1038,6 +1039,7 @@ impl AppWindow {
             menu_bar_guard: RefCell::new(None),
             menu_bar_hover_guard: RefCell::new(None),
             tab_states: RefCell::new(Vec::new()),
+            restore_waiters: RefCell::new(None),
             pending_opens: RefCell::new(VecDeque::new()),
             opening: std::cell::Cell::new(false),
             status_text: RefCell::new(status_label),
@@ -1588,6 +1590,7 @@ impl AppWindow {
         if records.is_empty() {
             return;
         }
+        self.restore_waiters.replace(Some(Vec::new()));
         let active = session.active_tab;
         let pending: Rc<RefCell<Vec<Option<LoadedTab>>>> = Rc::new(RefCell::new(vec![None; records.len()]));
         let remaining = Rc::new(std::cell::Cell::new(records.len()));
@@ -1601,7 +1604,12 @@ impl AppWindow {
                 // 全部读回来(或确认读不到)才建标签:按清单里的顺序,读得快慢不影响。
                 if remaining_cell.get() == 1 {
                     let loaded = std::mem::take(&mut *pending.borrow_mut());
-                    this.create_restored_tabs(loaded, active);
+                    if this.can_accept_tabs() {
+                        this.create_restored_tabs(loaded, active);
+                    }
+                    for waiter in this.restore_waiters.take().unwrap_or_default() {
+                        let _ = waiter.send(());
+                    }
                 } else {
                     remaining_cell.set(remaining_cell.get() - 1);
                 }
@@ -2107,7 +2115,16 @@ impl AppWindow {
     }
 
     async fn open_one(self: &Rc<Self>, path: PathBuf, request: TabOpenRequest) {
-        if self.activate_open_tab(&path, &request) { return; }
+        // 外部请求跨窗口去重，不能只等当前窗口。等待期间不持有 GTK 或设置的借用。
+        for window in self.open_targets(&request) {
+            let ready = window.restore_waiters.borrow_mut().as_mut().map(|waiters| {
+                let (sender, receiver) = futures_channel::oneshot::channel();
+                waiters.push(sender);
+                receiver
+            });
+            if let Some(ready) = ready { let _ = ready.await; }
+        }
+        if !self.can_accept_tabs() || self.activate_open_tab(&path, &request) { return; }
         let replace = matches!(request, TabOpenRequest::Replace | TabOpenRequest::External(ExternalFileOpenMode::CurrentWindow));
         let original = replace.then(|| self.active_tab()).flatten();
         let candidates: Vec<PathBuf> = self.open_targets(&request).iter()
