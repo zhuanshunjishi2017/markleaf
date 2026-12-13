@@ -49,3 +49,16 @@ fn case_insensitive_content_search() {
     assert!(hits.iter().any(|h| h.path.ends_with("notes.md")), "大小写不敏感");
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn combined_matches_names_once_and_shows_the_hit_in_long_lines() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("needle.md"), "needle").unwrap();
+    fs::write(root.path().join("other.txt"), format!("{}NEEDLE", "段".repeat(200))).unwrap();
+    let hits = search_workspace(root.path(), " Needle ", SearchMode::Combined);
+    assert_eq!(hits.len(), 2);
+    assert_eq!(hits[0].line, 0);
+    assert_eq!(hits[1].line, 1);
+    assert!(hits[1].excerpt.contains("NEEDLE"));
+    assert!(search_workspace(root.path(), "  ", SearchMode::Combined).is_empty());
+}

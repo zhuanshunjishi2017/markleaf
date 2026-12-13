@@ -229,7 +229,13 @@ fn replace_all(session: &Rc<Session>, context: Rc<Context>) {
     wait_no_alpha(session, context.clone(), 80, move |session, context| {
         let count = find_label_name(&context.window, "find-count").map(|label| label.text().to_string()).unwrap_or_default();
         expect!(session, count.contains("3"), "全部替换后应报替换了 3 处:{count:?}");
-        read_only(session, context);
+        workspace_match(session, context, |session, context| {
+            let webview = Rc::new(find_active_editor(context.window.gtk_window()).unwrap());
+            js(session, webview, TEXT, move |session, text| {
+                expect!(session, text.as_str().is_some_and(|s| s.contains("beta")), "命中已打开文档时应保留未保存的替换");
+                read_only(session, context);
+            });
+        });
     });
 }
 
@@ -301,6 +307,29 @@ fn wait_loaded(
     });
 }
 
+fn workspace_match(
+    session: &Rc<Session>,
+    context: Rc<Context>,
+    next: fn(&Rc<Session>, Rc<Context>),
+) {
+    let root = context.window.gtk_window();
+    let entry = find_by_name(root, "workspace-search").unwrap().downcast::<gtk::SearchEntry>().unwrap();
+    entry.set_text("  第二段  ");
+    step(session, 900, move |session| {
+        let view = find_by_name(context.window.gtk_window(), "workspace-results").unwrap()
+            .downcast::<gtk::TreeView>().unwrap();
+        expect!(session, view.model().unwrap().iter_n_children(None) == 1, "正文应自动命中一份文档");
+        view.row_activated(&gtk::TreePath::from_indices(&[0]), view.column(0).as_ref());
+        expect!(session, entry.text().is_empty(), "打开后应退出工作区搜索");
+        wait_count(session, context, "1 / 1", 90, move |session, context| {
+            expect!(session, context.window.tab_paths().len() == 1, "重复命中不应另开标签");
+            let find = search_entry(&context.window, "查找").unwrap();
+            expect!(session, find.text() == "第二段" && find.is_mapped(), "正文命中应打开文内查找");
+            next(session, context);
+        });
+    });
+}
+
 pub fn run(session: &Rc<Session>) {
     let _ = adw::init();
     markleaf::export::styles::init(&[markleaf::app::styles_root()]);
@@ -337,13 +366,15 @@ pub fn run(session: &Rc<Session>) {
     let windows = Rc::new(RefCell::new(Vec::new()));
     let web_context = build_context(&root);
     let window = AppWindow::new(&app, &web_context, settings, windows.clone());
-    window.open_document_in_tab(&document);
+    window.open_workspace(scratch.path());
     window.present();
     windows.borrow_mut().push(window.clone());
 
     let context = Rc::new(Context { _scratch: scratch, window, locked });
     let started = context.clone();
     step(session, 600, move |session| {
-        wait_loaded(session, started.clone(), 80, open_and_type);
+        workspace_match(session, started, |session, context| {
+            wait_loaded(session, context, 80, open_and_type);
+        });
     });
 }

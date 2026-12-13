@@ -292,6 +292,11 @@ enum ExternalChangeUi {
     SaveConflict,
 }
 
+enum TabOpenRequest {
+    New,
+    Workspace { query: Option<String> },
+}
+
 /// 每标签的文档状态(标签关闭即释放;WebView 常驻由 TabView 托管)。
 struct TabState {
     page: adw::TabPage,
@@ -335,6 +340,7 @@ struct TabState {
     /// 接下来这次载入完成要报的状态(重新加载、切换编码):载入完成的回报是异步的,
     /// 不留话给它,这里设的状态栏会被那句「已加载」盖掉。None 表示照常报「已加载」。
     status_after_load: std::cell::RefCell<Option<String>>,
+    workspace_query: RefCell<Option<String>>,
     /// 阅读位置与选区(会话恢复用):滚动位置与阅读锚点来自 requestSnapshot 的回包,
     /// 两份选区来自 selectionChanged。退出时随会话清单存盘。
     viewport: RefCell<crate::ui::session_viewport::Viewport>,
@@ -1095,9 +1101,9 @@ impl AppWindow {
 
         {
             let window = Rc::downgrade(&this);
-            sidebar_for_handler.set_open_handler(move |path| {
+            sidebar_for_handler.set_open_handler(move |path, query| {
                 if let Some(window) = window.upgrade() {
-                    window.open_document_in_tab(path);
+                    window.open_workspace_document(path, query);
                 }
             });
         }
@@ -2014,6 +2020,31 @@ impl AppWindow {
     }
 
     pub fn open_document_in_tab(self: &Rc<Self>, path: &Path) {
+        self.read_into_tab(path, TabOpenRequest::New);
+    }
+
+    fn select_workspace_document(self: &Rc<Self>, path: &Path, query: Option<&str>) -> bool {
+        let existing = self.tab_states.borrow().iter()
+            .find(|state| state.document.borrow().path.as_deref() == Some(path)).cloned();
+        let Some(state) = existing else { return false };
+        self.tabs.borrow().set_selected_page(&state.page);
+        if let Some(query) = query {
+            if state.startup_cover.is_visible() {
+                state.workspace_query.replace(Some(query.to_owned()));
+            } else {
+                self.find_workspace_query(query);
+            }
+        }
+        true
+    }
+
+    fn open_workspace_document(self: &Rc<Self>, path: &Path, query: Option<String>) {
+        if !self.select_workspace_document(path, query.as_deref()) {
+            self.read_into_tab(path, TabOpenRequest::Workspace { query });
+        }
+    }
+
+    fn read_into_tab(self: &Rc<Self>, path: &Path, request: TabOpenRequest) {
         // 记录最近文件(设置持久化;菜单下次打开时刷新)。
         {
             let mut settings = self.settings.borrow_mut();
@@ -2035,8 +2066,17 @@ impl AppWindow {
             // JoinHandle::Output = Result<T, Panic>;双层解包(任务 panic 视为读失败)。
             match gio::spawn_blocking(move || read_document(&path_for_task)).await {
                 Ok(Ok(snapshot)) => {
+                    // 后台读盘期间可能已从工作区再次打开同一文件。
+                    if let TabOpenRequest::Workspace { query } = &request {
+                        if this.select_workspace_document(&path, query.as_deref()) { return; }
+                    }
                     let page = this.create_tab_with_snapshot(path, snapshot, None);
                     this.tabs.borrow().set_selected_page(&page);
+                    if let TabOpenRequest::Workspace { query: Some(query) } = request {
+                        if let Some(state) = this.tab_states.borrow().iter().find(|state| state.page == page) {
+                            state.workspace_query.replace(Some(query));
+                        }
+                    }
                 }
                 Ok(Err(err)) => {
                     log::warn!("[window] 无法读取 {}: {err}", path_for_msg.display());
@@ -2282,6 +2322,7 @@ impl AppWindow {
             formatting: std::cell::Cell::new(false),
             restarting: std::cell::Cell::new(None),
             status_after_load: std::cell::RefCell::new(None),
+            workspace_query: RefCell::new(None),
             viewport: RefCell::new(restore.viewport),
         });
         self.tab_states.borrow_mut().push(state.clone());
@@ -2538,6 +2579,11 @@ impl AppWindow {
                 let document_id = message.document_id.clone();
                 if document_id == state.document.borrow().document_id {
                     state.startup_cover.set_visible(false);
+                    if let Some(query) = state.workspace_query.take() {
+                        if self.active_tab().is_some_and(|active| active.page == state.page) {
+                            self.find_workspace_query(&query);
+                        }
+                    }
                     // 重启的回放载入完成:重启前那份恢复快照(以旧的 documentId 命名)用不上了。
                     // 放到这里才清,重载之后、载入完成之前它还是这份内容唯一的备份。文档
                     // 还是脏的话,dirtyChanged 已经排了一次新的恢复快照(新的 id)。
@@ -3606,6 +3652,17 @@ impl AppWindow {
     }
 
     /// 显示查找面板;回车发 findText(query\tcase\twhole)。
+    fn find_workspace_query(self: &Rc<Self>, query: &str) {
+        self.show_find_bar();
+        self.find_case.set_active(false);
+        self.find_whole.set_active(false);
+        if self.find_entry.text() == query {
+            self.refind();
+        } else {
+            self.find_entry.set_text(query);
+        }
+    }
+
     fn show_find_bar(self: &Rc<Self>) {
         self.find_bar.set_search_mode(true);
         self.find_entry.grab_focus();
@@ -4854,7 +4911,7 @@ impl AppWindow {
         };
         match action {
             "open" => {
-                self.open_document_in_tab(&root.join(relative));
+                self.open_workspace_document(&root.join(relative), None);
             }
             "newMarkdown" | "newPlainText" => {
                 self.prompt_new_workspace_file(&root, relative, action == "newMarkdown");

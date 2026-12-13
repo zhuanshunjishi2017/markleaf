@@ -91,7 +91,10 @@ pub fn run(session: &Rc<Session>) {
         let sidebar = Sidebar::new("zh-Hans", settings.clone());
         let opened = Rc::new(RefCell::new(Vec::new()));
         let log = opened.clone();
-        sidebar.set_open_handler(move |path| log.borrow_mut().push(path.clone()));
+        sidebar.set_open_handler(move |path, query| {
+            assert!(query.is_none());
+            log.borrow_mut().push(path.clone());
+        });
         sidebar.set_workspace_root(Some(first.clone()));
         let source = gtk::Label::new(Some("Drag files"));
         source.set_height_request(70);
@@ -192,7 +195,9 @@ pub fn run(session: &Rc<Session>) {
         {
             return session.fail(format!("unexpected opens: {:?}", opened.borrow()));
         }
-        search.set_text("");
+        if !search.text().is_empty() || view.selection().selected().is_none() {
+            return session.fail("opening a search result should reveal it and clear the search");
+        }
         pause(500).await;
         std::fs::write(other.join("Z.md"), "newer").unwrap();
         std::fs::File::open(other.join(name))

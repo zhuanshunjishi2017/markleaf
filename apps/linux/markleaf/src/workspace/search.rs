@@ -10,6 +10,7 @@ use crate::documents::encoding::detect;
 pub enum SearchMode {
     Name,
     Content,
+    Combined,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -43,7 +44,7 @@ fn scan_files(root: &Path, cancelled: &impl Fn() -> bool) -> Vec<PathBuf> {
             }
         }
     }
-    files.sort();
+    files.sort_by_cached_key(|path| path.to_string_lossy().to_lowercase());
     files
 }
 
@@ -52,42 +53,38 @@ pub fn search_workspace(root: &Path, query: &str, mode: SearchMode) -> Vec<Searc
 }
 
 pub fn search_until_cancelled(root: &Path, query: &str, mode: SearchMode, cancelled: impl Fn() -> bool) -> Vec<SearchHit> {
-    let query_lower = query.to_lowercase();
+    let query_lower = query.trim().to_lowercase();
     let mut hits = Vec::new();
     if query_lower.is_empty() {
         return hits;
     }
     for path in scan_files(root, &cancelled) {
         if cancelled() { return Vec::new(); }
-        match mode {
-            SearchMode::Name => {
-                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                if name.to_lowercase().contains(&query_lower) {
-                    hits.push(SearchHit {
-                        path,
-                        line: 0,
-                        excerpt: name,
-                    });
-                }
+        if mode != SearchMode::Content {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            if name.to_lowercase().contains(&query_lower) {
+                hits.push(SearchHit { excerpt: name.into_owned(), path, line: 0 });
+                continue;
             }
-            SearchMode::Content => {
-                let mut bytes = Vec::new();
-                if super::model::open_document(&path).and_then(|mut f| f.read_to_end(&mut bytes)).is_err() {
-                    continue;
-                }
-                let text = detect(&bytes).decoded;
-                for (index, line) in text.lines().enumerate() {
-                    if cancelled() { return Vec::new(); }
-                    if line.to_lowercase().contains(&query_lower) {
-                        let excerpt = line.trim().chars().take(120).collect::<String>().replace('\0', "�");
-                        hits.push(SearchHit {
-                            path,
-                            line: index + 1,
-                            excerpt,
-                        });
-                        break;
-                    }
-                }
+            if mode == SearchMode::Name { continue; }
+        }
+        let mut bytes = Vec::new();
+        if super::model::open_document(&path).and_then(|mut f| f.read_to_end(&mut bytes)).is_err() {
+            continue;
+        }
+        if cancelled() { return Vec::new(); }
+        let text = detect(&bytes).decoded;
+        for (index, line) in text.lines().enumerate() {
+            if cancelled() { return Vec::new(); }
+            let line = line.trim();
+            let lower = line.to_lowercase();
+            if let Some(offset) = lower.find(&query_lower) {
+                // 大小写转换会改变 UTF-8 字节长度，不能直接用命中偏移切原文。
+                let start = lower[..offset].chars().count().saturating_sub(24);
+                let mut excerpt = line.chars().skip(start).take(120).collect::<String>().replace('\0', "�");
+                if start > 0 { excerpt.insert(0, '…'); }
+                hits.push(SearchHit { path, line: index + 1, excerpt });
+                break;
             }
         }
     }

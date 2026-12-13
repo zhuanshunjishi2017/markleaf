@@ -31,7 +31,7 @@ fn stack_page_title(name: &str) -> Option<&'static str> {
 // TreeView/TreeStore 在 GTK4 已 deprecated(4.10 起)但仍完整可用;
 // M5 打磨迁 ColumnView/ListView(台账已记,当前优先功能闭环)。
 #[allow(deprecated)]
-type OpenPathHandler = Box<dyn Fn(&PathBuf)>;
+type OpenPathHandler = Box<dyn Fn(&PathBuf, Option<String>)>;
 type ContextCommandHandler = Box<dyn Fn(&ContextTarget, &str, &str)>;
 type ImportHandler = Box<dyn Fn(usize, Option<String>)>;
 type MoveEntryHandler = Box<dyn Fn(&str, &str)>;
@@ -66,6 +66,7 @@ pub struct Sidebar {
     search_store: gtk::TreeStore,
     search_view: gtk::TreeView,
     search_scroll: ScrolledWindow,
+    search_status: gtk::Label,
     search_cancel: RefCell<Option<Arc<AtomicBool>>>,
     /// 大纲列表(第 0 列显示文本,第 1 列 position 字符串,第 2 列标题文本)。
     outline_store: gtk::TreeStore,
@@ -117,6 +118,8 @@ impl Sidebar {
 
         // ---- 工作区页:搜索框 + 树 ----
         let search_entry = SearchEntry::new();
+        search_entry.set_placeholder_text(Some(&tr(lang, "搜索")));
+        search_entry.set_widget_name("workspace-search");
         // 列:0 显示名,1 相对路径,2 图标名,3 字重(选中/标题层级视觉,对齐桌面)。
         let tree_store = gtk::TreeStore::new(&[
             glib::Type::STRING,
@@ -199,8 +202,9 @@ impl Sidebar {
 
 
         // ---- 搜索结果页(有结果时推到前台) ----
-        let search_store = gtk::TreeStore::new(&[glib::Type::STRING, glib::Type::STRING]);
+        let search_store = gtk::TreeStore::new(&[glib::Type::STRING, glib::Type::STRING, glib::Type::BOOL]);
         let search_view = gtk::TreeView::with_model(&search_store);
+        search_view.set_widget_name("workspace-results");
         search_view.set_headers_visible(false);
         search_view.set_activate_on_single_click(true);
         append_sidebar_column(&search_view, 0, -1, -1);
@@ -210,6 +214,11 @@ impl Sidebar {
         search_scroll.set_vexpand(true);
         search_scroll.set_child(Some(&search_view));
         search_scroll.set_visible(false);
+        let search_status = gtk::Label::new(None);
+        search_status.add_css_class("dim-label");
+        search_status.set_margin_top(12);
+        search_status.set_visible(false);
+        workspace_page.append(&search_status);
         workspace_page.append(&search_scroll);
         // 页签和菜单始终进入同一个工作区页，搜索框下方按根目录状态切换。
         empty_state.set_vexpand(true);
@@ -240,13 +249,14 @@ impl Sidebar {
             search_store,
             search_view: search_view.clone(),
             search_scroll,
+            search_status,
             search_cancel: RefCell::new(None),
             outline_store,
             outline_view: outline_view.clone(),
             outline_cache: RefCell::new(Vec::new()),
             outline_filter: RefCell::new(String::new()),
             on_outline_activate: RefCell::new(Box::new(|_, _| {})),
-            on_open_path: RefCell::new(Box::new(|_| {})),
+            on_open_path: RefCell::new(Box::new(|_, _| {})),
             current_workspace_root: RefCell::new(None),
             search_debounce: RefCell::new(None),
             cached_entries: RefCell::new(Vec::new()),
@@ -309,7 +319,7 @@ impl Sidebar {
             }
             let root = sidebar.current_workspace_root.borrow().clone();
             if let Some(root) = root {
-                (sidebar.on_open_path.borrow())(&root.join(relative));
+                (sidebar.on_open_path.borrow())(&root.join(relative), None);
             }
         });
 
@@ -320,12 +330,12 @@ impl Sidebar {
 
         open_folder_button.set_action_name(Some("win.openFolder"));
 
-        // 回车立即查内容，覆盖尚未执行或仍在后台运行的文件名搜索。
+        // 回车跳过防抖，输入时也同时匹配文件名和正文。
         let weak = Rc::downgrade(&this);
         this.search_entry.connect_activate(move |_| {
             if let Some(sidebar) = weak.upgrade() {
                 sidebar.cancel_search();
-                sidebar.start_search(SearchMode::Content);
+                sidebar.start_search();
             }
         });
         let weak = Rc::downgrade(&this);
@@ -333,7 +343,9 @@ impl Sidebar {
             let Some(sidebar) = weak.upgrade() else { return };
             sidebar.cancel_search();
             sidebar.search_store.clear();
-            let searching = !entry.text().is_empty();
+            let searching = !entry.text().trim().is_empty();
+            sidebar.search_status.set_visible(searching);
+            sidebar.search_status.set_text(&tr(&sidebar.lang.borrow(), "搜索中…"));
             sidebar.search_scroll.set_visible(searching);
             sidebar.tree_scroll.set_visible(!searching && sidebar.current_workspace_root.borrow().is_some());
             if !searching { return; }
@@ -341,7 +353,7 @@ impl Sidebar {
             let timeout = glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || {
                 if let Some(sidebar) = weak.upgrade() {
                     sidebar.search_debounce.borrow_mut().take();
-                    sidebar.start_search(SearchMode::Name);
+                    sidebar.start_search();
                 }
             });
             *sidebar.search_debounce.borrow_mut() = Some(timeout);
@@ -497,7 +509,12 @@ impl Sidebar {
                     let value = store.get_value(&iter, 1);
                     let file = value.get::<String>().unwrap_or_default();
                     if !file.is_empty() {
-                        (open_for_hit.on_open_path.borrow())(&PathBuf::from(&file));
+                        let query = store.get::<bool>(&iter, 2)
+                            .then(|| open_for_hit.search_entry.text().trim().to_string());
+                        let file = PathBuf::from(file);
+                        open_for_hit.search_entry.set_text("");
+                        open_for_hit.reveal_workspace_path(&file);
+                        (open_for_hit.on_open_path.borrow())(&file, query);
                     }
                 }
             });
@@ -507,7 +524,7 @@ impl Sidebar {
     }
 
     /// 注入打开回调(窗口层)。
-    pub fn set_open_handler(&self, handler: impl Fn(&PathBuf) + 'static) {
+    pub fn set_open_handler(&self, handler: impl Fn(&PathBuf, Option<String>) + 'static) {
         *self.on_open_path.borrow_mut() = Box::new(handler);
     }
 
@@ -526,7 +543,7 @@ impl Sidebar {
             self.cancel_search();
             self.search_entry.set_text("");
         }
-        self.tree_scroll.set_visible(root.is_some() && self.search_entry.text().is_empty());
+        self.tree_scroll.set_visible(root.is_some() && self.search_entry.text().trim().is_empty());
         self.empty_state.set_visible(root.is_none());
         let Some(root_dir) = root else {
             self.tree_store.clear();
@@ -858,6 +875,7 @@ impl Sidebar {
         if let Some(name) = current {
             self.stack.set_visible_child_name(&name);
         }
+        self.search_entry.set_placeholder_text(Some(&tr(language, "搜索")));
         self.outline_filter_entry.set_placeholder_text(Some(&tr(language, "过滤标题")));
         self.empty_text.set_text(&tr(language, "暂未打开工作区"));
         self.open_folder.set_label(&tr(language, "打开文件夹"));
@@ -1030,8 +1048,8 @@ impl Sidebar {
         }
     }
 
-    fn start_search(self: &Rc<Self>, mode: SearchMode) {
-        let query = self.search_entry.text().to_string();
+    fn start_search(self: &Rc<Self>) {
+        let query = self.search_entry.text().trim().to_string();
         if query.is_empty() { return; }
         let Some(root) = self.current_workspace_root.borrow().clone() else { return };
         let cancel = Arc::new(AtomicBool::new(false));
@@ -1041,7 +1059,7 @@ impl Sidebar {
             let stop = cancel.clone();
             let directory = root.clone();
             let result = gtk::gio::spawn_blocking(move || {
-                search_until_cancelled(&directory, &query, mode, || stop.load(Ordering::Relaxed))
+                search_until_cancelled(&directory, &query, SearchMode::Combined, || stop.load(Ordering::Relaxed))
             }).await;
             if cancel.load(Ordering::Relaxed) { return; }
             if let (Some(sidebar), Ok(hits)) = (weak.upgrade(), result) {
@@ -1053,6 +1071,8 @@ impl Sidebar {
 
     fn show_search_results(&self, hits: &[SearchHit], root_dir: &std::path::Path) {
         self.search_store.clear();
+        self.search_status.set_visible(hits.is_empty());
+        self.search_status.set_text(&tr(&self.lang.borrow(), "无搜索结果"));
         for hit in hits {
             let relative = hit
                 .path
@@ -1063,6 +1083,7 @@ impl Sidebar {
             let label = if hit.line == 0 { relative } else { format!("{relative}:{} · {}", hit.line, hit.excerpt) };
             self.search_store.set_value(&iter, 0, &glib::markup_escape_text(&label).to_value());
             self.search_store.set_value(&iter, 1, &hit.path.to_string_lossy().to_value());
+            self.search_store.set_value(&iter, 2, &(hit.line != 0).to_value());
         }
     }
 }
