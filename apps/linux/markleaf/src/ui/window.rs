@@ -5845,7 +5845,7 @@ impl AppWindow {
 
     fn finish_workspace_file_creation(self: &Rc<Self>, root: &Path, path: PathBuf) {
         self.sidebar.set_workspace_root(Some(root.to_path_buf()));
-        self.open_document_in_tab(&path);
+        self.open_workspace_document(&path, None);
     }
 
     /// 新建工作区文件夹(相对目录;空 = 根)。
