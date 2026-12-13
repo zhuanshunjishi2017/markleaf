@@ -4650,17 +4650,12 @@ impl AppWindow {
             self.window.add_action(&action);
         }
 
-        // 最近项目:openRecent::<index>(菜单按 settings.recent_files 顺序生成)。
+        // 最近项目直接携带路径，打开文档时可安全更新共享的最近记录。
         let this = self.clone();
         let open_recent = gio::SimpleAction::new("openRecent", Some(glib::VariantTy::STRING));
         open_recent.connect_activate(move |_, parameter| {
-            let index = parameter
-                .and_then(|v| v.str())
-                .and_then(|s| s.parse::<usize>().ok())
-                .unwrap_or(0);
-            if let Some(entry) = this.settings.borrow().recent_files.get(index) {
-                let path = std::path::PathBuf::from(&entry.path);
-                this.open_document_in_tab(&path);
+            if let Some(path) = parameter.and_then(|v| v.str()).filter(|p| !p.is_empty()) {
+                this.open_document_in_tab(Path::new(path));
             }
         });
         self.window.add_action(&open_recent);
@@ -4669,19 +4664,15 @@ impl AppWindow {
         let disabled_placeholder = gio::SimpleAction::new("disabled-placeholder", None);
         self.window.add_action(&disabled_placeholder);
 
-        // 最近文件夹:openRecentFolder::<index>(按 settings.recent_folders 顺序)。
         let this = self.clone();
-        let open_recent_folder =
-            gio::SimpleAction::new("openRecentFolder", Some(glib::VariantTy::STRING));
+        let open_recent_folder = gio::SimpleAction::new("openRecentFolder", Some(glib::VariantTy::STRING));
         open_recent_folder.connect_activate(move |_, parameter| {
-            let index = parameter
-                .and_then(|v| v.str())
-                .and_then(|s| s.parse::<usize>().ok())
-                .unwrap_or(0);
-            if let Some(entry) = this.settings.borrow().recent_folders.get(index) {
-                let path = std::path::PathBuf::from(&entry.path);
-                this.sidebar.set_workspace_root(Some(path.clone()));
-                this.start_workspace_watcher(&path);
+            if let Some(path) = parameter.and_then(|v| v.str()).filter(|p| !p.is_empty()) {
+                if Path::new(path).is_dir() {
+                    this.open_workspace(Path::new(path));
+                } else {
+                    this.set_status(&this.tr_fmt("无法读取 %@", &[&path]));
+                }
             }
         });
         self.window.add_action(&open_recent_folder);

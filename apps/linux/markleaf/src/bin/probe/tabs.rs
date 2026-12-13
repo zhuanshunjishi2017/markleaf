@@ -275,7 +275,9 @@ pub fn run(session: &Rc<Session>) {
     }));
     let windows = Rc::new(RefCell::new(Vec::new()));
     let window = AppWindow::new(&app, &context, settings, windows.clone());
-    for path in &docs {
+    let recent = window.gtk_window().lookup_action("openRecent").unwrap();
+    recent.activate(Some(&docs[0].to_string_lossy().as_ref().to_variant()));
+    for path in &docs[1..] {
         window.open_document_in_tab(path);
     }
     window.present();

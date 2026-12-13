@@ -52,6 +52,14 @@ fn with_shortcut(item: gio::MenuItem, accel: Option<String>) -> gio::MenuItem {
     item
 }
 
+fn recent_item(menu: &gio::Menu, action: &str, number: usize, name: &str, path: &str) {
+    // 菜单显示期间其他窗口可能调整最近项目的顺序，目标必须跟随原条目。
+    let label = format!("{number}  {}", name.replace('_', "__"));
+    let item = gio::MenuItem::new(Some(&label), None);
+    item.set_action_and_target_value(Some(action), Some(&gtk::glib::Variant::from(path)));
+    menu.append_item(&item);
+}
+
 fn section(parent: &gio::Menu) -> gio::Menu {
     let section = gio::Menu::new();
     parent.append_section(None, &section);
@@ -91,22 +99,16 @@ pub fn main_menu_model(
         if !recent_files.is_empty() {
             let files_section = gio::Menu::new();
             files_section.append(Some(&label(lang, "最近文件")), Some("win.disabled-placeholder"));
-            for (index, (name, _)) in recent_files.iter().enumerate() {
-                files_section.append(
-                    Some(&format!("{}  {}", index + 1, name)),
-                    Some(&format!("win.openRecent::{index}")),
-                );
+            for (index, (name, path)) in recent_files.iter().enumerate() {
+                recent_item(&files_section, "win.openRecent", index + 1, name, path);
             }
             recent_menu.append_section(None, &files_section);
         }
         if !recent_folders.is_empty() {
             let folders_section = gio::Menu::new();
             folders_section.append(Some(&label(lang, "最近文件夹")), Some("win.disabled-placeholder"));
-            for (index, (name, _)) in recent_folders.iter().enumerate() {
-                folders_section.append(
-                    Some(&format!("{}  {}", index + 1, name)),
-                    Some(&format!("win.openRecentFolder::{index}")),
-                );
+            for (index, (name, path)) in recent_folders.iter().enumerate() {
+                recent_item(&folders_section, "win.openRecentFolder", index + 1, name, path);
             }
             recent_menu.append_section(None, &folders_section);
         }
@@ -463,6 +465,17 @@ mod tests {
     }
 
     #[test]
+    fn recent_items_keep_the_path_even_with_punctuation_and_mnemonics() {
+        let menu = gio::Menu::new();
+        let path = "/tmp/a_b/会议 '文档' (1).md";
+        recent_item(&menu, "win.openRecent", 1, "a_b.md", path);
+        let get = |key| menu.item_attribute_value(0, key, None).unwrap().get::<String>().unwrap();
+        assert_eq!(get("target"), path);
+        assert_eq!(get("action"), "win.openRecent");
+        assert_eq!(get("label"), "1  a__b.md");
+    }
+
+    #[test]
     fn help_offers_starting_documents_and_desktop_sample_order() {
         let entries = main_entries("zh-Hans");
         let samples: Vec<_> = entries.iter()
@@ -547,7 +560,7 @@ mod tests {
         assert!(japanese.iter().any(|(path, _)| path.ends_with(" › コピー形式 › HTML")), "日文菜单里应有 コピー形式:{japanese:?}");
     }
 
-    /// 菜单里所有条目的动作(不含最近项目与占位这类带序号参数、或按环境出现的条目)。
+    /// 菜单里所有条目的动作(不含最近项目与占位这类带路径参数、或按环境出现的条目)。
     fn all_actions() -> Vec<String> {
         let menu = main_menu_model(
             "zh-Hans",
@@ -896,7 +909,7 @@ mod tests {
             "app.quit",
             // 「最近文件」「最近文件夹」分组标题的占位:GIO 菜单项必须指向动作才显示文本。
             "win.disabled-placeholder",
-            // 最近项目:按 settings 的顺序生成,参数是序号。
+            // 最近项目:按 settings 的顺序生成,参数是路径。
             "win.openRecent",
             "win.openRecentFolder",
         ];
