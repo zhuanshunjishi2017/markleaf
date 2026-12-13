@@ -2,6 +2,7 @@
 // 文档生命周期(打开/保存/恢复)、上下文菜单、状态栏、深色跟随、动作与加速键。
 // 侧栏(工作区树/大纲)见 sidebar.rs;菜单构建见 menus.rs。
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -292,8 +293,15 @@ enum ExternalChangeUi {
     SaveConflict,
 }
 
+enum OpenedDocument {
+    Alias(PathBuf),
+    Read(std::io::Result<DocumentSnapshot>),
+}
+
 enum TabOpenRequest {
-    New,
+    Normal,
+    External,
+    ReadOnly,
     Workspace { query: Option<String> },
 }
 
@@ -443,6 +451,8 @@ pub struct AppWindow {
     menu_bar_hover_guard: RefCell<Option<SelectionGuard>>,
     /// 标签状态按 TabPage 指针索引。
     tab_states: RefCell<Vec<Rc<TabState>>>,
+    pending_opens: RefCell<VecDeque<(PathBuf, TabOpenRequest)>>,
+    opening: std::cell::Cell<bool>,
     status_text: RefCell<gtk::Label>,
     /// 临时命令状态文本的清空定时器(Temporary 模式)。
     status_timeout: RefCell<Option<glib::SourceId>>,
@@ -1025,6 +1035,8 @@ impl AppWindow {
             menu_bar_guard: RefCell::new(None),
             menu_bar_hover_guard: RefCell::new(None),
             tab_states: RefCell::new(Vec::new()),
+            pending_opens: RefCell::new(VecDeque::new()),
+            opening: std::cell::Cell::new(false),
             status_text: RefCell::new(status_label),
             status_timeout: RefCell::new(None),
             sidebar_toggle_button: RefCell::new(sidebar_toggle_button),
@@ -1253,7 +1265,7 @@ impl AppWindow {
     }
 
     pub fn can_accept_tabs(self: &Rc<Self>) -> bool {
-        true
+        !self.closing.get()
     }
 
     /// 注入本次运行的会话存档(见字段说明)。
@@ -2021,74 +2033,116 @@ impl AppWindow {
     }
 
     pub fn open_document_in_tab(self: &Rc<Self>, path: &Path) {
-        self.read_into_tab(path, TabOpenRequest::New);
+        self.enqueue_open(path, TabOpenRequest::Normal);
     }
 
-    fn select_workspace_document(self: &Rc<Self>, path: &Path, query: Option<&str>) -> bool {
-        let existing = self.tab_states.borrow().iter()
-            .find(|state| state.document.borrow().path.as_deref() == Some(path)).cloned();
-        let Some(state) = existing else { return false };
-        self.tabs.borrow().set_selected_page(&state.page);
-        if let Some(query) = query {
-            if state.startup_cover.is_visible() {
-                state.workspace_query.replace(Some(query.to_owned()));
-            } else {
-                self.find_workspace_query(query);
-            }
-        }
-        true
+    pub fn open_external_document(self: &Rc<Self>, path: &Path) {
+        self.enqueue_open(path, TabOpenRequest::External);
     }
 
     fn open_workspace_document(self: &Rc<Self>, path: &Path, query: Option<String>) {
-        if !self.select_workspace_document(path, query.as_deref()) {
-            self.read_into_tab(path, TabOpenRequest::Workspace { query });
-        }
+        self.enqueue_open(path, TabOpenRequest::Workspace { query });
     }
 
-    fn read_into_tab(self: &Rc<Self>, path: &Path, request: TabOpenRequest) {
-        // 记录最近文件(设置持久化;菜单下次打开时刷新)。
-        {
-            let mut settings = self.settings.borrow_mut();
-            let path_str = path.display().to_string();
-            let name = path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| path_str.clone());
-            settings.remember_recent_file(&path_str, &name);
-            crate::app::persist_settings(&settings);
-        }
-
-        let path = path.to_path_buf();
-        // 文件读取与编码探测移出主线程(审计 Important #3);结果回主循环建标签。
+    // 同一窗口按用户选择的顺序创建标签。后续请求可以复用前一次刚建好的标签。
+    fn enqueue_open(self: &Rc<Self>, path: &Path, request: TabOpenRequest) {
+        if !self.can_accept_tabs() { return; }
+        self.pending_opens.borrow_mut().push_back((path.to_owned(), request));
+        if self.opening.replace(true) { return; }
         let this = self.clone();
-        let path_for_task = path.to_path_buf();
-        let path_for_msg = path.to_path_buf();
         glib::spawn_future_local(async move {
-            // JoinHandle::Output = Result<T, Panic>;双层解包(任务 panic 视为读失败)。
-            match gio::spawn_blocking(move || read_document(&path_for_task)).await {
-                Ok(Ok(snapshot)) => {
-                    // 后台读盘期间可能已从工作区再次打开同一文件。
-                    if let TabOpenRequest::Workspace { query } = &request {
-                        if this.select_workspace_document(&path, query.as_deref()) { return; }
-                    }
-                    let page = this.create_tab_with_snapshot(path, snapshot, None);
-                    this.tabs.borrow().set_selected_page(&page);
-                    if let TabOpenRequest::Workspace { query: Some(query) } = request {
-                        if let Some(state) = this.tab_states.borrow().iter().find(|state| state.page == page) {
-                            state.workspace_query.replace(Some(query));
-                        }
+            while this.can_accept_tabs() {
+                let next = this.pending_opens.borrow_mut().pop_front();
+                let Some((path, request)) = next else { break };
+                this.open_one(path, request).await;
+            }
+            this.opening.set(false);
+        });
+    }
+
+    fn open_targets(self: &Rc<Self>, request: &TabOpenRequest) -> Vec<Rc<Self>> {
+        let mut targets = vec![self.clone()];
+        if matches!(request, TabOpenRequest::External) {
+            targets.extend(self.windows.borrow().iter()
+                .filter(|w| !Rc::ptr_eq(w, self) && w.can_accept_tabs()).cloned());
+        }
+        targets
+    }
+
+    fn activate_open_tab(self: &Rc<Self>, path: &Path, request: &TabOpenRequest) -> bool {
+        for window in self.open_targets(request) {
+            let existing = window.tab_states.borrow().iter()
+                .find(|state| state.document.borrow().path.as_deref() == Some(path)).cloned();
+            let Some(state) = existing else { continue };
+            window.tabs.borrow().set_selected_page(&state.page);
+            match request {
+                TabOpenRequest::ReadOnly => window.confirm_open_read_only(state),
+                TabOpenRequest::Workspace { query: Some(query) } => {
+                    if state.startup_cover.is_visible() {
+                        state.workspace_query.replace(Some(query.clone()));
+                    } else {
+                        window.find_workspace_query(query);
                     }
                 }
-                Ok(Err(err)) => {
-                    log::warn!("[window] 无法读取 {}: {err}", path_for_msg.display());
-                    this.set_status(&this.tr_fmt("无法读取 %@：%@", &[&path_for_msg.display(), &err]));
-                }
-                Err(_) => {
-                    log::warn!("[window] 读取任务 panic:{}", path_for_msg.display());
-                    this.set_status(&this.tr_fmt("无法读取 %@", &[&path_for_msg.display()]));
+                TabOpenRequest::External => window.present(),
+                _ => {}
+            }
+            return true;
+        }
+        false
+    }
+
+    async fn open_one(self: &Rc<Self>, path: PathBuf, request: TabOpenRequest) {
+        if self.activate_open_tab(&path, &request) { return; }
+        let candidates: Vec<PathBuf> = self.open_targets(&request).iter()
+            .flat_map(|w| w.tab_states.borrow().iter()
+                .filter_map(|s| s.document.borrow().path.clone()).collect::<Vec<_>>())
+            .collect();
+        let source = path.clone();
+        let result = gio::spawn_blocking(move || {
+            // 符号链接解析与文件读取都在后台；标签保留首次打开时使用的路径。
+            if let Ok(resolved) = source.canonicalize() {
+                if let Some(alias) = candidates.into_iter().find(|p| p.canonicalize().as_ref().ok() == Some(&resolved)) {
+                    return OpenedDocument::Alias(alias);
                 }
             }
-        });
+            OpenedDocument::Read(read_document(&source))
+        }).await;
+        if !self.can_accept_tabs() || self.activate_open_tab(&path, &request) { return; }
+        match result {
+            Ok(OpenedDocument::Alias(alias)) => {
+                if !self.activate_open_tab(&alias, &request) {
+                    // 解析期间原标签已关闭或另存为，重新按当前状态处理本次打开。
+                    self.pending_opens.borrow_mut().push_front((path, request));
+                }
+            }
+            Ok(OpenedDocument::Read(Ok(snapshot))) => {
+                let path_str = path.to_string_lossy();
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                {
+                    let mut settings = self.settings.borrow_mut();
+                    settings.remember_recent_file(&path_str, &name);
+                    crate::app::persist_settings(&settings);
+                }
+                let page = if matches!(request, TabOpenRequest::ReadOnly) {
+                    self.create_read_only_tab_with_snapshot(path, snapshot)
+                } else {
+                    self.create_tab_with_snapshot(path, snapshot, None)
+                };
+                self.tabs.borrow().set_selected_page(&page);
+                if matches!(request, TabOpenRequest::External) { self.present(); }
+                if let TabOpenRequest::Workspace { query: Some(query) } = request {
+                    if let Some(state) = self.tab_states.borrow().iter().find(|state| state.page == page) {
+                        state.workspace_query.replace(Some(query));
+                    }
+                }
+            }
+            Ok(OpenedDocument::Read(Err(err))) => {
+                log::warn!("[window] 无法读取 {}: {err}", path.display());
+                self.set_status(&self.tr_fmt("无法读取 %@：%@", &[&path.display(), &err]));
+            }
+            Err(_) => self.set_status(&self.tr_fmt("无法读取 %@", &[&path.display()])),
+        }
     }
 
     /// 内置文档通过状态目录中的副本打开,会话可恢复,练习也能正常保存。
@@ -6609,30 +6663,10 @@ impl AppWindow {
     /// 以只读方式打开文档。它已经在某个标签里时切到那个标签:已经只读的什么都不用做,
     /// 还能编辑的先问一声再转(macOS 与 Windows 一致);不在任何标签里才新开一个只读标签。
     fn open_document_in_tab_read_only(self: &Rc<Self>, path: &Path) {
-        let existing = self.tab_states.borrow().iter().find(|state| state.document.borrow().path.as_deref() == Some(path)).cloned();
-        let Some(state) = existing else {
-            let this = self.clone();
-            let path = path.to_path_buf();
-            glib::spawn_future_local(async move {
-                let path_for_task = path.clone();
-                match gio::spawn_blocking(move || read_document(&path_for_task)).await {
-                    Ok(Ok(snapshot)) => {
-                        let page = this.create_read_only_tab_with_snapshot(path, snapshot);
-                        this.tabs.borrow().set_selected_page(&page);
-                    }
-                    Ok(Err(err)) => {
-                        log::warn!("[window] 无法读取 {}: {err}", path.display());
-                        this.set_status(&this.tr_fmt("无法读取 %@：%@", &[&path.display(), &err]));
-                    }
-                    Err(_) => {
-                        log::warn!("[window] 读取任务 panic:{}", path.display());
-                        this.set_status(&this.tr_fmt("无法读取 %@", &[&path.display()]));
-                    }
-                }
-            });
-            return;
-        };
-        self.tabs.borrow().set_selected_page(&state.page);
+        self.enqueue_open(path, TabOpenRequest::ReadOnly);
+    }
+
+    fn confirm_open_read_only(self: &Rc<Self>, state: Rc<TabState>) {
         let current = state.document.borrow().read_only;
         if !needs_confirmation(current) {
             return;

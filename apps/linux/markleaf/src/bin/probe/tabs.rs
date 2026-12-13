@@ -164,6 +164,8 @@ fn cancelled_close(session: &Rc<Session>, window: Rc<AppWindow>) {
             let Some(webview) = active_webview(session, &window) else { return };
             select(session, webview, "第 1 个文档", 0, 4, move |session| {
                 activate_command(&window, "toggleBold");
+                let recent = window.gtk_window().lookup_action("openRecent").unwrap();
+                recent.activate(Some(&paths[1].to_variant()));
                 step(session, 600, move |session| {
                     // 发起关闭:文档有了未保存的修改,弹确认框。点取消。
                     activate_command(&window, "closeCurrentTab");
@@ -274,38 +276,62 @@ pub fn run(session: &Rc<Session>) {
         ..AppSettings::default()
     }));
     let windows = Rc::new(RefCell::new(Vec::new()));
-    let window = AppWindow::new(&app, &context, settings, windows.clone());
+    let window = AppWindow::new(&app, &context, settings.clone(), windows.clone());
     let recent = window.gtk_window().lookup_action("openRecent").unwrap();
     recent.activate(Some(&docs[0].to_string_lossy().as_ref().to_variant()));
+    window.open_document_in_tab(&docs[0]);
+    let alias = docs[0].with_file_name("链接 1.md");
+    std::os::unix::fs::symlink(&docs[0], &alias).unwrap();
+    window.open_document_in_tab(&alias);
+    window.open_document_in_tab(&docs[0].with_file_name("missing.md"));
+    let pipe = docs[0].with_file_name("pipe.md");
+    rustix::fs::mkfifoat(rustix::fs::CWD, &pipe, rustix::fs::Mode::RUSR).unwrap();
+    window.open_document_in_tab(&pipe);
     for path in &docs[1..] {
         window.open_document_in_tab(path);
     }
     window.present();
     windows.borrow_mut().push(window.clone());
-    std::mem::forget(windows);
+    let second = AppWindow::new(&app, &context, settings.clone(), windows.clone());
+    windows.borrow_mut().push(second.clone());
 
     step(session, 1500, move |session| {
         expect!(session, tab_count(&window) == 3, "应打开三个标签:{:?}", window.tab_paths());
-        wait_text(session, window, "第 3 个文档", 40, |session, window| {
-            // 连开三个标签之后焦点在标签栏上;交给编辑器,后面的选区操作才有着落。
-            let Some(webview) = active_webview(session, &window) else { return };
-            expect!(session, has_heading(&window), "第三个文档的大纲未加载");
-            let Some(count) = super::widgets::find_all_of_type(window.gtk_window(), gtk::Button::static_type())
-                .into_iter()
-                .filter_map(|widget| widget.downcast::<gtk::Button>().ok()?.label())
-                .find(|label| label.ends_with(" 字符") && label.as_str() != "0 字符")
-            else {
-                session.fail("未找到原文档字数");
-                return;
-            };
-            expect_tabs(session, window, "新建空白文档", "new", 3, 4, move |session, window| {
-                expect!(session, !has_heading(&window), "空白文档仍有原大纲");
-                expect_tabs(session, window, "关闭空白文档", "closeCurrentTab", 2, 3, move |session, window| {
-                    expect!(session, has_heading(&window), "关闭空白文档后未恢复原大纲");
-                    expect!(session, super::widgets::find_button(window.gtk_window(), &count).is_some(), "原文档字数未恢复");
-                    activate_command(&window, "outlineTab");
-                    step(session, 600, move |session| click_outline(session, window, webview));
-                });
+        expect!(session, window.tab_paths() == docs.iter().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>(),
+            "并发请求、重复路径、链接与读取失败不得打乱标签顺序: {:?}", window.tab_paths());
+        expect!(session, settings.borrow().recent_files.len() == 3, "打开失败与重复路径不应增加最近记录");
+        second.present();
+        second.open_external_document(&alias);
+        step(session, 700, move |session| {
+            expect!(session, second.tab_paths().is_empty() && active_tab_index(&window) == Some(0),
+                "从外部打开链接应激活另一窗口的原标签");
+            second.gtk_window().close();
+            window.open_document_in_tab(&docs[2]);
+            check_outline(session, window);
+        });
+    });
+}
+
+fn check_outline(session: &Rc<Session>, window: Rc<AppWindow>) {
+    wait_text(session, window, "第 3 个文档", 40, |session, window| {
+        // 连开三个标签之后焦点在标签栏上;交给编辑器,后面的选区操作才有着落。
+        let Some(webview) = active_webview(session, &window) else { return };
+        expect!(session, has_heading(&window), "第三个文档的大纲未加载");
+        let Some(count) = super::widgets::find_all_of_type(window.gtk_window(), gtk::Button::static_type())
+            .into_iter()
+            .filter_map(|widget| widget.downcast::<gtk::Button>().ok()?.label())
+            .find(|label| label.ends_with(" 字符") && label.as_str() != "0 字符")
+        else {
+            session.fail("未找到原文档字数");
+            return;
+        };
+        expect_tabs(session, window, "新建空白文档", "new", 3, 4, move |session, window| {
+            expect!(session, !has_heading(&window), "空白文档仍有原大纲");
+            expect_tabs(session, window, "关闭空白文档", "closeCurrentTab", 2, 3, move |session, window| {
+                expect!(session, has_heading(&window), "关闭空白文档后未恢复原大纲");
+                expect!(session, super::widgets::find_button(window.gtk_window(), &count).is_some(), "原文档字数未恢复");
+                activate_command(&window, "outlineTab");
+                step(session, 600, move |session| click_outline(session, window, webview));
             });
         });
     });

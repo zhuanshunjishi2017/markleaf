@@ -47,8 +47,18 @@ fn hash(bytes: &[u8]) -> [u8; 32] {
 }
 
 pub fn read_document(path: &Path) -> std::io::Result<DocumentSnapshot> {
-    let bytes = fs::read(path)?;
-    let mtime = fs::metadata(path)?.modified()?;
+    use rustix::fs::{open, Mode, OFlags};
+    use std::io::Read;
+    // 打开符号链接仍跟随目标，管道则不能阻塞同一批后续文档。
+    let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOCTTY;
+    let mut file = fs::File::from(open(path, flags, Mode::empty())?);
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    let mtime = metadata.modified()?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
     Ok(DocumentSnapshot {
         path: path.to_path_buf(),
         content_hash: hash(&bytes),

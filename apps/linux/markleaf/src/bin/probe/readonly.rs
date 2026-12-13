@@ -212,7 +212,12 @@ fn enter_read_only(session: &Rc<Session>, context: Rc<Context>) {
     wait_state(session, context.clone(), "切到只读", |state| state["editable"] == false, 40, |session, context| {
         expect!(session, context.window.status_text() == "已开启只读模式", "状态栏应报只读已开启:{}", context.window.status_text());
         expect!(session, tab_title(&context).ends_with("只读"), "只读的标签标题应以「只读」结尾:{}", tab_title(&context));
-        blocked_commands(session, context);
+        context.window.open_document_in_tab(&context.document);
+        step(session, 400, move |session| {
+            expect!(session, context.window.tab_paths().len() == 1 && tab_title(&context).ends_with("只读"),
+                "再次普通打开不能新建副本或解除只读");
+            blocked_commands(session, context);
+        });
     });
 }
 

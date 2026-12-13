@@ -220,27 +220,19 @@ pub fn run() -> glib::ExitCode {
                 return;
             };
             let paths: Vec<PathBuf> = files.iter().filter_map(|file| file.path()).collect();
-            let existing = windows_open.borrow().last().cloned();
-            match existing {
-                Some(window) => {
-                    for path in paths {
-                        window.open_document_in_tab(&path);
-                    }
-                    window.present();
-                }
-                None => {
-                    let window = AppWindow::new(app, &context, settings.clone(), windows_open.clone());
-                    window.set_session_archive(archive_open.clone());
-                    for path in paths {
-                        window.open_document_in_tab(&path);
-                    }
-                    window.present();
-                    windows_open.borrow_mut().push(window.clone());
-                    if let Some(settings_existed) = launch_settings.take() {
-                        window.present_startup_changelog(settings_existed);
-                        crate::ui::updates::check_on_launch(&window);
-                    }
-                }
+            let existing = {
+                let windows = windows_open.borrow();
+                windows.iter().rev().find(|w| w.can_accept_tabs() && w.gtk_window().is_active())
+                    .or_else(|| windows.iter().rev().find(|w| w.can_accept_tabs())).cloned()
+            };
+            let window = existing.unwrap_or_else(|| new_window(app, &context, &settings, &windows_open, &archive_open));
+            window.present();
+            for path in paths {
+                window.open_external_document(&path);
+            }
+            if let Some(settings_existed) = launch_settings.take() {
+                window.present_startup_changelog(settings_existed);
+                crate::ui::updates::check_on_launch(&window);
             }
         });
     }
