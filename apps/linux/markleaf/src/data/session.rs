@@ -103,6 +103,13 @@ impl SessionTab {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ClosedTab {
+    // 未命名草稿只在当前窗口存活，不随清单落盘。
+    #[serde(skip)]
+    pub untitled_sequence: Option<u32>,
+    #[serde(skip)]
+    pub draft: Option<std::rc::Rc<str>>,
+    #[serde(skip)]
+    pub plain_text: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
     #[serde(default)]
@@ -193,7 +200,8 @@ fn normalize_window(raw: &serde_json::Value) -> Option<SessionWindow> {
     let closed_tabs: Vec<ClosedTab> = raw
         .get("closedTabs")
         .and_then(|v| v.as_array())
-        .map(|items| items.iter().filter_map(|item| serde_json::from_value(item.clone()).ok()).collect())
+        .map(|items| items.iter().filter_map(|item| serde_json::from_value::<ClosedTab>(item.clone()).ok())
+            .filter(|record| record.path.is_some()).collect())
         .unwrap_or_default();
     let mut window = SessionWindow {
         // 0 表示「没记」(v1 与更早的版本写的就是 0):保留 0,由恢复的一方按默认尺寸处理。
@@ -385,10 +393,11 @@ pub fn sync_closed_paths(history: &mut Vec<ClosedTab>, old: &Path, new: Option<&
 }
 
 /// 同一路径只留最新的一次,新的放在末尾,超过上限丢最旧的。
-/// 未命名文档(没有路径)关掉之后内容已经不在了,重新打开只能是空白文档,
-/// 所以不记——调用方不要为它调用这个函数。
+/// 未命名文档以窗口内单调递增的序号区分。
 pub fn push_closed_tab(history: Vec<ClosedTab>, record: &ClosedTab) -> Vec<ClosedTab> {
-    let mut next: Vec<ClosedTab> = history.into_iter().filter(|existing| existing.path != record.path).collect();
+    let mut next: Vec<ClosedTab> = history.into_iter().filter(|existing| {
+        existing.path != record.path || (record.path.is_none() && existing.untitled_sequence != record.untitled_sequence)
+    }).collect();
     next.push(record.clone());
     if next.len() > CLOSED_TAB_LIMIT {
         let excess = next.len() - CLOSED_TAB_LIMIT;
@@ -710,6 +719,19 @@ mod tests {
         assert_eq!(window_size(120, -5, (1100, 760), (1920, 1080)), (1100, 760));
         assert_eq!(window_size(1280, 800, (1100, 760), (1920, 1080)), (1280, 800));
         assert_eq!(window_size(4000, 3000, (1100, 760), (1920, 1080)), (1920, 1080));
+    }
+
+    #[test]
+    fn closed_drafts_are_distinct_and_their_contents_are_memory_only() {
+        let draft = |number, text: &str| ClosedTab {
+            untitled_sequence: Some(number),
+            draft: Some(text.into()),
+            ..Default::default()
+        };
+        let history = push_closed_tab(vec![draft(1, "original"), draft(2, "second")], &draft(1, "revision"));
+        assert_eq!(history, vec![draft(2, "second"), draft(1, "revision")]);
+        let encoded = serde_json::to_string(&history).unwrap();
+        assert!(!encoded.contains("second") && !encoded.contains("revision"));
     }
 
     #[test]

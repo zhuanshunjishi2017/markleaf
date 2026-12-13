@@ -228,7 +228,44 @@ fn discard_and_finish(session: &Rc<Session>, window: Rc<AppWindow>) {
                 step(session, 800, move |session| {
                     expect!(session, tab_count(&window) == 0, "最后一个标签也应关掉:{:?}", window.tab_paths());
                     println!("[probe] 标签页的切换、关闭与重新打开都按标签数行事");
-                    session.finish(Ok(()));
+                    reopen_untitled(session, window);
+                });
+            });
+        });
+    });
+}
+
+fn reopen_untitled(session: &Rc<Session>, window: Rc<AppWindow>) {
+    window.open_document_recovered(None, "草稿正文".to_owned());
+    wait_text(session, window, "草稿正文", 60, move |session, window| {
+        let before = window.session_record().tabs[0].untitled_sequence;
+        let Some(webview) = active_webview(session, &window) else { return };
+        select(session, webview, "草稿正文", 0, 4, move |session| {
+            activate_command(&window, "toggleBold");
+            step(session, 400, move |session| {
+                activate_command(&window, "closeCurrentTab");
+                step(session, 400, move |session| {
+                    let Some(dialog) = open_message_dialog("是否保存此文档？") else {
+                        session.fail("未命名草稿应询问是否保存");
+                        return;
+                    };
+                    press_dialog_button(session, &dialog, "删除");
+                    step(session, 500, move |session| {
+                        expect!(session, tab_count(&window) == 0, "草稿应已关闭");
+                        expect!(session, window.session_record().closed_tabs.iter().all(|r| r.path.is_some()), "草稿不能写入清单");
+                        activate_command(&window, "restoreClosedTab");
+                        step(session, 500, move |session| {
+                            wait_text(session, window, "草稿正文", 60, move |session, window| {
+                                let record = window.session_record();
+                                expect!(session, record.tabs[0].dirty && record.tabs[0].untitled_sequence == before, "应保留序号及未保存状态");
+                                let Some(webview) = active_webview(session, &window) else { return };
+                                js(session, webview, "document.querySelector('.ProseMirror strong')?.textContent", |session, text| {
+                                    expect!(session, text == "草稿正文", "应恢复关闭前最后一次加粗:{text}");
+                                    session.finish(Ok(()));
+                                });
+                            });
+                        });
+                    });
                 });
             });
         });

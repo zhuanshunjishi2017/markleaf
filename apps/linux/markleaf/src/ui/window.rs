@@ -339,6 +339,7 @@ struct TabState {
     command_state: RefCell<crate::bridge::command_state::CommandState>,
     close_after_save: std::cell::Cell<bool>,
     waiting_for_tab_position: std::cell::Cell<bool>,
+    discarding_draft: std::cell::Cell<bool>,
     // 仅在确认移除原标签后，才允许等待中的打开请求替换它。
     replacement: RefCell<Option<futures_channel::oneshot::Sender<()>>>,
     /// 文件的外部变化问到哪一步了(见 ExternalChangeUi)。
@@ -1997,7 +1998,7 @@ impl AppWindow {
             sidebar_visible: self.paned.position() > 0,
             active_tab: self.active_tab_index(),
             tabs,
-            closed_tabs: self.closed_tabs.borrow().clone(),
+            closed_tabs: self.closed_tabs.borrow().iter().filter(|r| r.path.is_some()).cloned().collect(),
         }
     }
 
@@ -2092,11 +2093,13 @@ impl AppWindow {
                     Some(PendingOpen::File(path, request)) => this.open_one(path, request).await,
                     Some(PendingOpen::Reopen) => {
                         // 连按快捷键时，等前一次完成再取栈顶。失败或取消不能丢记录。
-                        let next = this.closed_tabs.borrow().iter().rev().find_map(|record| {
-                            Some((PathBuf::from(record.path.as_deref()?), record.clone()))
-                        });
-                        if let Some((path, record)) = next {
-                            this.open_one(path, TabOpenRequest::Restore(Box::new(record))).await;
+                        let next = this.closed_tabs.borrow().last().cloned();
+                        if let Some(record) = next {
+                            if let Some(path) = &record.path {
+                                this.open_one(PathBuf::from(path), TabOpenRequest::Restore(Box::new(record))).await;
+                            } else {
+                                this.reopen_draft(record).await;
+                            }
                         } else {
                             this.set_status(&this.tr_text("没有可重新打开的标签"));
                         }
@@ -2209,16 +2212,7 @@ impl AppWindow {
                 }
                 let page = match &request {
                     TabOpenRequest::Restore(record) => {
-                        let restore = super::session_viewport::RestoreTab {
-                            source_mode: record.source_mode,
-                            viewport: super::session_viewport::Viewport {
-                                scroll_top: record.scroll_top,
-                                reading_anchor: record.reading_anchor.clone(),
-                                visual_selection: record.visual_selection,
-                                source_selection: record.source_selection,
-                            },
-                            ..Default::default()
-                        };
+                        let restore = Self::closed_viewport(record);
                         let page = target.create_tab_inner(Some(path), snapshot, None, "markdown", record.read_only, Some(restore));
                         self.consume_closed_tab(record);
                         page
@@ -2527,6 +2521,7 @@ impl AppWindow {
             command_state: RefCell::new(crate::bridge::command_state::CommandState::default()),
             close_after_save: std::cell::Cell::new(false),
             waiting_for_tab_position: std::cell::Cell::new(false),
+            discarding_draft: std::cell::Cell::new(false),
             replacement: RefCell::new(None),
             external_change_ui: std::cell::Cell::new(ExternalChangeUi::Idle),
             external_change_dialog: RefCell::new(None),
@@ -3039,6 +3034,14 @@ impl AppWindow {
     }
 
     fn handle_snapshot(self: &Rc<Self>, state: &Rc<TabState>, message: &EditorMessage) {
+        if message.request_id.as_deref() == Some("close-draft") {
+            if message.document_id == state.document.borrow().document_id && state.discarding_draft.get() {
+                state.viewport.borrow_mut().note_position(message.payload.as_ref());
+                let text = message.payload.as_ref().and_then(|p| p.get("markdown")).and_then(|v| v.as_str());
+                self.finish_draft_close(state, text);
+            }
+            return;
+        }
         if message.request_id.as_deref() == Some("tab-position") {
             if message.document_id == state.document.borrow().document_id {
                 state.viewport.borrow_mut().note_position(message.payload.as_ref());
@@ -4147,6 +4150,34 @@ impl AppWindow {
         }
     }
 
+    // 只在用户确认关闭后取草稿。快照失败时保留原标签，避免用旧正文覆盖最后一次编辑。
+    fn finish_draft_close(self: &Rc<Self>, state: &Rc<TabState>, text: Option<&str>) {
+        if !state.discarding_draft.replace(false) || !self.tab_is_open(state) { return; }
+        let view = self.tabs.borrow().clone();
+        let at_head = self.close_queue.borrow().first() == Some(&state.page);
+        let Some(text) = text else {
+            state.webview.widget().set_sensitive(true);
+            view.close_page_finish(&state.page, false);
+            state.replacement.take();
+            if at_head { self.close_queue.borrow_mut().clear(); }
+            return;
+        };
+        state.document.borrow_mut().recovered_markdown = Some(text.to_owned());
+        if at_head { self.close_queue.borrow_mut().remove(0); }
+        self.discard_tab(state);
+        view.close_page_finish(&state.page, true);
+    }
+
+    fn discard_tab(&self, state: &TabState) {
+        state.close_after_save.set(false);
+        let mut document = state.document.borrow_mut();
+        document.dirty = false;
+        document.pending_save = false;
+        document.save_as_path = None;
+        let (_, state_dir) = crate::app::storage_dirs();
+        discard_recovery(&state_dir.join("recovery"), &document.document_id);
+    }
+
     fn wire_tab_view(self: &Rc<Self>) {
         let this = self.clone();
         self.tabs.borrow().connect_close_page(move |view, page| {
@@ -4213,16 +4244,21 @@ impl AppWindow {
                         this.save_tab(&closing);
                     }
                     "discard" => {
-                        closing.close_after_save.set(false);
-                        let document_id = {
-                            let mut document = closing.document.borrow_mut();
-                            document.dirty = false;
-                            document.pending_save = false;
-                            document.save_as_path = None;
-                            document.document_id.clone()
-                        };
-                        let (_config, state_dir) = crate::app::storage_dirs();
-                        discard_recovery(&state_dir.join("recovery"), &document_id);
+                        if closing.document.borrow().path.is_none() && !closing.startup_cover.is_visible() {
+                            closing.discarding_draft.set(true);
+                            closing.webview.widget().set_sensitive(false);
+                            let id = closing.document.borrow().document_id.clone();
+                            closing.webview.post_to_editor(&HostMessage::request_snapshot(&id, 0, "close-draft"));
+                            let weak = Rc::downgrade(this);
+                            let tab = Rc::downgrade(&closing);
+                            glib::timeout_add_local_once(std::time::Duration::from_secs(3), move || {
+                                if let (Some(window), Some(tab)) = (weak.upgrade(), tab.upgrade()) {
+                                    window.finish_draft_close(&tab, None);
+                                }
+                            });
+                            return;
+                        }
+                        this.discard_tab(&closing);
                         if at_queue_head {
                             this.close_queue.borrow_mut().remove(0);
                         }
@@ -4276,21 +4312,23 @@ impl AppWindow {
                     }
                     // 真的关掉了才记路径,供「重新打开关闭的标签」(最多留 20 个)。记在这里而不是
                     // 发起关闭的地方:关闭被取消的标签不会走到这一步,不会留下打不开的记录。
-                    // 未命名文档不记:它的内容随标签一起没了,「重新打开」只能得到一个空白文档。
-                    let (path, read_only) = {
+                    let record = {
                         let document = state.document.borrow();
-                        (document.path.clone(), document.read_only.read_only)
+                        let viewport = state.viewport.borrow();
+                        crate::data::session::ClosedTab {
+                            path: document.path.as_ref().map(|p| p.to_string_lossy().into_owned()),
+                            untitled_sequence: document.untitled_sequence,
+                            plain_text: document.path.is_none() && document.document_type == "plainText",
+                            draft: document.path.is_none().then(|| document.recovered_markdown.as_deref().map(Rc::from)).flatten(),
+                            read_only: document.read_only.read_only,
+                            scroll_top: viewport.scroll_top,
+                            source_mode: state.source_mode.get(),
+                            reading_anchor: viewport.reading_anchor.clone(),
+                            visual_selection: viewport.visual_selection,
+                            source_selection: viewport.source_selection,
+                        }
                     };
-                    let closed_record = path.map(|path| crate::data::session::ClosedTab {
-                        path: Some(path.to_string_lossy().into_owned()),
-                        read_only,
-                        scroll_top: state.viewport.borrow().scroll_top,
-                        source_mode: state.source_mode.get(),
-                        reading_anchor: state.viewport.borrow().reading_anchor.clone(),
-                        visual_selection: state.viewport.borrow().visual_selection,
-                        source_selection: state.viewport.borrow().source_selection,
-                    });
-                    if let Some(record) = closed_record {
+                    {
                         let history = std::mem::take(&mut *this.closed_tabs.borrow_mut());
                         *this.closed_tabs.borrow_mut() = crate::data::session::push_closed_tab(history, &record);
                     }
@@ -7248,6 +7286,38 @@ impl AppWindow {
 
     fn reopen_closed_tab(self: &Rc<Self>) {
         self.queue_open(PendingOpen::Reopen);
+    }
+
+    fn closed_viewport(record: &crate::data::session::ClosedTab) -> super::session_viewport::RestoreTab {
+        super::session_viewport::RestoreTab {
+            untitled_sequence: record.untitled_sequence,
+            detached_plain_text: record.plain_text,
+            source_mode: record.source_mode,
+            viewport: super::session_viewport::Viewport {
+                scroll_top: record.scroll_top,
+                reading_anchor: record.reading_anchor.clone(),
+                visual_selection: record.visual_selection,
+                source_selection: record.source_selection,
+            },
+        }
+    }
+
+    async fn reopen_draft(self: &Rc<Self>, record: crate::data::session::ClosedTab) {
+        let original = (!self.settings.borrow().multi_tab_enabled).then(|| self.active_tab()).flatten();
+        let position = if let Some(state) = original {
+            let Some(index) = self.close_for_replacement(&state).await else { return };
+            Some(index)
+        } else {
+            None
+        };
+        if !self.can_accept_tabs() { return; }
+        let page = self.create_tab_inner(
+            None, DocumentSnapshot::default(), record.draft.as_deref().map(str::to_owned),
+            "markdown", record.read_only, Some(Self::closed_viewport(&record)),
+        );
+        self.consume_closed_tab(&record);
+        self.restore_tab_position(&page, position);
+        self.tabs.borrow().set_selected_page(&page);
     }
 
     fn consume_closed_tab(&self, record: &crate::data::session::ClosedTab) {
