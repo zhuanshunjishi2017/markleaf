@@ -50,6 +50,9 @@ pub struct SessionTab {
     /// 未命名文档的序号(对齐 macOS untitledSequence)。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub untitled_sequence: Option<u32>,
+    /// 未命名和已脱离路径的文档也要保留纯文本类型。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detached_file_extension: Option<String>,
     #[serde(default)]
     pub dirty: bool,
     /// 脏文档的正文在恢复快照里,按这个 id 找(`<id>.recovery.json`);干净的文档不需要。
@@ -82,6 +85,7 @@ impl SessionTab {
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_else(|| path.to_string()),
             untitled_sequence: None,
+            detached_file_extension: None,
             dirty: false,
             document_id: None,
             source_mode: false,
@@ -611,6 +615,7 @@ mod tests {
                     path: Some("/tmp/ws/a.md".into()),
                     title: "a.md".into(),
                     untitled_sequence: None,
+                    detached_file_extension: None,
                     dirty: true,
                     document_id: Some("doc-1".into()),
                     source_mode: true,

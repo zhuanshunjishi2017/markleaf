@@ -435,8 +435,15 @@ fn save_as_changes_type(session: &Rc<Session>, context: Rc<Context>) {
                             // 编辑器里现在显示的也是这份内容(源码模式显示 Markdown 原文)。
                             read_view(session, context.clone(), move |session, view| {
                                 expect!(session, view["text"].as_str() == Some(markdown.as_str()), "源码编辑器里应是 Markdown 原文:{view}");
-                                println!("[probe] 保存冲突场景:全部通过");
-                                session.finish(Ok(()));
+                                let copy = context.out.join("重新打开.TXT");
+                                write(&copy, markdown.as_bytes());
+                                context.window.open_document_in_tab(&copy);
+                                step(session, 800, move |session| {
+                                    expect!(session, tab_title(&context).starts_with("重新打开.TXT"), "应已激活纯文本文件");
+                                    wait_view(session, context, "打开 TXT 应保留 Markdown 原文", move |view| {
+                                        view["source"] == true && view["text"].as_str() == Some(markdown.as_str())
+                                    }, 25, |session, _| session.finish(Ok(())));
+                                });
                             });
                         });
                     });

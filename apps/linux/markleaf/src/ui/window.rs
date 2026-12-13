@@ -1964,6 +1964,7 @@ impl AppWindow {
                     path: document.path.as_ref().map(|path| path.to_string_lossy().into_owned()),
                     title: self.tab_display_name(&document),
                     untitled_sequence: document.untitled_sequence,
+                    detached_file_extension: (document.path.is_none() && document.document_type == "plainText").then(|| "txt".into()),
                     dirty: document.dirty,
                     // 脏文档的正文在恢复快照里,按这个 id 找。干净的文档从磁盘重读。
                     document_id: document.dirty.then(|| document.document_id.clone()),
@@ -2394,6 +2395,11 @@ impl AppWindow {
         restore: Option<super::session_viewport::RestoreTab>,
     ) -> adw::TabPage {
         let restore = restore.unwrap_or_default();
+        let document_type = match path.as_deref() {
+            Some(path) => document_type_for(path),
+            None if restore.detached_plain_text => "plainText",
+            None => document_type,
+        };
         let detection = detect(&snapshot.bytes);
         let decision = EncodingDecision::from_detection(&detection);
         let newline = detect_newline(&detection.decoded);
@@ -3252,23 +3258,21 @@ impl AppWindow {
         state
             .webview
             .post_to_editor(&HostMessage::mark_saved(document_id, revision, saved));
-        // 另存为改了扩展名(如 .md → .txt):文档类型跟着变,告诉内核(对齐两端的
-        // setDocumentType)。类型没变就不发——内核收到同样的类型什么都不做,但没必要走一趟。
-        let next_type = document_type_for(path);
-        let type_changed = {
-            let mut document = state.document.borrow_mut();
-            let changed = document.document_type != next_type;
-            document.document_type = next_type.to_string();
-            changed
-        };
-        if type_changed {
-            let payload = serde_json::json!({ "documentType": next_type });
-            state.webview.post_to_editor(&HostMessage::set_document_type(document_id, payload));
-        }
+        Self::sync_document_type(state, document_id, path);
         let (_config, state_dir) = crate::app::storage_dirs();
         discard_recovery(&state_dir.join("recovery"), document_id);
         self.set_status(&self.tr_fmt("已保存 %@", &[&path.display()]));
         self.update_tab_title(state);
+    }
+
+    // 另存为、工作区重命名都可能改变扩展名。
+    fn sync_document_type(state: &TabState, id: &str, path: &Path) {
+        let next = document_type_for(path);
+        if state.document.borrow().document_type != next {
+            state.document.borrow_mut().document_type = next.to_owned();
+            let payload = serde_json::json!({ "documentType": next });
+            state.webview.post_to_editor(&HostMessage::set_document_type(id, payload));
+        }
     }
 
     /// 保存被外部修改挡下:问用户怎么处理(对齐 Windows 的冲突对话框)。
@@ -5767,7 +5771,9 @@ impl AppWindow {
                     }
                     doc.document_id.clone()
                 };
-                if target.is_none() {
+                if let Some(path) = &target {
+                    Self::sync_document_type(&state, &id, path);
+                } else {
                     window.send_command(&state, "setReadOnly", "0");
                     window.write_recovery_snapshot(&state);
                 }

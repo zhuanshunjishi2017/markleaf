@@ -123,6 +123,7 @@ impl Viewport {
 pub struct RestoreTab {
     /// 未命名文档的序号:沿用记录里的,标签还叫「未命名 N」。
     pub untitled_sequence: Option<u32>,
+    pub detached_plain_text: bool,
     /// 上次是在源码模式:随 loadDocument 交下去,内核载入后直接进源码模式。
     pub source_mode: bool,
     /// 上次读到哪里、选了什么。
@@ -131,7 +132,12 @@ pub struct RestoreTab {
 
 /// 从清单里的记录取出建标签要带上的状态。
 pub fn restore_tab_of(tab: &SessionTab) -> RestoreTab {
-    RestoreTab { untitled_sequence: tab.untitled_sequence, source_mode: tab.source_mode, viewport: Viewport::from_tab(tab) }
+    RestoreTab {
+        untitled_sequence: tab.untitled_sequence,
+        detached_plain_text: tab.detached_file_extension.as_deref().is_some_and(|ext| ext.eq_ignore_ascii_case("txt")),
+        source_mode: tab.source_mode,
+        viewport: Viewport::from_tab(tab),
+    }
 }
 
 #[cfg(test)]
@@ -149,6 +155,15 @@ mod tests {
             visual_selection: Some(SelectionRange { from: 3, to: 9 }),
             source_selection: Some(SelectionRange { from: 30, to: 90 }),
         }
+    }
+
+    #[test]
+    fn detached_text_documents_keep_their_type_independently_of_source_mode() {
+        let tab = SessionTab { detached_file_extension: Some("txt".into()), ..Default::default() };
+        let saved = serde_json::to_string(&tab).unwrap();
+        assert!(restore_tab_of(&serde_json::from_str(&saved).unwrap()).detached_plain_text);
+        let markdown = SessionTab { source_mode: true, ..Default::default() };
+        assert!(!restore_tab_of(&markdown).detached_plain_text);
     }
 
     #[test]
