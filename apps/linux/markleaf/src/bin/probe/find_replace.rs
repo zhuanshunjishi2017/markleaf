@@ -137,7 +137,17 @@ fn open_and_type(session: &Rc<Session>, context: Rc<Context>) {
     entry.set_text("alpha");
     wait_count(session, context.clone(), "1 / 5", 80, move |session, context| {
         // 不区分大小写时 alpha / Alpha 都算:第一行 3 处、第二段 1 处、代码块 1 处。
-        navigate(session, context);
+        entry.set_text("");
+        step(session, 500, move |session| {
+            expect!(session, find_label_name(&context.window, "find-count").is_some_and(|l| l.text().is_empty()), "清空关键词后仍显示旧计数");
+            let view = Rc::new(find_active_editor(context.window.gtk_window()).unwrap());
+            js(session, view, "document.querySelectorAll('.markleaf-find-match-current').length", move |session, count| {
+                expect!(session, count.as_u64() == Some(0), "清空后仍有匹配高亮");
+                entry.set_text("alpha");
+                entry.emit_by_name::<()>("activate", &[]);
+                step(session, 550, move |session| wait_count(session, context, "1 / 5", 40, navigate));
+            });
+        });
     });
 }
 
@@ -190,7 +200,8 @@ fn replace_one(session: &Rc<Session>, context: Rc<Context>) {
         session.fail("找不到「替换」展开按钮");
         return;
     };
-    toggle.set_active(true);
+    activate_command(&context.window, "replace");
+    expect!(session, toggle.is_active(), "替换命令未展开替换栏");
     let Some(entry) = search_entry(&context.window, "替换为") else {
         session.fail("找不到替换输入框");
         return;
@@ -272,8 +283,8 @@ fn close_panel(session: &Rc<Session>, context: Rc<Context>) {
             session.fail("找不到查找栏的关闭按钮");
             return;
         };
+        entry.set_text("alpha");
         close.emit_clicked();
-        let _ = entry;
     }
     step(session, 300, move |session| {
         let count = find_label_name(&context.window, "find-count").map(|label| label.text().to_string()).unwrap_or_default();

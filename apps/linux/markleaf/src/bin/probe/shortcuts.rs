@@ -170,10 +170,10 @@ fn inspect(session: &Rc<Session>, context: Rc<Context>) {
             .downcast_ref::<gtk::Button>()
             .is_some_and(|button| button.label().as_deref() == Some("录制"))
     });
-    expect!(session, records.len() == 77, "快捷键窗口应列出 77 条命令,实际 {}", records.len());
+    expect!(session, records.len() == 78, "快捷键窗口应列出 78 条命令,实际 {}", records.len());
     expect!(session, has_accel(&accels_for(&context.window, "win.command::toggleFullScreen"), "F11"), "全屏未绑定 F11");
     expect!(session, accels_for(&context.window, "win.command::quit").is_empty(), "退出键被重复绑定");
-    for (title, expected) in [("全屏幕模式", "F11"), ("保存", "Ctrl+S"), ("加粗", "Ctrl+B"), ("关闭当前标签页", "Ctrl+W")] {
+    for (title, expected) in [("替换", "Ctrl+H"), ("全屏幕模式", "F11"), ("保存", "Ctrl+S"), ("加粗", "Ctrl+B"), ("关闭当前标签页", "Ctrl+W")] {
         let Some(row) = row_for(&window, title) else {
             session.fail(format!("找不到「{title}」这一行"));
             return;
@@ -291,6 +291,10 @@ fn conflict(session: &Rc<Session>, context: Rc<Context>) {
             let message = label_containing(&dialog, "快捷键已被");
             expect!(session, message.as_ref().is_some_and(|text| text.contains("保存")), "冲突提示不对:{message:?}");
             expect!(session, !context.settings.borrow().shortcuts.contains_key("toggleBold"), "冲突时不应写入设置");
+            let mods = gtk::gdk::ModifierType::CONTROL_MASK | gtk::gdk::ModifierType::SHIFT_MASK;
+            expect!(session, press_key(&dialog, gtk::gdk::Key::s, mods), "录制 Ctrl+Shift+S 失败");
+            let message = label_containing(&dialog, "快捷键已被");
+            expect!(session, message.is_some_and(|text| text.contains("另存为")), "未识别另存为快捷键冲突");
             let Some(cancel) = find_button(&dialog, "取消") else {
                 session.fail("录制框找不到「取消」");
                 return;

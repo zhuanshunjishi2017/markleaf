@@ -1873,6 +1873,11 @@ impl AppWindow {
             return;
         }
         let Some(state) = self.tab_states.borrow().iter().find(|state| state.page == previous).cloned() else { return };
+        if self.find_bar.is_search_mode() {
+            // 清除旧页的高亮，不调用会抢回编辑器焦点的 findClose。
+            self.send_command(&state, "findText", "");
+            self.find_count.set_text("");
+        }
         let (dirty, has_file, pending) = {
             let document = state.document.borrow();
             (document.dirty, document.path.is_some(), document.pending_save)
@@ -3075,7 +3080,9 @@ impl AppWindow {
             // 查找结果:「当前 / 总数」。没有匹配时内核报 total = 0。
             EditorMessageType::CodeFormatRequested => self.format_code_block(state, message),
             EditorMessageType::FindResult => {
-                self.show_find_count(message.payload.as_ref());
+                if state.page.is_selected() {
+                    self.show_find_count(message.payload.as_ref());
+                }
             }
             // 内核自己找不到脚注的另一半时报这两条(经文档链接跳转、引用被改坏时)。
             EditorMessageType::FootnoteDefinitionMissing => {
@@ -3987,8 +3994,15 @@ impl AppWindow {
     }
 
     fn send_find_command(self: &Rc<Self>, command: &str) {
+        // 回车、上/下一个与选项切换已立即查找，不能再让延迟任务跳到下一项。
+        if let Some(old) = self.find_debounce.borrow_mut().take() {
+            old.remove();
+        }
         let query = self.find_entry.text().to_string();
         let Some(state) = self.active_tab() else { return };
+        if matches!(command, "replaceOne" | "replaceAll") && state.document.borrow().read_only.read_only {
+            return;
+        }
         let document_id = state.document.borrow().document_id.clone();
         let text = match command {
             "findClose" => {
@@ -4003,7 +4017,7 @@ impl AppWindow {
             ),
             _ => crate::ui::find::find_text(&query, self.find_case.is_active(), self.find_whole.is_active()),
         };
-        if query.is_empty() && command != "findClose" {
+        if query.is_empty() && !matches!(command, "findClose" | "findText") {
             return;
         }
         state.webview.post_to_editor(&HostMessage::command_with_request(
@@ -4017,8 +4031,9 @@ impl AppWindow {
     /// 重新按当前的选项查一次(边输入边查、切标签、改选项都走这里)。
     fn refind(self: &Rc<Self>) {
         self.refresh_replace_sensitivity();
+        if !self.find_bar.is_search_mode() { return; }
         if self.find_entry.text().is_empty() {
-            return;
+            self.find_count.set_text("");
         }
         self.send_find_command("findText");
     }
@@ -4041,10 +4056,15 @@ impl AppWindow {
     ) {
         {
             let this = self.clone();
-            find_entry.connect_search_changed(move |_entry| {
+            find_entry.connect_changed(move |_entry| {
                 this.refresh_replace_sensitivity();
                 if let Some(old) = this.find_debounce.borrow_mut().take() {
                     old.remove();
+                }
+                if !this.find_bar.is_search_mode() { return; }
+                if this.find_entry.text().is_empty() {
+                    this.refind();
+                    return;
                 }
                 let this_for_search = this.clone();
                 let timeout = glib::timeout_add_local(std::time::Duration::from_millis(250), move || {
@@ -4126,22 +4146,22 @@ impl AppWindow {
             let this = self.clone();
             self.find_replace_all.connect_clicked(move |_| this.send_find_command("replaceAll"));
         }
-        let _ = find_entry;
+        let this = self.clone();
+        self.find_bar.connect_search_mode_enabled_notify(move |bar| {
+            if bar.is_search_mode() {
+                this.refind();
+            } else {
+                if let Some(old) = this.find_debounce.borrow_mut().take() {
+                    old.remove();
+                }
+                this.find_count.set_text("");
+                this.send_find_command("findClose");
+            }
+        });
     }
 
-    /// 收起查找栏:通知内核清高亮,计数与替换按钮一起复位。
     fn close_find_bar(self: &Rc<Self>) {
         self.find_bar.set_search_mode(false);
-        self.find_count.set_text("");
-        if let Some(state) = self.active_tab() {
-            let document_id = state.document.borrow().document_id.clone();
-            state.webview.post_to_editor(&HostMessage::command_with_request(
-                &document_id,
-                0,
-                serde_json::json!({ "command": "findClose" }),
-                None,
-            ));
-        }
     }
 
     /// 启动工作区 inotify 监视:防抖变更置位标志,主循环 500ms 轮询消费后重扫侧栏
@@ -5966,6 +5986,7 @@ impl AppWindow {
 
     /// 查找栏的「当前 / 总数」:`1 / 3`。没有匹配时空着;内核报来的总数是 0。
     fn show_find_count(&self, payload: Option<&serde_json::Value>) {
+        if !self.find_bar.is_search_mode() || self.find_entry.text().is_empty() { return; }
         // 全部替换的回包是 { current, total, replaced }:报「已替换 N 处」。
         if let Some(replaced) = payload.and_then(|payload| payload.get("replaced")).and_then(serde_json::Value::as_u64) {
             self.find_count.set_text(&self.tr_fmt("已替换 %d 处", &[&replaced]));
@@ -7646,6 +7667,15 @@ impl AppWindow {
             }
             "sourceMode" => self.send_command_to_active("toggleSourceMode"),
             "find" => self.show_find_bar(),
+            "replace" => {
+                self.show_find_bar();
+                self.find_replace_toggle.set_active(true);
+                if !self.find_entry.text().is_empty() {
+                    self.find_replace_entry.grab_focus();
+                } else {
+                    self.find_entry.grab_focus();
+                }
+            }
             "showPreferences" => self.show_preferences_dialog(),
             "showShortcuts" => crate::ui::shortcuts_window::show(self.clone()),
             "showStatusBarSettings" => self.show_status_bar_settings_dialog(),

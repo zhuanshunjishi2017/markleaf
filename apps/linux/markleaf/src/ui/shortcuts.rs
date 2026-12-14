@@ -70,6 +70,7 @@ pub fn default_table() -> ShortcutTable {
         ("copy", "<Control>c"),
         ("paste", "<Control>v"),
         ("find", "<Control>f"),
+        ("replace", "<Control>h"),
         ("pastePlainText", "<Control><Shift>V"),
         ("selectAll", "<Control>a"),
         ("toggleBold", "<Control>b"),
@@ -169,6 +170,7 @@ pub const COMMANDS: &[&str] = &[
     "copy",
     "paste",
     "find",
+    "replace",
     "pastePlainText",
     "selectAll",
     "toggleBold",
@@ -251,6 +253,7 @@ pub fn command_title(command: &str) -> &'static str {
         "copy" => "拷贝",
         "paste" => "粘贴",
         "find" => "查找与替换",
+        "replace" => "替换",
         "pastePlainText" => "粘贴为纯文本",
         "selectAll" => "全选",
         "toggleBold" => "加粗",
@@ -359,7 +362,7 @@ impl ShortcutTable {
         }
         for (command, accel) in previous {
             if custom.contains_key(&command) && !custom[&command].is_empty()
-                && !self.bindings.iter().any(|(id, key)| id == &command || key == &accel)
+                && !self.bindings.iter().any(|(id, key)| id == &command || key.eq_ignore_ascii_case(&accel))
             {
                 self.bindings.push((command, accel));
             }
@@ -379,7 +382,7 @@ impl ShortcutTable {
         if let Some((owner, _)) = self
             .bindings
             .iter()
-            .find(|(id, existing)| *id != command && existing == &normalized)
+            .find(|(id, existing)| *id != command && existing.eq_ignore_ascii_case(&normalized))
         {
             return Err(ShortcutConflict {
                 command: owner.clone(),
@@ -468,6 +471,7 @@ mod tests {
     fn a_taken_accel_is_reported_as_a_conflict() {
         let mut table = default_table();
         // Ctrl+W 已经给了「关闭当前标签」:再绑给别人报冲突,原来的绑定不动。
+        assert_eq!(table.bind("toggleBold", "<Shift><Control>s").unwrap_err().command, "saveAs");
         let conflict = table.bind("toggleBold", "<Control>w").expect_err("Ctrl+W 已被占用");
         assert_eq!(conflict.command, "closeCurrentTab");
         assert_eq!(conflict.accel, "<Control>w");

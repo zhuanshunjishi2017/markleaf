@@ -29,7 +29,7 @@ const HOST_COMMANDS: &[&str] = &[
     "cut", "copy", "copyMarkdown", "copyPlain", "copyHtml",
     "paste", "pastePlainText", "copyLinkAddress",
     // 视图/窗口状态
-    "find", "toggleSidebar", "workspaceTab", "outlineTab", "toggleDetachedOutline",
+    "find", "replace", "toggleSidebar", "workspaceTab", "outlineTab", "toggleDetachedOutline",
     "treeView", "listView", "toggleStatusBar", "toggleMenuBar", "sourceMode", "toggleReadOnlyMode",
     "zoomIn", "zoomOut", "resetZoom", "toggleFocusMode", "toggleFullScreen",
     "toggleFollowSystemTheme", "toggleCodeHighlight", "toggleEditorFocusMode",
