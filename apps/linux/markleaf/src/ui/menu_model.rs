@@ -23,6 +23,7 @@ pub struct HostToggles {
     pub fullscreen: bool,
     /// 侧栏此刻显示的是哪一页(「侧栏设置」里「工作区 / 大纲」的勾选)。
     pub workspace_list_mode: bool,
+    pub outline_detached: bool,
     pub sidebar_page: crate::ui::sidebar::SidebarPage,
 }
 
@@ -78,6 +79,7 @@ pub const TOGGLE_COMMANDS: &[&str] = &[
     "outlineTab",
     "treeView",
     "listView",
+    "toggleDetachedOutline",
 ];
 
 /// 「设置缩放」的某一档(`setZoom50`、`setZoom100`……):活动标签的缩放正好是这个百分比时打勾。
@@ -136,6 +138,7 @@ pub fn checked(command: &str, context: &MenuContext<'_>) -> bool {
         "toggleTypewriterMode" => context.host.typewriter_mode,
         "toggleFullScreen" => context.host.fullscreen,
         "workspaceTab" => context.host.sidebar_page == crate::ui::sidebar::SidebarPage::Workspace,
+        "toggleDetachedOutline" => context.host.outline_detached,
         "treeView" => !context.host.workspace_list_mode,
         "listView" => context.host.workspace_list_mode,
         "outlineTab" => context.host.sidebar_page == crate::ui::sidebar::SidebarPage::Outline,
@@ -560,7 +563,7 @@ mod tests {
                     command,
                     "toggleSidebar" | "toggleStatusBar" | "toggleFocusMode" | "toggleEditorFocusMode" | "toggleTypewriterMode" | "toggleReadOnlyMode"
                         | "toggleMenuBar"
-                        | "toggleFullScreen" | "workspaceTab" | "outlineTab" | "treeView" | "listView" | "sourceMode"
+                        | "toggleFullScreen" | "workspaceTab" | "outlineTab" | "treeView" | "listView" | "toggleDetachedOutline" | "sourceMode"
                 );
             assert!(known, "{command} 既不在内核表里,也没有宿主分支");
         }

@@ -489,6 +489,8 @@ pub struct AppWindow {
 
     sidebar: Rc<super::sidebar::Sidebar>,
     paned: gtk::Paned,
+    outline_split: gtk::Paned,
+    outline_width: std::cell::Cell<i32>,
     /// 新建标签与「所有标签」按钮(语言切换时更新工具提示)。
     new_tab_button: gtk::Button,
     all_tabs_button: gtk::MenuButton,
@@ -1013,7 +1015,13 @@ impl AppWindow {
         // Paned 分隔条可拖拽调整侧栏宽度(OverlaySplitView 不支持)。
         let paned = gtk::Paned::new(gtk::Orientation::Horizontal);
         paned.set_start_child(Some(&sidebar.root));
-        paned.set_end_child(Some(&tab_box));
+        let outline_split = gtk::Paned::new(gtk::Orientation::Horizontal);
+        outline_split.set_start_child(Some(&tab_box));
+        outline_split.set_end_child(Some(&sidebar.right_outline));
+        outline_split.set_resize_end_child(false);
+        outline_split.set_shrink_end_child(false);
+        outline_split.set_shrink_start_child(false);
+        paned.set_end_child(Some(&outline_split));
         // 不许把侧栏压扁:GTK 自己守住侧栏的最小宽度,拖到头分隔条停在最小值上。
         // (允许收缩时拖到最左会得到 position=0 而侧栏并没变窄,等于把侧栏关掉。)
         // 调整窗口大小时优先伸缩编辑区，保留用户拖出的侧栏宽度。
@@ -1070,6 +1078,8 @@ impl AppWindow {
             active_context_menu: RefCell::new(None),
             sidebar,
             paned: paned.clone(),
+            outline_split,
+            outline_width: std::cell::Cell::new(260),
             new_tab_button,
             all_tabs_button,
             sidebar_width_memory: std::cell::Cell::new(initial_sidebar_width),
@@ -1563,6 +1573,10 @@ impl AppWindow {
             Some("workspace") => self.sidebar.show_page(super::sidebar::SidebarPage::Workspace),
             _ => {}
         }
+        if let Some(width) = session.outline_width {
+            self.outline_width.set(width);
+        }
+        self.set_outline_detached(session.outline_detached);
         if let Some(visible) = session.status_bar_visible {
             self.status_bar.set_visible(visible);
         }
@@ -2045,6 +2059,8 @@ impl AppWindow {
                 .map(|root| root.to_string_lossy().into_owned()),
             sidebar_visible,
             sidebar_width: Some(self.sidebar_width_memory.get()),
+            outline_detached: self.sidebar.outline_detached(),
+            outline_width: Some(self.current_outline_width()),
             sidebar_tab: Some(match self.sidebar.current_page() {
                 super::sidebar::SidebarPage::Workspace => "workspace",
                 super::sidebar::SidebarPage::Outline => "outline",
@@ -4625,6 +4641,7 @@ impl AppWindow {
             fullscreen: self.window.is_fullscreen(),
             sidebar_page: self.sidebar.current_page(),
             workspace_list_mode: self.sidebar.list_mode(),
+            outline_detached: self.sidebar.outline_detached(),
             minimal_mode: self.minimal_mode.get(),
             editor_focus_mode: self.focus_mode.get(),
             typewriter_mode: self.typewriter_mode.get(),
@@ -7453,6 +7470,46 @@ impl AppWindow {
     }
 
     /// 「侧栏设置」:切到工作区或大纲。侧栏收着的时候先展开,不然切了也看不见。
+    fn current_outline_width(&self) -> i32 {
+        let split = &self.outline_split;
+        if self.sidebar.right_outline.is_mapped() && split.position() > 0 {
+            (split.width() - split.position()).max(232)
+        } else {
+            self.outline_width.get()
+        }
+    }
+
+    fn set_outline_detached(&self, detached: bool) {
+        if detached == self.sidebar.outline_detached() {
+            return;
+        }
+        self.outline_width.set(self.current_outline_width());
+        self.sidebar.set_outline_detached(detached);
+        self.show_right_outline(detached);
+    }
+
+    fn show_right_outline(&self, detached: bool) {
+        self.sidebar.right_outline.set_visible(detached);
+        let split = &self.outline_split;
+        if let Some(editor) = split.start_child() {
+            editor.set_width_request(if detached { EDITOR_MIN_WIDTH } else { -1 });
+        }
+        if detached {
+            let width = self.outline_width.get();
+            // 会话恢复时窗口尚未分配尺寸。等首次布局后再从右边计算分隔条位置。
+            split.add_tick_callback(move |split, _| {
+                if split.width() <= 0 {
+                    return glib::ControlFlow::Continue;
+                }
+                if split.end_child().is_some_and(|child| child.get_visible()) {
+                    let available = (split.width() - EDITOR_MIN_WIDTH).max(232);
+                    split.set_position((split.width() - width.clamp(232, available)).max(0));
+                }
+                glib::ControlFlow::Break
+            });
+        }
+    }
+
     fn show_sidebar_page(self: &Rc<Self>, page: super::sidebar::SidebarPage) {
         if self.paned.position() == 0 {
             self.animate_sidebar_toggle();
@@ -7532,6 +7589,9 @@ impl AppWindow {
         if self.minimal_mode.get() {
             let (sidebar, status) = self.minimal_restore.get();
             self.minimal_mode.set(false);
+            if self.sidebar.outline_detached() {
+                self.show_right_outline(true);
+            }
             if sidebar && self.paned.position() == 0 {
                 self.animate_sidebar_toggle();
             }
@@ -7541,6 +7601,10 @@ impl AppWindow {
         }
         self.minimal_restore.set((self.paned.position() > 0, self.status_bar.is_visible()));
         self.minimal_mode.set(true);
+        if self.sidebar.outline_detached() {
+            self.outline_width.set(self.current_outline_width());
+            self.show_right_outline(false);
+        }
         if self.paned.position() > 0 {
             self.animate_sidebar_toggle();
         }
@@ -7630,7 +7694,22 @@ impl AppWindow {
                 self.show_sidebar_page(super::sidebar::SidebarPage::Workspace);
             }
             "workspaceTab" => self.show_sidebar_page(super::sidebar::SidebarPage::Workspace),
-            "outlineTab" => self.show_sidebar_page(super::sidebar::SidebarPage::Outline),
+            "toggleDetachedOutline" => {
+                if self.minimal_mode.get() {
+                    self.toggle_minimal_mode();
+                }
+                self.set_outline_detached(!self.sidebar.outline_detached());
+            }
+            "outlineTab" => {
+                if self.minimal_mode.get() {
+                    self.toggle_minimal_mode();
+                }
+                if self.sidebar.outline_detached() {
+                    self.sidebar.focus_outline();
+                } else {
+                    self.show_sidebar_page(super::sidebar::SidebarPage::Outline);
+                }
+            }
             "setZoom50" => self.set_active_tab_zoom(50),
             "setZoom75" => self.set_active_tab_zoom(75),
             "setZoom90" => self.set_active_tab_zoom(90),

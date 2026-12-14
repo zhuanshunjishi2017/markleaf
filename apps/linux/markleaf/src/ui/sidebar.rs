@@ -18,16 +18,6 @@ fn tr(lang: &str, key: &str) -> String {
     crate::l10n::lookup(lang, key).unwrap_or(key).to_string()
 }
 
-/// 栈页的页签标题(工作区 / 大纲);其余页没有页签。
-fn stack_page_title(name: &str) -> Option<&'static str> {
-    let title = match name {
-        "workspace" => "工作区",
-        "outline" => "大纲",
-        _ => return None,
-    };
-    Some(title)
-}
-
 // TreeView/TreeStore 在 GTK4 已 deprecated(4.10 起)但仍完整可用;
 // M5 打磨迁 ColumnView/ListView(台账已记,当前优先功能闭环)。
 #[allow(deprecated)]
@@ -103,8 +93,9 @@ pub struct Sidebar {
     active_workspace_popover: RefCell<Option<gtk::Popover>>,
     /// 界面语言(创建时由窗口传入;右键菜单等延迟构建的文案用它)。
     lang: RefCell<String>,
-    /// 语言切换时按原顺序重建的栈页(控件,页名,标题原文;None 表示只有页名、无页签)。
-    stack_pages: Vec<(gtk::Widget, &'static str)>,
+    outline_page: gtk::Box,
+    pub right_outline: gtk::Box,
+    right_title: gtk::Label,
     outline_filter_entry: SearchEntry,
     empty_text: gtk::Label,
     open_folder: gtk::Button,
@@ -171,6 +162,17 @@ impl Sidebar {
         let outline_scroll = ScrolledWindow::new();
         outline_scroll.set_vexpand(true);
         outline_scroll.set_child(Some(&outline_view));
+        let right_outline = gtk::Box::new(Orientation::Vertical, 6);
+        right_outline.set_widget_name("right-outline");
+        right_outline.set_visible(false);
+        right_outline.set_size_request(220, -1);
+        right_outline.set_margin_start(6);
+        right_outline.set_margin_end(6);
+        right_outline.set_margin_top(6);
+        let right_title = gtk::Label::new(Some(&tr(lang, "大纲")));
+        right_title.add_css_class("heading");
+        right_title.set_height_request(34);
+        right_outline.append(&right_title);
         let outline_page = gtk::Box::new(Orientation::Vertical, 4);
         outline_page.append(&outline_filter_entry);
         outline_page.append(&outline_scroll);
@@ -284,10 +286,9 @@ impl Sidebar {
             on_import: RefCell::new(Box::new(|_, _| {})),
             active_workspace_popover: RefCell::new(None),
             lang: RefCell::new(lang.to_string()),
-            stack_pages: vec![
-                (workspace_page.clone().upcast::<gtk::Widget>(), "workspace"),
-                (outline_page.clone().upcast::<gtk::Widget>(), "outline"),
-            ],
+            outline_page,
+            right_outline,
+            right_title,
             outline_filter_entry: outline_filter_entry.clone(),
             empty_text: empty_label.clone(),
             open_folder: open_folder_button.clone(),
@@ -793,12 +794,37 @@ impl Sidebar {
         }
     }
 
+    pub fn outline_detached(&self) -> bool {
+        self.stack.child_by_name("outline").is_none()
+    }
+
+    pub fn focus_outline(&self) {
+        self.outline_filter_entry.grab_focus();
+    }
+
+    // 移动同一个页面，保留过滤词、选中行及跳转回调。
+    pub fn set_outline_detached(&self, detached: bool) {
+        if detached == self.outline_detached() {
+            return;
+        }
+        if detached {
+            self.stack.set_visible_child_name("workspace");
+            self.stack.remove(&self.outline_page);
+            self.right_outline.append(&self.outline_page);
+        } else {
+            self.right_outline.remove(&self.outline_page);
+            self.stack.add_titled(&self.outline_page, Some("outline"), &tr(&self.lang.borrow(), "大纲"));
+            self.stack.set_visible_child_name("outline");
+        }
+    }
+
     /// 「视图 › 侧栏设置」:切到工作区或大纲。只管侧栏自己显示哪一页;侧栏收着的时候
     /// 由窗口负责展开(ui::window 的 show_sidebar_page)。
     /// 没有打开工作区时「工作区」落在空态页(那里有「打开文件夹」):工作区的树空着,
     /// 给用户看的是「打开文件夹」的入口,而不是一棵空树。
     pub fn show_page(&self, page: SidebarPage) {
         let name = match page {
+            SidebarPage::Outline if self.outline_detached() => return,
             SidebarPage::Outline => "outline",
             // 有工作区才显示树;没有的话是空态页(与搜索清空时同一个取舍)。
             SidebarPage::Workspace => "workspace",
@@ -934,22 +960,14 @@ impl Sidebar {
 
 
     /// 运行时切换界面语言:页签标题、过滤提示、空态与按钮都按新语言重写。
-    /// 页签标题由 add_titled 保存,只有先摘掉再按原顺序加回去才换得掉字。
     pub fn apply_language(self: &Rc<Self>, language: &str) {
         *self.lang.borrow_mut() = language.to_string();
-        let current = self.stack.visible_child_name();
-        for (page, _) in &self.stack_pages {
-            self.stack.remove(page);
+        for (name, label) in [("workspace", "工作区"), ("outline", "大纲")] {
+            if let Some(page) = self.stack.child_by_name(name) {
+                self.stack.page(&page).set_title(&tr(language, label));
+            }
         }
-        for (page, name) in &self.stack_pages {
-            match stack_page_title(name) {
-                Some(title) => self.stack.add_titled(page, Some(name), &tr(language, title)),
-                None => self.stack.add_named(page, Some(name)),
-            };
-        }
-        if let Some(name) = current {
-            self.stack.set_visible_child_name(&name);
-        }
+        self.right_title.set_label(&tr(language, "大纲"));
         self.search_entry.set_placeholder_text(Some(&tr(language, "搜索")));
         self.outline_filter_entry.set_placeholder_text(Some(&tr(language, "过滤标题")));
         self.empty_text.set_text(&tr(language, "暂未打开工作区"));

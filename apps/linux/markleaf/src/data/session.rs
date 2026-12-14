@@ -141,6 +141,10 @@ pub struct SessionWindow {
     pub sidebar_width: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidebar_tab: Option<String>,
+    #[serde(default)]
+    pub outline_detached: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outline_width: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status_bar_visible: Option<bool>,
     pub tabs: Vec<SessionTab>,
@@ -224,6 +228,9 @@ fn normalize_window(raw: &serde_json::Value) -> Option<SessionWindow> {
             .map(str::to_string),
         sidebar_visible: raw.get("sidebarVisible").and_then(|v| v.as_bool()).unwrap_or(true),
         sidebar_width: raw.get("sidebarWidth").and_then(|v| v.as_i64())
+            .and_then(|v| i32::try_from(v).ok()).filter(|&v| v > 0),
+        outline_detached: raw.get("outlineDetached").and_then(|v| v.as_bool()).unwrap_or(false),
+        outline_width: raw.get("outlineWidth").and_then(|v| v.as_i64())
             .and_then(|v| i32::try_from(v).ok()).filter(|&v| v > 0),
         sidebar_tab: raw.get("sidebarTab").and_then(|v| v.as_str())
             .filter(|v| matches!(*v, "workspace" | "outline")).map(str::to_owned),
@@ -656,6 +663,8 @@ mod tests {
                 workspace_path: Some("/tmp/ws".into()),
                 sidebar_visible: false,
                 sidebar_width: Some(325),
+                outline_detached: true,
+                outline_width: Some(280),
                 sidebar_tab: Some("outline".into()),
                 status_bar_visible: Some(false),
                 tabs: vec![SessionTab {

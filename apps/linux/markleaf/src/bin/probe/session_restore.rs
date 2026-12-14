@@ -353,6 +353,9 @@ fn end_on_first(session: &Rc<Session>, context: Rc<Context>, window: Rc<AppWindo
 ///    快照的 id(应用没走关窗确认就结束时的样子);「退出」把它写成清单。
 fn record_session(session: &Rc<Session>, context: Rc<Context>, window: Rc<AppWindow>) {
     activate_command(&window, "outlineTab");
+    if detached_probe() {
+        activate_command(&window, "toggleDetachedOutline");
+    }
     activate_command(&window, "toggleStatusBar");
     let split = super::widgets::find_of_type(window.gtk_window(), gtk::Paned::static_type())
         .unwrap().downcast::<gtk::Paned>().unwrap();
@@ -374,8 +377,26 @@ fn record_session(session: &Rc<Session>, context: Rc<Context>, window: Rc<AppWin
     }
 }
 
+fn detached_probe() -> bool {
+    std::env::var_os("MARKLEAF_PROBE_RIGHT_OUTLINE").is_some()
+}
+
+fn right_split(window: &AppWindow) -> gtk::Paned {
+    super::widgets::find_all_of_type(window.gtk_window(), gtk::Paned::static_type())
+        .into_iter().filter_map(|widget| widget.downcast::<gtk::Paned>().ok())
+        .find(|split| split.end_child().is_some_and(|child| child.widget_name() == "right-outline"))
+        .expect("right outline split")
+}
+
 fn capture_session(session: &Rc<Session>, context: Rc<Context>, window: Rc<AppWindow>) {
     println!("[probe] 采会话记录前的窗口尺寸:{}x{}", window.widget().width(), window.widget().height());
+    if detached_probe() {
+        let split = right_split(&window);
+        step(session, 800, move |session| {
+            expect!(session, split.end_child().unwrap().is_mapped(), "右侧大纲未展开");
+            split.set_position(split.width() - 285);
+        });
+    }
     // 恢复快照是 3 秒防抖写的:加粗之后还没到。先等它落盘,恢复的时候才取得到内容。
     step(session, 3_500, move |session| {
         // 「退出」:窗口表里还开着的窗口在这里现场采集(见 app::save_sessions)。
@@ -420,8 +441,11 @@ fn save_then_restore(session: &Rc<Session>, context: Rc<Context>) {
         expect!(session, record.maximized && (record.width, record.height) == (920, 660),
             "最大化退出应保留普通窗口尺寸: {}x{}", record.width, record.height);
     }
-    expect!(session, record.sidebar_width == Some(325) && record.sidebar_tab.as_deref() == Some("outline")
+    expect!(session, record.sidebar_width == Some(325) && record.sidebar_tab.as_deref() == Some(if detached_probe() { "workspace" } else { "outline" })
         && record.status_bar_visible == Some(false), "侧栏和状态栏未按窗口保存");
+    if detached_probe() {
+        expect!(session, record.outline_detached && record.outline_width == Some(285), "右侧宽度保存错误 {:?}", record.outline_width);
+    }
     context.settings.borrow_mut().sidebar_width = 260;
     // 启动选项的依据也写回了设置:工作区与活动标签成对。
     let settings = context.settings.borrow();
@@ -451,8 +475,23 @@ fn save_then_restore(session: &Rc<Session>, context: Rc<Context>) {
         let split = super::widgets::find_of_type(window.gtk_window(), gtk::Paned::static_type())
             .unwrap().downcast::<gtk::Paned>().unwrap();
         let layout = window.session_record();
-        expect!(session, split.position() == 325 && layout.sidebar_tab.as_deref() == Some("outline")
+        expect!(session, split.position() == 325 && layout.sidebar_tab.as_deref() == Some(if detached_probe() { "workspace" } else { "outline" })
             && layout.status_bar_visible == Some(false), "窗口布局未恢复: {} {:?} {:?}", split.position(), layout.sidebar_tab, layout.status_bar_visible);
+        if detached_probe() {
+            let split = right_split(&window);
+            expect!(session, layout.outline_detached && split.end_child().unwrap().is_mapped()
+                && layout.outline_width == Some(285), "右侧大纲恢复错误 {:?}", layout.outline_width);
+            activate_command(&window, "outlineTab");
+            expect!(session, window.session_record().outline_detached, "定位大纲不应更改布局");
+            activate_command(&window, "toggleFocusMode");
+            expect!(session, !split.end_child().unwrap().get_visible() && window.session_record().outline_detached,
+                "最简模式应隐藏右侧大纲并保留布局");
+            activate_command(&window, "toggleFocusMode");
+            expect!(session, split.end_child().unwrap().get_visible(), "退出最简模式未恢复右侧大纲");
+            activate_command(&window, "toggleDetachedOutline");
+            expect!(session, !window.session_record().outline_detached && window.session_record().sidebar_tab.as_deref() == Some("outline"), "大纲未归位");
+            println!("[probe] 右侧大纲宽度 285 已恢复，可移回左侧");
+        }
         // 工作区、已关闭的标签回来了。
         expect!(session, window.workspace_path().as_deref() == Some(context.workspace.as_path()), "恢复之后工作区应回来:{:?}", window.workspace_path());
         expect!(session, window.closed_tab_count() == 1, "恢复之后应有一个已关闭的标签:{}", window.closed_tab_count());
