@@ -679,12 +679,27 @@ fn recovery_dialog(session: &Rc<Session>, window: Rc<AppWindow>, context: Rc<Con
                 draft.path = tab.path.clone();
                 draft.markdown = "另一窗口的草稿".into();
                 save_recovery(&dir, &draft).unwrap();
+                // 清单仍引用旧文件，快照已随重命名移到当前窗口正在编辑的文件。
+                tab.path = Some(context.workspace.join("stale.md").to_string_lossy().into_owned());
+                let format = markleaf::data::recovery::SaveFormat {
+                    encoding: "UTF-8".into(), bom: true, new_line: "CRLF".into(), plain_text: true,
+                };
+                let mut detached = entry("detached", 70);
+                detached.markdown = "已解除路径关联".into();
+                detached.save_format = Some(format.clone());
+                save_recovery(&dir, &detached).unwrap();
+                let mut stale = tab.clone();
+                stale.document_id = Some("detached".into());
+                record.tabs.push(stale);
                 let other = context.new_window();
                 other.restore_session(&record);
                 other.present();
-                wait_tabs(session, other, 1, 80, move |session, other| {
+                wait_tabs(session, other, 2, 80, move |session, other| {
                     wait_text(session, other, "另一窗口的草稿", 80, move |session, other| {
                         let record = other.session_record();
+                        let detached = &record.tabs[1];
+                        expect!(session, detached.dirty && detached.path.is_none() && detached.save_format.as_ref() == Some(&format),
+                            "快照的 TXT 类型、BOM、CRLF 与解除关联状态应优先于旧清单:{:?}", detached.save_format);
                         let copy = &record.tabs[0];
                         expect!(session, copy.dirty && copy.path.is_none(), "另一窗口恢复同一文件的草稿应创建副本");
                         expect!(session, read_recovery(&dir, "parallel").unwrap().path.is_none(), "副本快照不能继续指向原件");

@@ -746,19 +746,25 @@ struct LoadedTab {
 /// 读一个会话标签恢复时要用的内容:磁盘上的文件、恢复快照。读不到的按
 /// data::session::restore_plan 的规则决定建不建、拿什么建。
 fn load_session_tab(record: &crate::data::session::SessionTab) -> Option<LoadedTab> {
-    let path = record.path.as_deref().map(PathBuf::from);
-    let from_disk = || path.as_ref().and_then(|path| read_document(path).ok());
-    let snapshot = record.document_id.as_deref().and_then(read_recovery_markdown);
-    let from_disk_snapshot = from_disk();
-    let plan = crate::data::session::restore_plan(record, snapshot.is_some(), from_disk_snapshot.is_some());
-    let restore = super::session_viewport::restore_tab_of(record);
+    // 工作区重命名、删除或另存为后，会话清单可能还指向旧位置。
+    // 草稿正文、路径和保存格式取自同一份原子快照，None 也表示已解除关联。
+    let draft = record.document_id.as_deref().filter(|_| record.dirty)
+        .and_then(|id| crate::data::recovery::read_recovery(&crate::app::recovery_dir(), id));
+    let path = draft.as_ref().map_or(record.path.as_deref(), |entry| entry.path.as_deref()).map(PathBuf::from);
+    let from_disk_snapshot = path.as_ref().and_then(|path| read_document(path).ok());
+    let plan = crate::data::session::restore_plan(record, draft.is_some(), from_disk_snapshot.is_some());
+    let mut restore = super::session_viewport::restore_tab_of(record);
+    if let Some(format) = draft.as_ref().and_then(|entry| entry.save_format.clone()) {
+        restore.detached_plain_text = format.plain_text;
+        restore.save_format = Some(format);
+    }
     let (snapshot, recovered_markdown) = match plan.content {
         crate::data::session::RestoreContent::Skip => {
             log::info!("[session] nothing left to restore for {:?}", record.path);
             return None;
         }
         crate::data::session::RestoreContent::FromSnapshot => {
-            (from_disk_snapshot.unwrap_or_default(), snapshot)
+            (from_disk_snapshot.unwrap_or_default(), draft.map(|entry| entry.markdown))
         }
         crate::data::session::RestoreContent::FromDisk => (from_disk_snapshot?, None),
         crate::data::session::RestoreContent::Blank => (DocumentSnapshot::default(), None),
@@ -770,13 +776,6 @@ fn load_session_tab(record: &crate::data::session::SessionTab) -> Option<LoadedT
         read_only: record.read_only,
         restore,
     })
-}
-
-/// 恢复快照的正文(`<id>.recovery.json`);没有、或读坏了就是 None。
-/// 文件名由 recovery::read_recovery 按 id 拼,id 里带不进路径分隔符。
-fn read_recovery_markdown(document_id: &str) -> Option<String> {
-    let (_config, state_dir) = crate::app::storage_dirs();
-    crate::data::recovery::read_recovery(&state_dir.join("recovery"), document_id).map(|entry| entry.markdown)
 }
 
 pub fn pinch_zoom_percent(start_percent: i32, scale: f64) -> i32 {
@@ -3389,7 +3388,7 @@ impl AppWindow {
         state
             .webview
             .post_to_editor(&HostMessage::mark_saved(document_id, revision, saved));
-        Self::sync_document_type(state, document_id, path);
+        Self::sync_document_type(state, path);
         let (_config, state_dir) = crate::app::storage_dirs();
         discard_recovery(&state_dir.join("recovery"), &state.recovery_id);
         self.set_status(&self.tr_fmt("已保存 %@", &[&path.display()]));
@@ -3397,12 +3396,12 @@ impl AppWindow {
     }
 
     // 另存为、工作区重命名都可能改变扩展名。
-    fn sync_document_type(state: &TabState, id: &str, path: &Path) {
+    fn sync_document_type(state: &TabState, path: &Path) {
         let next = document_type_for(path);
         if state.document.borrow().document_type != next {
             state.document.borrow_mut().document_type = next.to_owned();
             let payload = serde_json::json!({ "documentType": next });
-            state.webview.post_to_editor(&HostMessage::set_document_type(id, payload));
+            state.webview.post_to_editor(&HostMessage::set_document_type(&state.document.borrow().document_id, payload));
         }
     }
 
@@ -5983,7 +5982,7 @@ impl AppWindow {
                     state.recovery_id.clone()
                 };
                 if let Some(path) = &target {
-                    Self::sync_document_type(&state, &id, path);
+                    Self::sync_document_type(&state, path);
                 } else {
                     window.send_command(&state, "setReadOnly", "0");
                     window.write_recovery_snapshot(&state);
@@ -5991,6 +5990,7 @@ impl AppWindow {
                 window.update_tab_title(&state);
                 window.sync_image_root(&state);
                 if let Some(mut entry) = crate::data::recovery::read_recovery(&recovery_dir, &id) {
+                    entry.save_format = Some(state.document.borrow().save_format());
                     entry.path = target.map(|p| p.to_string_lossy().into_owned());
                     entry.display_name = Some(window.tab_display_name(&state.document.borrow()));
                     let _ = save_recovery(&recovery_dir, &entry);
