@@ -510,8 +510,6 @@ pub struct AppWindow {
     /// 已关闭的标签(最近的在末尾,最多 20 条):供「重新打开关闭的标签」,
     /// 退出时随会话清单存盘。
     closed_tabs: RefCell<Vec<crate::data::session::ClosedTab>>,
-    /// 窗口在非最大化、非全屏时的尺寸(会话恢复用;见 data::session::size_to_remember)。
-    normal_size: std::cell::Cell<(i32, i32)>,
     /// 本次运行的会话存档(app 层注入;见 data::session::SessionArchive)。窗口收到关闭
     /// 请求时把最后的会话记录交进去,并从窗口表移除。没有注入(探针)就什么都不做。
     session_archive: RefCell<Option<Rc<crate::data::session::SessionArchive>>>,
@@ -1081,7 +1079,6 @@ impl AppWindow {
             minimal_mode: std::cell::Cell::new(false),
             minimal_restore: std::cell::Cell::new((true, true)),
             closed_tabs: RefCell::new(Vec::new()),
-            normal_size: std::cell::Cell::new((0, 0)),
             session_archive: RefCell::new(None),
             restore_maximized: std::cell::Cell::new(false),
             startup_notice: RefCell::new(None),
@@ -1211,23 +1208,6 @@ impl AppWindow {
             });
         }
         this.wire_find_bar(&find_entry, &find_next, &find_prev, &find_close);
-        // 记住窗口的正常大小:从最大化、全屏回到正常状态时量一次。推迟一拍再量——
-        // 回调触发的那一刻窗口可能还没恢复到原来的尺寸。最大化、全屏期间的尺寸
-        // 不算(见 size_to_remember)。
-        {
-            let weak = Rc::downgrade(&this);
-            this.window.connect_maximized_notify(move |_| {
-                if let Some(window) = weak.upgrade() {
-                    window.note_normal_size_later();
-                }
-            });
-            let weak = Rc::downgrade(&this);
-            this.window.connect_fullscreened_notify(move |_| {
-                if let Some(window) = weak.upgrade() {
-                    window.note_normal_size_later();
-                }
-            });
-        }
         // 关闭请求:有未保存的修改时,先把恢复快照落盘(会话恢复靠它取回修改),再关。
         {
             let weak = Rc::downgrade(&this);
@@ -1539,22 +1519,6 @@ impl AppWindow {
             self.finish_close();
             self.window.close();
         }
-    }
-
-    /// 推一拍再量窗口的正常大小(最大化、全屏的回调触发时窗口可能还没恢复原尺寸)。
-    fn note_normal_size_later(self: &Rc<Self>) {
-        let weak = Rc::downgrade(self);
-        glib::idle_add_local_once(move || {
-            let Some(window) = weak.upgrade() else { return };
-            if let Some(size) = crate::data::session::size_to_remember(
-                window.window.width(),
-                window.window.height(),
-                window.window.is_maximized(),
-                window.window.is_fullscreen(),
-            ) {
-                window.normal_size.set(size);
-            }
-        });
     }
 
     /// 会话恢复:选中指定序号的标签。
@@ -2008,19 +1972,14 @@ impl AppWindow {
     /// 窗口的会话记录(退出时写进会话清单,下次启动据此恢复):几何、工作区、
     /// 每个标签的状态与阅读位置、已关闭的标签。
     pub fn session_record(self: &Rc<Self>) -> crate::data::session::SessionWindow {
-        // 尺寸:此刻不是最大化、全屏就量现在的;是的话用上一次记下的正常大小。
-        let (width, height) = match crate::data::session::size_to_remember(
-            self.window.width(),
-            self.window.height(),
-            self.window.is_maximized(),
-            self.window.is_fullscreen(),
-        ) {
-            Some(size) => {
-                self.normal_size.set(size);
-                size
-            }
-            None => self.normal_size.get(),
-        };
+        // GTK 持续维护普通窗口的尺寸，最大化或全屏时仍可读回还原尺寸。
+        // 直接量 widget 会取到屏幕大小，首次最大化启动时也没有普通布局可采样。
+        let (width, height) = self.window.default_size();
+        let (width, height) = crate::data::session::size_to_remember(width, height, false, false)
+            .or_else(|| crate::data::session::size_to_remember(
+                self.window.width(), self.window.height(), self.window.is_maximized(), self.window.is_fullscreen(),
+            ))
+            .unwrap_or((DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT));
         let tabs: Vec<crate::data::session::SessionTab> = self
             .tab_states
             .borrow()

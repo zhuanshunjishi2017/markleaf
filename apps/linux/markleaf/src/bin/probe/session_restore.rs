@@ -38,6 +38,7 @@ const BOLD: &str = "[...document.querySelectorAll('.ProseMirror strong, .ProseMi
 const SELECTED_TEXT: &str = "window.getSelection().toString()";
 
 struct Context {
+    normal_content_size: std::cell::Cell<(i32, i32)>,
     _scratch: Scratch,
     /// 状态目录(探针的 XDG_STATE_HOME 之下):清单与恢复快照都写在这里。
     state_dir: PathBuf,
@@ -233,6 +234,7 @@ pub fn run(session: &Rc<Session>) {
     let settings = Rc::new(RefCell::new(AppSettings::default()));
     settings.borrow_mut().display_language = "zh-Hans".to_string();
     let context = Rc::new(Context {
+        normal_content_size: std::cell::Cell::default(),
         _scratch: scratch,
         state_dir: markleaf::app::storage_dirs().1,
         workspace,
@@ -350,6 +352,24 @@ fn end_on_first(session: &Rc<Session>, context: Rc<Context>, window: Rc<AppWindo
 /// 5. 会话记录:窗口还开着、里面有未保存的修改,这时采下的记录带着「未保存」的标记和
 ///    快照的 id(应用没走关窗确认就结束时的样子);「退出」把它写成清单。
 fn record_session(session: &Rc<Session>, context: Rc<Context>, window: Rc<AppWindow>) {
+    if std::env::var_os("MARKLEAF_PROBE_WM").is_some() {
+        window.gtk_window().set_default_size(920, 660);
+        step(session, 600, move |session| {
+            expect!(session, window.gtk_window().default_size() == (920, 660), "普通窗口尺寸未生效");
+            // 客户区不含 GTK 的窗口装饰，与 default_size 分开比较。
+            context.normal_content_size.set((window.gtk_window().width(), window.gtk_window().height()));
+            window.gtk_window().maximize();
+            step(session, 600, move |session| {
+                expect!(session, window.gtk_window().is_maximized(), "窗口管理器未最大化窗口");
+                capture_session(session, context, window);
+            });
+        });
+    } else {
+        capture_session(session, context, window);
+    }
+}
+
+fn capture_session(session: &Rc<Session>, context: Rc<Context>, window: Rc<AppWindow>) {
     println!("[probe] 采会话记录前的窗口尺寸:{}x{}", window.widget().width(), window.widget().height());
     // 恢复快照是 3 秒防抖写的:加粗之后还没到。先等它落盘,恢复的时候才取得到内容。
     step(session, 3_500, move |session| {
@@ -391,6 +411,10 @@ fn save_then_restore(session: &Rc<Session>, context: Rc<Context>) {
     expect!(session, manifest.windows.len() == 1, "清单里应只有一个窗口:{}", manifest.windows.len());
     let record = manifest.windows[0].clone();
     expect!(session, record.tabs.len() == 3, "清单里应有三个标签:{}", record.tabs.len());
+    if std::env::var_os("MARKLEAF_PROBE_WM").is_some() {
+        expect!(session, record.maximized && (record.width, record.height) == (920, 660),
+            "最大化退出应保留普通窗口尺寸: {}x{}", record.width, record.height);
+    }
     // 启动选项的依据也写回了设置:工作区与活动标签成对。
     let settings = context.settings.borrow();
     expect!(session, settings.last_folder.as_deref() == Some(context.workspace.to_string_lossy().as_ref()), "退出时应记下 lastFolder:{:?}", settings.last_folder);
@@ -406,6 +430,11 @@ fn save_then_restore(session: &Rc<Session>, context: Rc<Context>) {
     window.restore_maximized_if_needed();
     // 标签在线程池里读,读回来才建;三个都建出来再逐个看。
     wait_tabs(session, window.clone(), 3, 80, |session, window| {
+        if std::env::var_os("MARKLEAF_PROBE_WM").is_some() {
+            expect!(session, window.gtk_window().is_maximized(), "重开后未最大化");
+            let restored = window.session_record();
+            expect!(session, (restored.width, restored.height) == (920, 660), "重开后丢失普通窗口尺寸");
+        }
         println!("[probe] 恢复之后的活动标签:{:?},标签 {:?}", tab_title(&window), window.tab_paths());
         expect!(session, window.tab_paths() == [&context.first, &context.locked].map(|path| path.to_string_lossy().into_owned()), "恢复出来的标签顺序应是 未命名 1、first、locked(未命名文档没有路径):{:?}", window.tab_paths());
         expect!(session, tab_title(&window) == "first.md", "恢复之后活动的应是 first.md:{:?}", tab_title(&window));
@@ -415,7 +444,29 @@ fn save_then_restore(session: &Rc<Session>, context: Rc<Context>) {
         expect!(session, window.workspace_path().as_deref() == Some(context.workspace.as_path()), "恢复之后工作区应回来:{:?}", window.workspace_path());
         expect!(session, window.closed_tab_count() == 1, "恢复之后应有一个已关闭的标签:{}", window.closed_tab_count());
         expect!(session, !window.sidebar_is_collapsed(), "关窗时侧栏是开着的,恢复后也应开着");
-        restored_first(session, context, window);
+        if std::env::var_os("MARKLEAF_PROBE_WM").is_some() {
+            window.gtk_window().unmaximize();
+            step(session, 600, move |session| {
+                let win = window.gtk_window();
+                expect!(session, !win.is_maximized() && (win.width(), win.height()) == context.normal_content_size.get(),
+                    "退出最大化后的实际尺寸为 {}x{}", win.width(), win.height());
+                win.fullscreen();
+                step(session, 600, move |session| {
+                    let record = window.session_record();
+                    expect!(session, window.gtk_window().is_fullscreen() && (record.width, record.height) == (920, 660),
+                        "全屏时普通窗口尺寸丢失");
+                    window.gtk_window().unfullscreen();
+                    step(session, 600, move |session| {
+                        let win = window.gtk_window();
+                        expect!(session, !win.is_fullscreen() && (win.width(), win.height()) == context.normal_content_size.get(),
+                            "退出全屏后的实际尺寸为 {}x{}", win.width(), win.height());
+                        restored_first(session, context, window);
+                    });
+                });
+            });
+        } else {
+            restored_first(session, context, window);
+        }
     });
 }
 

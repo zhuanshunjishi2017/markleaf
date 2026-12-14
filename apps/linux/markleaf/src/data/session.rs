@@ -262,11 +262,8 @@ pub fn write_manifest(path: &Path, manifest: &WindowManifest) -> std::io::Result
 /// 把记下的窗口尺寸收拢到能用的大小:没记(0)或过小时用默认值,再不超过上限。
 pub fn window_size(width: i32, height: i32, default: (i32, i32), max: (i32, i32)) -> (i32, i32) {
     let pick = |value: i32, default: i32, max: i32| {
-        if value < MIN_WINDOW_SIZE {
-            default
-        } else {
-            value.min(max.max(MIN_WINDOW_SIZE))
-        }
+        let requested = if value < MIN_WINDOW_SIZE { default } else { value };
+        requested.min(max.max(MIN_WINDOW_SIZE))
     };
     (pick(width, default.0, max.0), pick(height, default.1, max.1))
 }
@@ -719,6 +716,7 @@ mod tests {
 
     #[test]
     fn window_size_falls_back_when_unrecorded_or_too_small() {
+        assert_eq!(window_size(0, 0, (1100, 760), (800, 600)), (800, 600));
         assert_eq!(window_size(0, 0, (1100, 760), (1920, 1080)), (1100, 760));
         assert_eq!(window_size(120, -5, (1100, 760), (1920, 1080)), (1100, 760));
         assert_eq!(window_size(1280, 800, (1100, 760), (1920, 1080)), (1280, 800));
