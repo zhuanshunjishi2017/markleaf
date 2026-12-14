@@ -154,7 +154,7 @@ pub const ENTRIES: &[(&str, &str, &str, &str)] = &[
     ("快捷键…", "快速鍵…", "Shortcuts…", "ショートカット…"),
     ("录制", "錄製", "Record", "記録"),
     ("请按下新的快捷键", "請按下新的快速鍵", "Press the new shortcut", "新しいショートカットを押してください"),
-    ("请同时按住 Ctrl、Alt 或 Shift", "請同時按住 Ctrl、Alt 或 Shift", "Hold Ctrl, Alt or Shift as well", "Ctrl、Alt、Shift のいずれかも押してください"),
+    ("请按 F1–F24，或同时按住 Ctrl、Alt 或 Shift", "請按 F1–F24，或同時按住 Ctrl、Alt 或 Shift", "Press F1–F24 or hold Ctrl, Alt or Shift with another key", "F1～F24 を押すか、Ctrl、Alt、Shift のいずれかと組み合わせてください"),
     ("按下 Esc 取消", "按下 Esc 取消", "Press Esc to cancel", "Esc でキャンセル"),
     ("Markdown 语法", "Markdown 語法", "Markdown Syntax", "Markdown 構文"),
     ("转义 Markdown 字面符号", "轉義 Markdown 字面符號", "Escape Markdown Literal Symbols", "Markdown リテラル記号をエスケープ"),

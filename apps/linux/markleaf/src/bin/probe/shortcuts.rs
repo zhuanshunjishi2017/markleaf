@@ -170,15 +170,33 @@ fn inspect(session: &Rc<Session>, context: Rc<Context>) {
             .downcast_ref::<gtk::Button>()
             .is_some_and(|button| button.label().as_deref() == Some("录制"))
     });
-    expect!(session, records.len() == 76, "快捷键窗口应列出 76 条命令,实际 {}", records.len());
-    for (title, expected) in [("保存", "Ctrl+S"), ("加粗", "Ctrl+B"), ("关闭当前标签页", "Ctrl+W")] {
+    expect!(session, records.len() == 77, "快捷键窗口应列出 77 条命令,实际 {}", records.len());
+    expect!(session, has_accel(&accels_for(&context.window, "win.command::toggleFullScreen"), "F11"), "全屏未绑定 F11");
+    expect!(session, accels_for(&context.window, "win.command::quit").is_empty(), "退出键被重复绑定");
+    for (title, expected) in [("全屏幕模式", "F11"), ("保存", "Ctrl+S"), ("加粗", "Ctrl+B"), ("关闭当前标签页", "Ctrl+W")] {
         let Some(row) = row_for(&window, title) else {
             session.fail(format!("找不到「{title}」这一行"));
             return;
         };
         expect!(session, key_text(&row) == expected, "「{title}」的键位应显示 {expected},实际「{}」", key_text(&row));
     }
-    record_new(session, context, window);
+    let Some(record) = row_for(&window, "全屏幕模式").and_then(|row| find_button(&row, "录制")) else {
+        session.fail("找不到全屏录制按钮");
+        return;
+    };
+    record.emit_clicked();
+    wait_for(session, "全屏录制框", 40, || window_titled("录制").is_some(), move |session| {
+        let dialog = window_titled("录制").unwrap();
+        let none = gtk::gdk::ModifierType::empty();
+        expect!(session, press_key(&dialog, gtk::gdk::Key::a, none), "无法发送普通按键");
+        expect!(session, window_titled("录制").is_some(), "不应允许单独录制字母");
+        expect!(session, press_key(&dialog, gtk::gdk::Key::F12, none), "无法发送 F12");
+        wait_for(session, "功能键录制完成", 40, || window_titled("录制").is_none(), move |session| {
+            let keys = accels_for(&context.window, "win.command::toggleFullScreen");
+            expect!(session, keys == ["F12"], "全屏快捷键没有替换为 F12: {keys:?}");
+            record_new(session, context, window);
+        });
+    });
 }
 
 /// 2. 录制 Ctrl+Alt+Y 给「显示状态栏」:保存、重挂、动作生效。

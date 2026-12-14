@@ -865,7 +865,7 @@ fn mermaid_export_failure_text(
 /// 在窗口上注册了专用 action、自己挂加速键的命令(其余命令统一走 win.command::<id>)。
 /// 有专用动作的命令:键在快捷键表里,但不走 `win.command::<id>`,各自由专用动作挂加速键
 /// (export、print、openFolder、toggleSidebar 在下面逐一挂;closeWindow 挂到 win.close-window)。
-const DEDICATED_ACTIONS: [&str; 5] = ["export", "print", "openFolder", "toggleSidebar", "closeWindow"];
+const DEDICATED_ACTIONS: [&str; 6] = ["quit", "export", "print", "openFolder", "toggleSidebar", "closeWindow"];
 
 impl AppWindow {
     pub fn new(
@@ -5238,6 +5238,7 @@ impl AppWindow {
         for (command, _) in defaults.bindings() {
             let accels = current.accel_for(command).map(|accel| vec![accel]).unwrap_or_default();
             let actions = match command {
+                "quit" => continue,
                 "export" => vec!["win.export".to_string()],
                 "print" => vec!["win.print".to_string()],
                 "openFolder" => vec!["win.openFolder".to_string()],

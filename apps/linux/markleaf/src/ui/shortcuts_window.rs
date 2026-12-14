@@ -179,7 +179,7 @@ fn record_shortcut(owner: &Rc<AppWindow>, parent: &adw::Window, command: &str, l
     box_.set_margin_start(18);
     box_.set_margin_end(18);
     let prompt = gtk::Label::new(Some(&tr(&lang, "请按下新的快捷键")));
-    let hint = gtk::Label::new(Some(&tr(&lang, "请同时按住 Ctrl、Alt 或 Shift")));
+    let hint = gtk::Label::new(Some(&tr(&lang, "请按 F1–F24，或同时按住 Ctrl、Alt 或 Shift")));
     hint.add_css_class("dim-label");
     let error = gtk::Label::new(Some(&tr(&lang, "按下 Esc 取消")));
     error.add_css_class("dim-label");
@@ -213,8 +213,8 @@ fn record_shortcut(owner: &Rc<AppWindow>, parent: &adw::Window, command: &str, l
             return glib::Propagation::Stop;
         }
         let interesting = modifiers & (ModifierType::CONTROL_MASK | ModifierType::SHIFT_MASK | ModifierType::ALT_MASK);
-        if interesting.is_empty() {
-            error_for_keys.set_text(&tr(&owner_for_keys.language(), "请同时按住 Ctrl、Alt 或 Shift"));
+        if interesting.is_empty() && !(gtk::gdk::Key::F1..=gtk::gdk::Key::F24).contains(&key) {
+            error_for_keys.set_text(&tr(&owner_for_keys.language(), "请按 F1–F24，或同时按住 Ctrl、Alt 或 Shift"));
             return glib::Propagation::Stop;
         }
         let accel = gtk::accelerator_name(key, interesting).to_string();

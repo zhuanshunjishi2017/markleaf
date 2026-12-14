@@ -115,8 +115,9 @@ pub fn run() -> glib::ExitCode {
             launch_settings.set(Some(path.is_file()));
             *settings.borrow_mut() = load_settings(&path);
             // 退出键在设置加载之后再绑:启动前 settings 还是空的,用户自定义的 quit 键会被漏掉。
-            let quit_key = crate::app::shortcuts(&settings.borrow()).accel_for("quit").unwrap_or_else(|| "<Control>q".to_string());
-            app_for_startup.set_accels_for_action("app.quit", &[quit_key.as_str()]);
+            let quit_key = crate::app::shortcuts(&settings.borrow()).accel_for("quit");
+            let keys: Vec<_> = quit_key.as_deref().into_iter().collect();
+            app_for_startup.set_accels_for_action("app.quit", &keys);
             // 进程级界面语言:后台路径(写入失败原因、导出、默认文件名)没有 lang 可传,
             // 直接用 t() / tf() 取文案,所以在任何窗口建出来之前按设置设定一次。
             crate::l10n::set_language(&crate::l10n::resolve_language(&settings.borrow().display_language));

@@ -133,6 +133,7 @@ pub fn default_table() -> ShortcutTable {
         ("toggleTypewriterMode", "F9"),
         ("sourceMode", "<Control><Alt>u"),
         ("toggleFocusMode", "<Control><Shift>f"),
+        ("toggleFullScreen", "F11"),
         ("zoomIn", "<Control>plus"),
         ("zoomOut", "<Control>minus"),
         ("showThemeSettings", "<Shift><Alt>t"),
@@ -225,6 +226,7 @@ pub const COMMANDS: &[&str] = &[
     "toggleTypewriterMode",
     "sourceMode",
     "toggleFocusMode",
+    "toggleFullScreen",
     "zoomIn",
     "zoomOut",
     "showThemeSettings",
@@ -306,6 +308,7 @@ pub fn command_title(command: &str) -> &'static str {
         "toggleTypewriterMode" => "打字机模式",
         "sourceMode" => "源码模式",
         "toggleFocusMode" => "最简模式",
+        "toggleFullScreen" => "全屏幕模式",
         "zoomIn" => "放大",
         "zoomOut" => "缩小",
         "showThemeSettings" => "主题设置…",
@@ -341,11 +344,24 @@ impl ShortcutTable {
 
     /// 应用设置里的自定义映射(在默认表之上)。空串表示用户清掉了这个快捷键。
     pub fn apply_custom(&mut self, custom: &std::collections::HashMap<String, String>) {
-        for (command, accel) in custom {
+        // 先释放整批旧键，再应用新键。否则交换两个键或复用清掉的键时，
+        // 重启后的结果会依赖 HashMap 遍历顺序。
+        let mut entries: Vec<_> = custom.iter().collect();
+        entries.sort_unstable_by_key(|(command, _)| *command);
+        let previous = self.bindings.clone();
+        self.bindings.retain(|(command, _)| !custom.contains_key(command));
+        for (command, accel) in entries {
             if accel.is_empty() {
                 self.clear_accel(command);
             } else if self.bind(command, accel).is_err() {
                 eprintln!("[shortcuts] 跳过冲突的自定义键位 {command}={accel}");
+            }
+        }
+        for (command, accel) in previous {
+            if custom.contains_key(&command) && !custom[&command].is_empty()
+                && !self.bindings.iter().any(|(id, key)| id == &command || key == &accel)
+            {
+                self.bindings.push((command, accel));
             }
         }
     }
@@ -497,6 +513,23 @@ mod tests {
         // 再应用一次设置里的空串,仍然是清掉的状态。
         table.apply_custom(&table.custom_bindings().clone());
         assert_eq!(table.accel_for("save"), None);
+    }
+
+    #[test]
+    fn restored_shortcuts_can_swap_and_reuse_cleared_keys() {
+        let mut table = default_table();
+        table.apply_custom(&[
+            ("save".into(), "<Control>o".into()),
+            ("open".into(), "<Control>s".into()),
+            ("quit".into(), String::new()),
+            ("toggleFullScreen".into(), "<Control>q".into()),
+            ("copy".into(), "<Control>v".into()),
+        ].into());
+        assert_eq!(table.accel_for("save").as_deref(), Some("<Control>o"));
+        assert_eq!(table.accel_for("open").as_deref(), Some("<Control>s"));
+        assert_eq!(table.accel_for("quit"), None);
+        assert_eq!(table.accel_for("toggleFullScreen").as_deref(), Some("<Control>q"));
+        assert_eq!(table.accel_for("copy").as_deref(), Some("<Control>c"));
     }
 
     #[test]
