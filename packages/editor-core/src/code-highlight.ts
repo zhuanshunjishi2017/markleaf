@@ -252,3 +252,20 @@ function getCodeHighlightRules(language: string): { pattern: RegExp; className: 
   }
   return null
 }
+
+// Build text nodes in the target document so code is never interpreted as HTML.
+export function renderHighlightedCode(element: HTMLElement, source: string, language: string): void {
+  const fragment = element.ownerDocument.createDocumentFragment()
+  let position = 0
+  for (const token of highlightCode(source, language)) {
+    if (token.from < position) continue
+    if (token.from > position) fragment.append(element.ownerDocument.createTextNode(source.slice(position, token.from)))
+    const span = element.ownerDocument.createElement('span')
+    span.className = token.className
+    span.textContent = source.slice(token.from, token.to)
+    fragment.append(span)
+    position = token.to
+  }
+  if (position < source.length) fragment.append(element.ownerDocument.createTextNode(source.slice(position)))
+  element.replaceChildren(fragment)
+}

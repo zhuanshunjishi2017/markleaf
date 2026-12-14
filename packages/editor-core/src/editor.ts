@@ -1,4 +1,4 @@
-import { highlightCode, normalizeCodeLanguage, type CodeHighlightToken } from './code-highlight'
+import { renderHighlightedCode, highlightCode, normalizeCodeLanguage, type CodeHighlightToken } from './code-highlight'
 export { supportsCodeHighlighting } from './code-highlight'
 import { FOOTNOTE_DEFINITION_SENTINEL, protectFootnoteDefinitionsForVisualMarkdown, frontMatterTokenizer, highlightTokenizer, alertTokenizer, footnoteTokenizer, normalizeDisplayMathAfterList } from './document/markdown-syntax'
 import { resolveImageResource, getImageResourcePath as getMarkLeafImagePath } from './image-resources'
@@ -4188,19 +4188,7 @@ function renderEditableCodeHighlight(
     if (caretOffset !== undefined) setCaretOffset(element, caretOffset)
     return
   }
-  const fragment = document.createDocumentFragment()
-  let position = 0
-  for (const token of highlightCode(source, language)) {
-    if (token.from < position) continue
-    if (token.from > position) fragment.append(document.createTextNode(source.slice(position, token.from)))
-    const span = document.createElement('span')
-    span.className = token.className
-    span.textContent = source.slice(token.from, token.to)
-    fragment.append(span)
-    position = token.to
-  }
-  if (position < source.length) fragment.append(document.createTextNode(source.slice(position)))
-  element.replaceChildren(fragment)
+  renderHighlightedCode(element, source, language)
   if (caretOffset !== undefined) setCaretOffset(element, caretOffset)
 }
 

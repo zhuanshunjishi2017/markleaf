@@ -1,3 +1,4 @@
+@import "./code-highlight.css";
 :root {
   font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif;
   --bg-primary: #FFFFFF;
@@ -199,41 +200,6 @@ body,
 body {
   background: var(--bg-primary);
   color: var(--text-primary);
-  --ml-code-keyword: #953800;
-  --ml-code-string: #0a7f4f;
-  --ml-code-number: #0550ae;
-  --ml-code-comment: #6e7781;
-  --ml-code-type: #8250df;
-  --ml-code-function: #6639ba;
-  --ml-code-property: #116329;
-  --ml-code-operator: #57606a;
-}
-
-/* 暗色语法色：Apple HIG 建议深色下降低饱和，避免亮底色在暗背景上产生光晕。
-   与当前底色混入 10%，色相保持不变，对比度仍在 4.5:1 以上。 */
-body.markleaf-theme-dark {
-  --ml-code-keyword: color-mix(in srgb, #ffab70 90%, var(--bg-primary));
-  --ml-code-string: color-mix(in srgb, #7ee787 90%, var(--bg-primary));
-  --ml-code-number: color-mix(in srgb, #79c0ff 90%, var(--bg-primary));
-  --ml-code-comment: #8b949e;
-  --ml-code-type: color-mix(in srgb, #d2a8ff 90%, var(--bg-primary));
-  --ml-code-function: color-mix(in srgb, #d2a8ff 90%, var(--bg-primary));
-  --ml-code-property: color-mix(in srgb, #a5d6ff 90%, var(--bg-primary));
-  --ml-code-operator: #c9d1d9;
-  /* 浅色告警红 #d1242f 在暗底上仅约 3.3:1，改用暗色变体（约 6.8:1）。 */
-  --ml-code-invalid: #FF7B72;
-}
-
-/* 强制色彩模式下交还系统配色，不做任何混色。 */
-@media (forced-colors: active) {
-  body.markleaf-theme-dark {
-    --ml-code-keyword: #ffab70;
-    --ml-code-string: #7ee787;
-    --ml-code-number: #79c0ff;
-    --ml-code-type: #d2a8ff;
-    --ml-code-function: #d2a8ff;
-    --ml-code-property: #a5d6ff;
-  }
 }
 
 /* 选区绘制方式由能力配置决定，正文配色统一。 */
@@ -630,21 +596,6 @@ body.markleaf-theme-dark {
 .tok-strikethrough { text-decoration: line-through; }
 .tok-list      { color: var(--theme-dark); }
 .tok-quote     { color: var(--text-tertiary); }
-
-.ml-code-keyword { color: var(--ml-code-keyword); font-weight: 600; }
-.ml-code-string { color: var(--ml-code-string); }
-.ml-code-number { color: var(--ml-code-number); }
-.ml-code-comment { color: var(--ml-code-comment); font-style: italic; }
-.ml-code-type { color: var(--ml-code-type); }
-.ml-code-function { color: var(--ml-code-function); }
-.ml-code-property { color: var(--ml-code-property); }
-.ml-code-operator { color: var(--ml-code-operator); }
-.ml-code-invalid {
-  color: var(--ml-code-invalid, #d1242f) !important;
-  background: color-mix(in srgb, var(--ml-code-invalid, #d1242f) 16%, transparent);
-  text-decoration: underline wavy var(--ml-code-invalid, #d1242f);
-  text-decoration-thickness: 1px;
-}
 
 #editor {
   padding: 44px 48px 96px;

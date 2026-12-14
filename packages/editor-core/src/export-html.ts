@@ -1,3 +1,5 @@
+import { normalizeCodeLanguage, renderHighlightedCode } from './code-highlight'
+import codeHighlightCss from './code-highlight.css?raw'
 import { applyTableLayoutDOM } from './table-layout-extension'
 import { assignHeadingAnchors } from './outline'
 import { getImageResourcePath } from './image-resources'
@@ -23,6 +25,15 @@ function renderEditorHtmlForExport(
   allowTableColumnResize = true,
 ): string {
   const parsed = new DOMParser().parseFromString(html, 'text/html')
+  // editor.getHTML() serializes the language but omits node views and decorations.
+  for (const code of parsed.body.querySelectorAll<HTMLElement>('pre > code')) {
+    const pre = code.parentElement!
+    const language = pre.dataset.language?.trim() || code.dataset.language?.trim()
+      || Array.from(code.classList).find(name => name.startsWith('language-'))?.slice(9)
+    if (!language) continue
+    pre.dataset.language = language
+    renderHighlightedCode(code, code.textContent ?? '', normalizeCodeLanguage(language))
+  }
   applyTableLayoutDOM(parsed.body, true, allowTableColumnResize)
   assignHeadingAnchors(parsed.body)
   for (const image of parsed.body.querySelectorAll('img')) {
@@ -199,6 +210,7 @@ export async function generateExportHtml({
   signal?.throwIfAborted()
   const rootClass = [
     resolved.rootClass,
+    /@mode:\s*dark\b/i.test(colorSchemeCss) ? 'markleaf-theme-dark' : '',
     imageCaptureMode === 'fullSurface' ? 'markleaf-capture-full-surface' : '',
     isPdf ? 'markleaf-export-pdf' : '',
     isImage ? 'markleaf-export-image' : '',
@@ -226,6 +238,20 @@ ${baseCss}
 }
 ${colorSchemeCss}
 ${resolved.css}
+${codeHighlightCss}
+.markleaf-document pre[data-language]::before {
+  content: attr(data-language);
+  display: block;
+  text-align: right;
+  color: var(--text-secondary, #626973);
+  font: 0.85em/1.3 monospace;
+  margin-bottom: 0.35em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  break-after: avoid;
+  user-select: none;
+}
+.markleaf-document pre { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 ${exportPaginationCss}
 /* 导出文档的排版内边距（编辑器侧由 #editor 承担）。 */
 .markleaf-document {
