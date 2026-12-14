@@ -29,6 +29,8 @@ const VIEW_TREE: &[&str] = &[
     "侧栏设置",
     "工作区",
     "大纲",
+    "树结构",
+    "文档列表",
     "显示状态栏",
     "显示菜单栏",
     "标签页管理",
@@ -285,6 +287,7 @@ fn sidebar_workspace_chosen(session: &Rc<Session>, context: Rc<Context>) {
     expect!(session, sidebar_shows_empty_state(&window), "选了「工作区」之后侧栏应显示工作区那一页(没有工作区时是空态页)");
     // 点条目之后菜单自己收起了;等一等再发命令。
     step(session, 700, move |session| {
+        activate_command(&window, "listView");
         activate_command(&window, "sourceMode");
         step(session, 900, move |session| {
             activate_command(&window, "sourceMode");
@@ -303,6 +306,8 @@ fn sidebar_workspace_chosen(session: &Rc<Session>, context: Rc<Context>) {
                         println!("[probe] 大纲刷新之后:工作区 {workspace:?} 大纲 {outline:?}");
                         expect!(session, workspace.is_some_and(|look| look.checked), "大纲刷新之后「工作区」应仍打勾:{workspace:?}");
                         expect!(session, outline.is_some_and(|look| !look.checked), "大纲刷新之后「大纲」不该打勾:{outline:?}");
+                        expect!(session, look(&window, "文档列表").is_some_and(|item| item.checked), "列表模式应勾选文档列表");
+                        expect!(session, look(&window, "树结构").is_some_and(|item| !item.checked), "列表模式不应勾选树结构");
                         let before = sidebar_width(&window).unwrap();
                         expect!(session, click_menu_item(window.gtk_window(), "大纲"), "点不到「大纲」");
                         step(session, 500, move |session| {

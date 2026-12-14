@@ -585,6 +585,18 @@ impl Sidebar {
         self.pending_reveal.take();
     }
 
+    pub fn list_mode(&self) -> bool {
+        self.view_list_mode.get()
+    }
+
+    pub fn set_list_mode(self: &Rc<Self>, list: bool) {
+        self.settings.borrow_mut().workspace_list_mode = list;
+        if self.view_list_mode.replace(list) != list {
+            self.cancel_scan();
+            self.refresh_entries();
+        }
+    }
+
     fn refresh_entries(self: &Rc<Self>) {
         let Some(root) = self.current_workspace_root.borrow().clone() else { return };
         // 连续的监视事件合并为一次后续扫描，避免大工作区每次扫描都被下一次写入取消。
@@ -962,8 +974,8 @@ impl Sidebar {
             });
         };
         let mut choices = Vec::new();
-        add_item(&mut choices, "树状视图", "switchTree");
-        add_item(&mut choices, "列表视图", "switchList");
+        add_item(&mut choices, "树结构", "switchTree");
+        add_item(&mut choices, "文档列表", "switchList");
         choices.push(Entry::Separator);
         add_item(&mut choices, "按名称升序", "sortAsc");
         add_item(&mut choices, "按名称降序", "sortDesc");
@@ -1026,9 +1038,8 @@ impl Sidebar {
         super::context_menu::native_menu_checked(&list, &checked, Rc::new(move |action| {
             match action {
                 "switchTree" | "switchList" => {
-                    let list = action == "switchList";
-                    sidebar.view_list_mode.set(list);
-                    sidebar.settings.borrow_mut().workspace_list_mode = list;
+                    sidebar.set_list_mode(action == "switchList");
+                    return;
                 }
                 "sortAsc" | "sortDesc" if !sidebar.view_list_mode.get() => {
                     sidebar.sort_ascending.set(action == "sortAsc");

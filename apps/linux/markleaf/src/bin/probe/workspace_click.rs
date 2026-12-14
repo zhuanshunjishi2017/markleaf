@@ -209,7 +209,7 @@ pub fn run(session: &Rc<Session>) {
             let model = view.model().unwrap();
             model.get::<String>(&model.iter_first().unwrap(), 1)
         };
-        if !choose(&pointer, &sidebar, "列表视图").await
+        if !choose(&pointer, &sidebar, "文档列表").await
             || !settings.borrow().workspace_list_mode
             || first_path() != "Z.md"
         {
@@ -218,7 +218,7 @@ pub fn run(session: &Rc<Session>) {
         if !choose(&pointer, &sidebar, "按修改时间升序").await || first_path() != name {
             return session.fail("oldest document should be first");
         }
-        if !choose(&pointer, &sidebar, "树状视图").await || settings.borrow().workspace_list_mode
+        if !choose(&pointer, &sidebar, "树结构").await || settings.borrow().workspace_list_mode
         {
             return session.fail("could not restore tree view");
         }

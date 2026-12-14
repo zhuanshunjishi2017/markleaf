@@ -4624,6 +4624,7 @@ impl AppWindow {
             menu_bar_visible: self.settings.borrow().menu_bar_visible,
             fullscreen: self.window.is_fullscreen(),
             sidebar_page: self.sidebar.current_page(),
+            workspace_list_mode: self.sidebar.list_mode(),
             minimal_mode: self.minimal_mode.get(),
             editor_focus_mode: self.focus_mode.get(),
             typewriter_mode: self.typewriter_mode.get(),
@@ -7624,6 +7625,10 @@ impl AppWindow {
             "revealActiveTabInFinder" => self.reveal_active_tab_in_file_manager(),
             "toggleFullScreen" => self.toggle_fullscreen(),
             "restartEditor" => self.restart_editor(),
+            mode @ ("treeView" | "listView") => {
+                self.sidebar.set_list_mode(mode == "listView");
+                self.show_sidebar_page(super::sidebar::SidebarPage::Workspace);
+            }
             "workspaceTab" => self.show_sidebar_page(super::sidebar::SidebarPage::Workspace),
             "outlineTab" => self.show_sidebar_page(super::sidebar::SidebarPage::Outline),
             "setZoom50" => self.set_active_tab_zoom(50),

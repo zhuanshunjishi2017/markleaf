@@ -22,6 +22,7 @@ pub struct HostToggles {
     /// 窗口此刻是全屏(「全屏幕模式」的勾选)。
     pub fullscreen: bool,
     /// 侧栏此刻显示的是哪一页(「侧栏设置」里「工作区 / 大纲」的勾选)。
+    pub workspace_list_mode: bool,
     pub sidebar_page: crate::ui::sidebar::SidebarPage,
 }
 
@@ -75,6 +76,8 @@ pub const TOGGLE_COMMANDS: &[&str] = &[
     // 侧栏当前显示的是哪一页。
     "workspaceTab",
     "outlineTab",
+    "treeView",
+    "listView",
 ];
 
 /// 「设置缩放」的某一档(`setZoom50`、`setZoom100`……):活动标签的缩放正好是这个百分比时打勾。
@@ -133,6 +136,8 @@ pub fn checked(command: &str, context: &MenuContext<'_>) -> bool {
         "toggleTypewriterMode" => context.host.typewriter_mode,
         "toggleFullScreen" => context.host.fullscreen,
         "workspaceTab" => context.host.sidebar_page == crate::ui::sidebar::SidebarPage::Workspace,
+        "treeView" => !context.host.workspace_list_mode,
+        "listView" => context.host.workspace_list_mode,
         "outlineTab" => context.host.sidebar_page == crate::ui::sidebar::SidebarPage::Outline,
         "toggleReadOnlyMode" => context.state.is_read_only,
         // 「设置缩放」的某一档:活动标签的缩放正好是这个百分比时打勾。
@@ -555,7 +560,7 @@ mod tests {
                     command,
                     "toggleSidebar" | "toggleStatusBar" | "toggleFocusMode" | "toggleEditorFocusMode" | "toggleTypewriterMode" | "toggleReadOnlyMode"
                         | "toggleMenuBar"
-                        | "toggleFullScreen" | "workspaceTab" | "outlineTab" | "sourceMode"
+                        | "toggleFullScreen" | "workspaceTab" | "outlineTab" | "treeView" | "listView" | "sourceMode"
                 );
             assert!(known, "{command} 既不在内核表里,也没有宿主分支");
         }
@@ -573,6 +578,11 @@ mod tests {
             assert!(!checked(command, &context), "{command} 默认不勾选");
         }
         assert!(checked("workspaceTab", &context));
+        for list in [false, true] {
+            context.host.workspace_list_mode = list;
+            assert_eq!(checked("treeView", &context), !list);
+            assert_eq!(checked("listView", &context), list);
+        }
         context.host.fullscreen = true;
         assert!(checked("toggleFullScreen", &context));
         // 全屏只影响自己那一项。

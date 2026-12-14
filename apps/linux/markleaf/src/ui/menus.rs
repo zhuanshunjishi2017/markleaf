@@ -286,11 +286,11 @@ pub fn main_menu_model(
     // ---- 视图(对齐 macOS viewMenu;从上到下同一分组、同一次序) ----
     let view = gio::Menu::new();
     command_item(&view, lang, "显示侧栏", "toggleSidebar", accel);
-    // 「侧栏设置」:macOS 有工作区 / 大纲 / 树结构 / 文档列表 / 在右侧显示大纲五项。Linux 的侧栏
-    // 只有工作区与大纲两页,后三项要等对应的功能做出来再加。
     let sidebar_settings = gio::Menu::new();
     command_item(&sidebar_settings, lang, "工作区", "workspaceTab", accel);
     command_item(&sidebar_settings, lang, "大纲", "outlineTab", accel);
+    command_item(&sidebar_settings, lang, "树结构", "treeView", accel);
+    command_item(&sidebar_settings, lang, "文档列表", "listView", accel);
     submenu(&view, lang, "侧栏设置", "sidebarSettingsParent", &sidebar_settings);
     command_item(&view, lang, "显示状态栏", "toggleStatusBar", accel);
     // 「显示菜单栏」是 Linux 自己的一项(两端的视图菜单里都没有):主菜单可以显示成菜单栏
@@ -844,6 +844,8 @@ mod tests {
                 ("视图 › 显示侧栏", "win.menu-toggleSidebar"),
                 ("视图 › 侧栏设置 › 工作区", "win.menu-workspaceTab"),
                 ("视图 › 侧栏设置 › 大纲", "win.menu-outlineTab"),
+                ("视图 › 侧栏设置 › 树结构", "win.menu-treeView"),
+                ("视图 › 侧栏设置 › 文档列表", "win.menu-listView"),
                 ("视图 › 显示状态栏", "win.menu-toggleStatusBar"),
                 ("视图 › 显示菜单栏", "win.menu-toggleMenuBar"),
                 ("视图 › 标签页管理 › 上一个标签", "win.menu-tabPrevious"),
