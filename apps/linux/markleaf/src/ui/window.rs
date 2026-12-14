@@ -1658,6 +1658,35 @@ impl AppWindow {
         self.window.set_default_size(width, height);
     }
 
+    /// 会话和手动恢复共用最后一次路径检查。读盘期间其他窗口也可能打开原件。
+    fn create_restored_tab(self: &Rc<Self>, mut tab: LoadedTab) -> adw::TabPage {
+        let conflict = tab.recovered_markdown.is_some()
+            && tab.path.as_deref().is_some_and(|path| self.has_open_document(path));
+        if conflict {
+            let path = tab.path.take().expect("conflicting document has a path");
+            let format = tab.restore.save_format.get_or_insert_with(|| {
+                let detection = detect(&tab.snapshot.bytes);
+                crate::data::recovery::SaveFormat::capture(
+                    EncodingDecision::from_detection(&detection),
+                    &detect_newline(&detection.decoded),
+                    document_type_for(&path) == "plainText",
+                )
+            });
+            tab.restore.detached_plain_text = format.plain_text;
+            tab.snapshot = DocumentSnapshot::default();
+        }
+        let page = self.create_tab_inner(tab.path, tab.snapshot, tab.recovered_markdown, "markdown", tab.read_only, Some(tab.restore));
+        if conflict {
+            if let Some(state) = self.tab_state_of(&page) {
+                if let Some(markdown) = state.document.borrow().recovered_markdown.clone() {
+                    self.persist_dirty_snapshot(&state, markdown, 0);
+                }
+                *state.status_after_load.borrow_mut() = Some(self.tr_text("原文件已打开，草稿已恢复为副本"));
+            }
+        }
+        page
+    }
+
     /// 按清单里的顺序建出恢复的标签,然后选中活动标签。
     ///
     /// 活动标签读不到(文件没了)时选中建出来的第一个。全部建完才选:标签一个都没有的
@@ -1667,7 +1696,7 @@ impl AppWindow {
         let mut active_page: Option<adw::TabPage> = None;
         for (index, tab) in loaded.into_iter().enumerate() {
             let Some(tab) = tab else { continue };
-            let page = self.create_tab_inner(tab.path, tab.snapshot, tab.recovered_markdown, "markdown", tab.read_only, Some(tab.restore));
+            let page = self.create_restored_tab(tab);
             first_page.get_or_insert_with(|| page.clone());
             if index == active {
                 active_page = Some(page);
@@ -2403,27 +2432,9 @@ impl AppWindow {
                 this.loading_recoveries.borrow_mut().remove(id);
             }
             if !this.can_accept_tabs() { return; }
-            // 读盘期间也可能打开了原件。保留正在编辑的标签，把第二份草稿独立出来。
-            let page = if this.has_open_document(&path) {
-                let mut restore = restore;
-                let format = restore.save_format.get_or_insert_with(|| {
-                    let detection = detect(&snapshot.bytes);
-                    crate::data::recovery::SaveFormat::capture(
-                        EncodingDecision::from_detection(&detection),
-                        &detect_newline(&detection.decoded),
-                        document_type_for(&path) == "plainText",
-                    )
-                });
-                restore.detached_plain_text = format.plain_text;
-                let page = this.create_tab_inner(None, DocumentSnapshot::default(), Some(recovered.clone()), "markdown", false, Some(restore));
-                if let Some(state) = this.tab_state_of(&page) {
-                    this.persist_dirty_snapshot(&state, recovered, 0);
-                    *state.status_after_load.borrow_mut() = Some(this.tr_text("原文件已打开，草稿已恢复为副本"));
-                }
-                page
-            } else {
-                this.create_tab_inner(Some(path), snapshot, Some(recovered), "markdown", false, Some(restore))
-            };
+            let page = this.create_restored_tab(LoadedTab {
+                path: Some(path), snapshot, recovered_markdown: Some(recovered), read_only: false, restore,
+            });
             this.tabs.borrow().set_selected_page(&page);
         });
     }

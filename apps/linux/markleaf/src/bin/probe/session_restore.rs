@@ -667,11 +667,31 @@ fn recovery_dialog(session: &Rc<Session>, window: Rc<AppWindow>, context: Rc<Con
         activate_command(&window, "closeCurrentTab");
         super::widgets::with_message_dialog(session, "是否保存此文档？", super::widgets::status_of(window.clone()), 30, move |session, dialog| {
             super::widgets::press_dialog_button(session, &dialog, "删除");
-            wait_tabs(session, window, 1, 40, move |session, _| {
+            wait_tabs(session, window, 1, 40, move |session, window| {
                 expect!(session, read_recovery(&dir, "opened").is_none(), "明确删除草稿后应清理原快照");
                 expect!(session, std::fs::read(&context.first).unwrap() == before, "丢弃副本不能影响原件");
                 println!("[probe] 恢复窗口同路径保护、打开和全部丢弃通过");
-                session.finish(Ok(()));
+                let mut record = window.session_record();
+                let tab = &mut record.tabs[0];
+                tab.dirty = true;
+                tab.document_id = Some("parallel".into());
+                let mut draft = entry("parallel", 60);
+                draft.path = tab.path.clone();
+                draft.markdown = "另一窗口的草稿".into();
+                save_recovery(&dir, &draft).unwrap();
+                let other = context.new_window();
+                other.restore_session(&record);
+                other.present();
+                wait_tabs(session, other, 1, 80, move |session, other| {
+                    wait_text(session, other, "另一窗口的草稿", 80, move |session, other| {
+                        let record = other.session_record();
+                        let copy = &record.tabs[0];
+                        expect!(session, copy.dirty && copy.path.is_none(), "另一窗口恢复同一文件的草稿应创建副本");
+                        expect!(session, read_recovery(&dir, "parallel").unwrap().path.is_none(), "副本快照不能继续指向原件");
+                        expect!(session, window.tab_paths().len() == 1 && std::fs::read(&context.first).unwrap() == before, "原窗口和磁盘应保持不变");
+                        session.finish(Ok(()));
+                    });
+                });
             });
         });
     });
