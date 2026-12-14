@@ -5960,11 +5960,11 @@ impl AppWindow {
 
     /// 重命名后同步已打开标签:路径、磁盘基线、标题、恢复快照 path 字段。
     fn sync_tabs_after_rename(self: &Rc<Self>, old_abs: &Path, new_abs: &Path) {
-        self.sync_workspace_tabs(old_abs, Some(new_abs));
+        self.sync_workspace_change(old_abs, Some(new_abs));
     }
 
     /// 路径按组件匹配，改名或移除目录时同时处理所有窗口里的子文档。
-    fn sync_workspace_tabs(self: &Rc<Self>, old: &Path, new: Option<&Path>) {
+    pub fn sync_workspace_change(self: &Rc<Self>, old: &Path, new: Option<&Path>) {
         let (_, state_dir) = crate::app::storage_dirs();
         let recovery_dir = state_dir.join("recovery");
         let mut windows = self.windows.borrow().clone();
@@ -5978,6 +5978,20 @@ impl AppWindow {
             }
         }
         for window in windows {
+            // 另一个窗口可能直接以被移动的目录或其子目录为根。
+            if let Some(root) = window.workspace_path() {
+                if let Ok(suffix) = root.strip_prefix(old) {
+                    if let Some(base) = new {
+                        let target = if suffix.as_os_str().is_empty() { base.to_owned() } else { base.join(suffix) };
+                        let page = window.sidebar.current_page();
+                        window.sidebar.set_workspace_root(Some(target.clone()));
+                        window.sidebar.show_page(page);
+                        window.start_workspace_watcher(&target);
+                    } else {
+                        window.close_workspace();
+                    }
+                }
+            }
             crate::data::session::sync_closed_paths(&mut window.closed_tabs.borrow_mut(), old, new);
             window.refresh_menu_actions();
             let mut changed = false;
@@ -6164,7 +6178,7 @@ impl AppWindow {
             if response == gtk::ResponseType::Apply {
                 match crate::workspace::mutation::delete_entry(&root, &relative) {
                     Ok(_) => {
-                        this.sync_workspace_tabs(&root.join(&relative), None);
+                        this.sync_workspace_change(&root.join(&relative), None);
                         this.sidebar.set_workspace_root(Some(root.to_path_buf()));
                         this.set_status(&this.tr_fmt("已删除 %@", &[&relative]));
                     }

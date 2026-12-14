@@ -349,6 +349,21 @@ pub fn run(session: &Rc<Session>) {
         expect!(session, window.tab_paths() == docs.iter().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>(),
             "并发请求、重复路径、链接与读取失败不得打乱标签顺序: {:?}", window.tab_paths());
         expect!(session, settings.borrow().recent_files.len() == 3, "打开失败与重复路径不应增加最近记录");
+        let root = docs[0].parent().unwrap();
+        let old = root.join("旧目录");
+        let nested = old.join("子目录");
+        std::fs::create_dir_all(&nested).unwrap();
+        second.open_workspace(&nested);
+        let renamed = root.join(markleaf::workspace::mutation::rename_entry(root, "旧目录", "新目录").unwrap());
+        window.sync_workspace_change(&old, Some(&renamed));
+        let moved = renamed.join("子目录");
+        expect!(session, second.workspace_path().as_ref() == Some(&moved), "其他窗口的工作区应随祖先目录改名");
+        expect!(session, second.session_record().workspace_path.as_deref() == moved.to_str(), "会话应记录新工作区路径");
+        std::fs::remove_dir(&moved).unwrap();
+        window.sync_workspace_change(&moved, None);
+        expect!(session, second.workspace_path().is_none() && second.session_record().workspace_path.is_none(),
+            "工作区根删除后不能继续监视或恢复旧目录");
+        expect!(session, window.workspace_path().as_deref() == Some(root), "父工作区应保持打开");
         second.present();
         second.open_external_documents(&[alias]);
         step(session, 700, move |session| {
