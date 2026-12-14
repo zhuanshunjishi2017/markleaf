@@ -5029,6 +5029,21 @@ impl AppWindow {
     }
 
     fn install_actions(self: &Rc<Self>, app: &adw::Application) {
+        // 用 GTK 窗口 ID 作目标，菜单打开期间关闭别的窗口也不会选错。
+        let activate = gio::SimpleAction::new_stateful(
+            "activateWindow", Some(glib::VariantTy::UINT32), &self.window.id().to_variant(),
+        );
+        let windows = self.windows.clone();
+        activate.connect_activate(move |_, value| {
+            let Some(id) = value.and_then(|v| v.get::<u32>()) else { return };
+            let target = windows.borrow().iter()
+                .find(|w| w.can_accept_tabs() && w.window.id() == id).cloned();
+            if let Some(target) = target {
+                target.window.unminimize();
+                target.present();
+            }
+        });
+        self.window.add_action(&activate);
         // 专用 action(导出、打印、打开文件夹、侧栏)自己挂加速键,其余命令走 win.command::<id>。
         // 键位取自默认表(叠加用户自定义);表里没有这条命令表示用户清掉了它,不挂键。
         let table_for_actions = crate::app::shortcuts(&self.settings.borrow());
@@ -5569,6 +5584,22 @@ impl AppWindow {
         for command in menus::model_commands(model.upcast_ref::<gio::MenuModel>()) {
             self.menu_action(&command);
         }
+        let list = gio::Menu::new();
+        let label = self.tr_text("窗口");
+        let mut windows: Vec<_> = self.windows.borrow().iter()
+            .filter(|w| w.can_accept_tabs()).cloned().collect();
+        // 新窗口首次构造菜单时还没有登记到共享列表。
+        if !windows.iter().any(|w| Rc::ptr_eq(w, self)) {
+            windows.push(self.clone());
+        }
+        for (index, w) in windows.iter().enumerate() {
+            let title = w.active_tab().map(|t| t.page.title().replace('_', "__"))
+                .unwrap_or_else(|| label.clone());
+            let item = gio::MenuItem::new(Some(&format!("{}  {title}", index + 1)), None);
+            item.set_action_and_target_value(Some("win.activateWindow"), Some(&w.window.id().to_variant()));
+            list.append_item(&item);
+        }
+        model.insert_submenu(model.n_items() - 1, Some(&label), &list);
         self.refresh_menu_actions();
         model
     }
@@ -7465,8 +7496,8 @@ impl AppWindow {
         for window in self.windows.borrow().iter() {
             window.apply_menu_bar_form();
             window.refresh_menu_actions();
+            window.set_status(&window.tr_text(if shown { "已显示菜单栏" } else { "已隐藏菜单栏" }));
         }
-        self.set_status(&self.tr_text(if shown { "已显示菜单栏" } else { "已隐藏菜单栏" }));
         crate::app::persist_settings(&self.settings.borrow());
     }
 

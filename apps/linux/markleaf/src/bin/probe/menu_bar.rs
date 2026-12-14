@@ -1,7 +1,7 @@
 // 场景 menu_bar:主菜单的两种形态——汉堡按钮与菜单栏(视图 › 显示菜单栏)。
 // 顶层菜单用合成指针去点,所以与拖放一样只在 Xvfb 的 X11 后端上可用。
 //   默认是汉堡按钮;「显示菜单栏」不打勾。汉堡菜单打开后不选条目直接收起,焦点与选区都回来;
-//   勾上之后菜单栏占着标题栏中间(顶层菜单依次是 文件 / 编辑 / 插入 / 格式 / 视图 / 帮助),
+//   勾上之后菜单栏占着标题栏中间(顶层菜单依次是 文件 / 编辑 / 插入 / 格式 / 视图 / 窗口 / 帮助),
 //     汉堡按钮收起,设置立刻存盘;
 //   菜单栏的顶层菜单点得开,里面的条目作用在活动标签上(选中文字 › 格式 › 加粗),条目旁有
 //     快捷键提示;菜单收起后键盘焦点回到编辑器、选区还在;
@@ -60,7 +60,7 @@ const SELECTION: &str = r#"(() => {
 const BOLD: &str = "[...document.querySelectorAll('strong, b')].map((node) => node.textContent)";
 
 /// 菜单栏的顶层菜单,自左向右。
-const TOP_MENUS: [&str; 6] = ["文件", "编辑", "插入", "格式", "视图", "帮助"];
+const TOP_MENUS: [&str; 7] = ["文件", "编辑", "插入", "格式", "视图", "窗口", "帮助"];
 
 struct Context {
     _scratch: Scratch,
@@ -538,24 +538,57 @@ fn second_window(session: &Rc<Session>, context: Rc<Context>) {
             return;
         };
         expect_eq!(session, top_titles(&second_bar), TOP_MENUS.to_vec(), "新窗口菜单栏的顶层菜单");
-        let Some(item) = top_item(&second_bar, "视图") else {
-            session.fail("新窗口的菜单栏里没有「视图」");
+        let Some(item) = top_item(&second_bar, "窗口") else {
+            session.fail("新窗口里没有窗口菜单");
             return;
         };
-        click(session, context, item, 600, move |session, context| {
-            expect_eq!(session, open_top_menus(&second_bar), 1, "新窗口里点开「视图」");
-            expect!(session, click_menu_item(second.gtk_window(), "显示菜单栏"), "新窗口的「视图」里点不到「显示菜单栏」");
-            step(session, 700, move |session| {
-                expect!(session, bar(&second).is_none() && bar(&context.window).is_none(), "在新窗口里取消勾选,两个窗口都应回到汉堡按钮");
-                expect!(
-                    session,
-                    hamburger(&second).is_some_and(|button| button.is_visible()) && hamburger(&context.window).is_some_and(|button| button.is_visible()),
-                    "两个窗口的汉堡按钮都应回来"
-                );
-                expect_switched(session, &context, false);
-                println!("[probe] 菜单栏:新窗口按设置显示成菜单栏;换形态对所有窗口生效");
-                println!("[probe] 主菜单的两种形态:全部通过");
-                session.finish(Ok(()));
+        click(session, context, item, 500, move |session, context| {
+            expect!(session, click_menu_item(second.gtk_window(), "1  b.md"), "窗口菜单未列出原窗口的活动文档");
+            step(session, 400, move |session| {
+                expect!(session, context.window.gtk_window().is_active(), "没有激活原窗口");
+                second.present();
+                step(session, 400, move |session| finish_second_window(session, context, second, second_bar));
+            });
+        });
+    });
+}
+
+fn finish_second_window(session: &Rc<Session>, context: Rc<Context>, second: Rc<AppWindow>, second_bar: gtk::PopoverMenuBar) {
+    let Some(item) = top_item(&second_bar, "视图") else {
+        session.fail("新窗口的菜单栏里没有「视图」");
+        return;
+    };
+    click(session, context, item, 600, move |session, context| {
+        expect_eq!(session, open_top_menus(&second_bar), 1, "新窗口里点开「视图」");
+        expect!(session, click_menu_item(second.gtk_window(), "显示菜单栏"), "新窗口的「视图」里点不到「显示菜单栏」");
+        step(session, 700, move |session| {
+            expect!(session, bar(&second).is_none() && bar(&context.window).is_none(), "在新窗口里取消勾选,两个窗口都应回到汉堡按钮");
+            expect!(
+                session,
+                hamburger(&second).is_some_and(|button| button.is_visible()) && hamburger(&context.window).is_some_and(|button| button.is_visible()),
+                "两个窗口的汉堡按钮都应回来"
+            );
+            expect_switched(session, &context, false);
+            println!("[probe] 菜单栏:新窗口按设置显示成菜单栏;换形态对所有窗口生效");
+            second.gtk_window().close();
+            step(session, 600, move |session| {
+                let Some(button) = hamburger(&context.window) else {
+                    session.fail("找不到主菜单");
+                    return;
+                };
+                button.popup();
+                step(session, 500, move |session| {
+                    expect!(session, click_menu_item(context.window.gtk_window(), "窗口"), "主菜单缺少窗口列表");
+                    step(session, 400, move |session| {
+                        let root = context.window.gtk_window();
+                        expect!(session, menu_item_is_shown(root, "1  b.md"), "未保留原窗口");
+                        expect!(session, find_all_matching(root, &|w| w.is_mapped() &&
+                            w.downcast_ref::<gtk::Label>().is_some_and(|l| l.text().starts_with("2  ")))
+                            .is_empty(), "已关闭窗口仍出现在菜单中");
+                        println!("[probe] 窗口切换和关闭后菜单刷新通过");
+                        session.finish(Ok(()));
+                    });
+                });
             });
         });
     });
