@@ -316,11 +316,22 @@ pub fn run(session: &Rc<Session>) {
     let windows = Rc::new(RefCell::new(Vec::new()));
     let window = AppWindow::new(&app, &context, settings.clone(), windows.clone());
     let recent = window.gtk_window().lookup_action("openRecent").unwrap();
+    let folder = window.gtk_window().lookup_action("openRecentFolder").unwrap();
+    let parent = docs[0].parent().unwrap();
+    folder.activate(Some(&parent.to_string_lossy().as_ref().to_variant()));
+    let stored = markleaf::data::settings::load_settings(&markleaf::app::settings_path());
+    expect!(session, stored.recent_folders.first().is_some_and(|f| std::path::Path::new(&f.path) == parent),
+        "打开最近文件夹后应立即持久化访问顺序");
+    folder.activate(Some(&parent.join("missing").to_string_lossy().as_ref().to_variant()));
+    expect!(session, window.workspace_path().as_deref() == Some(parent), "失效目录不应替换工作区");
     recent.activate(Some(&docs[0].to_string_lossy().as_ref().to_variant()));
     window.open_document_in_tab(&docs[0]);
     let alias = docs[0].with_file_name("链接 1.md");
     std::os::unix::fs::symlink(&docs[0], &alias).unwrap();
     window.open_document_in_tab(&alias);
+    let hard_link = docs[0].with_file_name("硬链接.md");
+    std::fs::hard_link(&docs[0], &hard_link).unwrap();
+    recent.activate(Some(&hard_link.to_string_lossy().as_ref().to_variant()));
     window.open_document_in_tab(&docs[0].with_file_name("missing.md"));
     let pipe = docs[0].with_file_name("pipe.md");
     rustix::fs::mkfifoat(rustix::fs::CWD, &pipe, rustix::fs::Mode::RUSR).unwrap();

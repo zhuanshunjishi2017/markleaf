@@ -2069,7 +2069,11 @@ impl AppWindow {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| root.to_string_lossy().into_owned());
-        self.settings.borrow_mut().remember_recent_folder(&root.to_string_lossy(), &name);
+        let mut settings = self.settings.borrow_mut();
+        if settings.record_recent_folders {
+            settings.remember_recent_folder(&root.to_string_lossy(), &name);
+            crate::app::persist_settings(&settings);
+        }
     }
 
     /// 当前工作区的根(没开工作区时为 None)。
@@ -2226,11 +2230,9 @@ impl AppWindow {
             .collect();
         let source = path.clone();
         let result = gio::spawn_blocking(move || {
-            // 符号链接解析与文件读取都在后台；标签保留首次打开时使用的路径。
-            if let Ok(resolved) = source.canonicalize() {
-                if let Some(alias) = candidates.into_iter().find(|p| p.canonicalize().as_ref().ok() == Some(&resolved)) {
-                    return OpenedDocument::Alias(alias);
-                }
+            // 与另存为、只读保护共用文件身份判断，软链接和硬链接均复用原标签。
+            if let Some(alias) = candidates.into_iter().find(|p| crate::documents::conflict::same_file(&source, p)) {
+                return OpenedDocument::Alias(alias);
             }
             OpenedDocument::Read(read_document(&source))
         }).await;
