@@ -134,6 +134,26 @@ fn open_and_type(session: &Rc<Session>, context: Rc<Context>) {
         return;
     };
     expect!(session, context.window.gtk_window().is_visible(), "窗口应显示");
+    activate_command(&context.window, "replace");
+    let toggle = toggle_labeled(&context.window, "替换").unwrap();
+    expect!(session, toggle.is_active(), "替换入口应展开替换行");
+    expect!(session, entry.selection_bounds() == Some((0, 3)), "应选中工作区同步的查找词");
+    activate_command(&context.window, "find");
+    expect!(session, !toggle.is_active(), "查找入口应收起替换行");
+    entry.set_text("**第二**");
+    step(session, 550, move |session| {
+        activate_command(&context.window, "sourceMode");
+        wait_count(session, context, "1 / 1", 40, move |session, context| {
+            activate_command(&context.window, "sourceMode");
+            wait_count(session, context, "", 40, move |session, context| {
+                wait_loaded(session, context, 40, search_visual);
+            });
+        });
+    });
+}
+
+fn search_visual(session: &Rc<Session>, context: Rc<Context>) {
+    let entry = search_entry(&context.window, "查找").unwrap();
     entry.set_text("alpha");
     wait_count(session, context.clone(), "1 / 5", 80, move |session, context| {
         // 不区分大小写时 alpha / Alpha 都算:第一行 3 处、第二段 1 处、代码块 1 处。

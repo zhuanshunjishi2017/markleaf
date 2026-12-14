@@ -2924,6 +2924,11 @@ impl AppWindow {
                 *state.command_state.borrow_mut() = command_state;
                 if state.source_mode.replace(source_mode) != source_mode {
                     self.refresh_status_bar_content(state);
+                    if state.page.is_selected() && self.find_bar.is_search_mode() && !self.find_entry.text().is_empty() {
+                        // 源码包含 Markdown 标记，不能沿用可视化模式的匹配数。
+                        self.find_count.set_text("");
+                        self.refind();
+                    }
                 }
             }
             EditorMessageType::OutlineChanged => {
@@ -3978,7 +3983,7 @@ impl AppWindow {
 
     /// 显示查找面板;回车发 findText(query\tcase\twhole)。
     fn find_workspace_query(self: &Rc<Self>, query: &str) {
-        self.show_find_bar();
+        self.show_find_bar(false);
         self.find_case.set_active(false);
         self.find_whole.set_active(false);
         if self.find_entry.text() == query {
@@ -3988,9 +3993,11 @@ impl AppWindow {
         }
     }
 
-    fn show_find_bar(self: &Rc<Self>) {
+    fn show_find_bar(self: &Rc<Self>, replace: bool) {
         self.find_bar.set_search_mode(true);
+        self.find_replace_toggle.set_active(replace);
         self.find_entry.grab_focus();
+        self.find_entry.select_region(0, -1);
     }
 
     fn send_find_command(self: &Rc<Self>, command: &str) {
@@ -7666,16 +7673,8 @@ impl AppWindow {
                 }
             }
             "sourceMode" => self.send_command_to_active("toggleSourceMode"),
-            "find" => self.show_find_bar(),
-            "replace" => {
-                self.show_find_bar();
-                self.find_replace_toggle.set_active(true);
-                if !self.find_entry.text().is_empty() {
-                    self.find_replace_entry.grab_focus();
-                } else {
-                    self.find_entry.grab_focus();
-                }
-            }
+            "find" => self.show_find_bar(false),
+            "replace" => self.show_find_bar(true),
             "showPreferences" => self.show_preferences_dialog(),
             "showShortcuts" => crate::ui::shortcuts_window::show(self.clone()),
             "showStatusBarSettings" => self.show_status_bar_settings_dialog(),
