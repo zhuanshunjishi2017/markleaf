@@ -4,7 +4,7 @@
 
 Read and visually edit Markdown in VS Code using MarkLeaf's Tiptap/ProseMirror core, KaTeX, Mermaid, and typography. The TypeScript extension uses VS Code APIs and Webviews, without adding a separate Electron dependency or desktop shell.
 
-**0.3.1 requires VS Code 1.120 or later.** The top bar groups formatting, editing, view and export actions. Source, encoding, line endings and zoom are on the status bar. Edits to ordinary paragraphs in long documents sync by range. Nearby formulas render first and local image references resolve in batches. The extension provides 38 settings and 70 configurable formatting actions.
+**0.3.2 requires VS Code 1.120 or later.** The top bar groups formatting, editing, view and export actions. Source, encoding, line endings and zoom are on the status bar. Edits to ordinary paragraphs in long documents sync by range. Nearby formulas render first and local image references resolve in batches. The extension provides 38 settings and 70 configurable formatting actions.
 
 Open the outline from the toolbar (**View → Outline**). The outline follows the Windows desktop hierarchy and supports heading search, expand/collapse, locate current heading, keyboard navigation, and visibility tracking for expanded rows. The sidebar fills the available height and scrolls independently; hover over a truncated heading to read its full text. The existing markleaf.showOutline preference is preserved.
 
@@ -27,20 +27,20 @@ Exports default to `minimal` (Web · Minimal) and a light palette, with all nine
 
 PDF, images, preview, and printing use an installed **Chrome/Edge**. The extension does not bundle or download a browser. If discovery fails, select its executable, or set **MarkLeaf: Export Browser Path** (`markleaf.exportBrowserPath`, machine scope). On macOS, for example: `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`. Each operation uses a temporary profile that is released on completion or cancellation, without attaching to an existing browser session.
 
-Export waits for synchronization and snapshots the VS Code `TextDocument`; it does not save or edit Markdown. Conflicts, unreadable images, and math/diagram parse errors stop export and retain the original error. Local, workspace, and HTTP/HTTPS images are embedded from their document-relative URIs, with a 16 MiB limit per image. Network images must be reachable. Body fonts remain system fonts; only KaTeX fonts are embedded. Operations are cancellable, and already-written split files are listed in the result.
+Export waits for synchronization and snapshots the VS Code `TextDocument`; it does not save or edit Markdown. Conflicts, unreadable images, and math/diagram parse errors stop export and retain the original error. Local, workspace, and HTTP/HTTPS images are embedded from their document-relative URIs, with a 16 MiB limit per image. Network images must be reachable. Body fonts remain system fonts; only KaTeX fonts are embedded. Operations are cancellable, and already-written split files are listed in the result. Embedded images are limited to 64 MiB of encoded data in total, counting repeated occurrences.
 
 A remote extension host can export files using its filesystem and installed browser. Interactive preview and printing require a local desktop VS Code window; for SSH/WSL, export the file and open it locally. Windows/Linux/remote hosts and physical printing still need acceptance in those environments.
 
 
 ## Install and open
 
-Build `artifacts/markleaf-vscode-0.3.1.vsix`, then choose **Install from VSIX…** in VS Code, or run this from the repository root:
+Build `artifacts/markleaf-vscode-0.3.2.vsix`, then choose **Install from VSIX…** in VS Code, or run this from the repository root:
 
 ```bash
-code --install-extension artifacts/markleaf-vscode-0.3.1.vsix
+code --install-extension artifacts/markleaf-vscode-0.3.2.vsix
 ```
 
-Version 0.3.1 requires VS Code 1.120 or later. Markdown and common aliases such as `.mdown` and `.mkd` open in the visual editor. Use **MarkLeaf: Open Document** in Explorer to open JSON, source code, logs and extensionless text in the native text editor with their original content, encoding and line endings. For an open Markdown source tab, choose **Reopen Editor With… → MarkLeaf** or press **Ctrl/Cmd+Shift+V**.
+Version 0.3.2 requires VS Code 1.120 or later. Markdown and common aliases such as `.mdown` and `.mkd` open in the visual editor. Use **MarkLeaf: Open Document** in Explorer to open JSON, source code, logs and extensionless text in the native text editor with their original content, encoding and line endings. For an open Markdown source tab, choose **Reopen Editor With… → MarkLeaf** or press **Ctrl/Cmd+Shift+V**.
 
 After upgrading the VSIX, save your documents and run **Developer: Reload Window** so the window reloads the extension and its configuration declarations. If the settings page still shows only old options, or reports that `markleaf.shortcuts` is not registered, reload the entire window before recording shortcuts. Restarting only the extension host may leave the old settings registry in place.
 
@@ -125,9 +125,11 @@ MarkLeaf menus display only effective `markleaf.shortcuts` settings. The public 
 
 VS Code's `TextDocument` owns the document, saving, dirty state, and edit history. Source and side-by-side views share it. Continuous input is undone by synchronization batch; IME input synchronizes after composition commits. “已同步到 VS Code” means edits reached the text buffer; the VS Code dirty indicator determines whether they were saved to disk.
 
-The Webview submits one edit at a time and waits for its version acknowledgement before sending accumulated changes. Its own acknowledgements do not rebuild the editor. If another view changes the file, stale edits cannot overwrite the new version. Unsynchronized content stays in MarkLeaf and can be opened as a draft using **Open Unsynced Draft**. Once VS Code opens the draft, MarkLeaf reloads the current file; merge the draft in source view.
+Each view queues edits until VS Code acknowledges the previous change. A version conflict opens the local text in an untitled draft to the side. Select **Open Unsynced Draft** to return to that draft and refresh the original view. Merge and save your changes manually.
 
-Each file supports one MarkLeaf visual view alongside native source. Hidden views retain context to protect unfinished input. Normal save waits for synchronization; VS Code may skip save participants during shutdown. Confirm synchronization before closing, and open conflicting content as a draft first.
+Split views and native source share a document and a save coordinator. Check synchronization and save drafts before closing the window. VS Code may skip save participants during shutdown.
+
+Long plain text can show a read-only opening preview while the editor loads. Images, math and diagrams can finish later. Scroll wide tables and equations within the block. Alt-click a diagram to enlarge it.
 
 If a save starts during IME composition, VS Code may write the confirmed text first. With the document open, MarkLeaf automatically saves the committed composition when synchronization finishes.
 
@@ -135,7 +137,7 @@ If a save starts during IME composition, VS Code may write the confirmed text fi
 
 Use the typography/settings entry in **View**, then choose “全部 MarkLeaf 设置…” (All MarkLeaf Settings). You can also choose **Extension Settings** from the gear menu on the extension details page, or search for a setting key such as `markleaf.fontSize`. Settings and help use the current extension ID supplied by VS Code, with the same logic on Windows, macOS, and Linux. Settings use existing user, workspace, or workspace-folder scopes.
 
-The current package is **0.3.1**. The default publisher is `markleaf`, with ID `markleaf.markleaf`. From the repository root, run `corepack pnpm package:vscode --publisher <publisher-id>` to override the identity for this package and produce `artifacts/markleaf-vscode-0.3.1-<publisher-id>.vsix`, without rewriting the source configuration. Default packaging still produces `artifacts/markleaf-vscode-0.3.1.vsix`; `--out` accepts an absolute output path or one relative to the extension directory. Settings and help use the installed package's actual ID. If an existing `@ext:` filter produces an empty list, clear it and reopen settings from the extension details page. Configuration keys remain `markleaf.*`; existing settings need no migration. The extension version comes from `version` in `apps/vscode/package.json`, independently of the repository package and native products.
+The current package is **0.3.2**. The default publisher is `markleaf`, with ID `markleaf.markleaf`. From the repository root, run `corepack pnpm package:vscode --publisher <publisher-id>` to override the identity for this package and produce `artifacts/markleaf-vscode-0.3.2-<publisher-id>.vsix`, without rewriting the source configuration. Default packaging still produces `artifacts/markleaf-vscode-0.3.2.vsix`; `--out` accepts an absolute output path or one relative to the extension directory. Settings and help use the installed package's actual ID. If an existing `@ext:` filter produces an empty list, clear it and reopen settings from the extension details page. Configuration keys remain `markleaf.*`; existing settings need no migration. The extension version comes from `version` in `apps/vscode/package.json`, independently of the repository package and native products.
 
 Export and shortcut dialogs keep their titles and actions visible while the content scrolls. Menus stay inside narrow windows; math and diagram overlays use the shared kernel's stacking and positioning.
 
@@ -172,7 +174,7 @@ corepack pnpm install:vscode
 corepack pnpm package:vscode
 ```
 
-The installer prepares the kernel, webview and extension host. Packaging builds them in that order and writes `artifacts/markleaf-vscode-0.3.1.vsix`. For a build without packaging use `corepack pnpm build:vscode`; run adapter tests separately with `corepack pnpm test:vscode`.
+The installer prepares the kernel, webview and extension host. Packaging builds them in that order and writes `artifacts/markleaf-vscode-0.3.2.vsix`. For a build without packaging use `corepack pnpm build:vscode`; run adapter tests separately with `corepack pnpm test:vscode`.
 
 Use an existing VS Code installation for development:
 
@@ -185,11 +187,10 @@ Rendering comes from the shared kernel; the extension keeps only protocol and ad
 | Path | Responsibility |
 | --- | --- |
 | `packages/editor-core/src/index.ts` | Shared rendering kernel entry (`@markleaf/editor-core`), used by all three hosts |
-| `packages/editor-core/dist/document-kernel.cjs` | Shared DOM-free document artifact loaded by the extension process |
 | `apps/vscode/webview/src/vscode.ts` | Extension frontend: extension protocol, settings, export, shortcut wiring |
 | `apps/vscode/src/extension.ts` | Extension process: VS Code document adapter (`TextDocument` / `WorkspaceEdit`) |
 | `packages/editor-web/src/main.ts` | Windows/macOS entry, paired with the `protocol.ts` native host protocol |
 
 Build output: extension frontend in `apps/vscode/dist/webview` (read by `webviewHtml()` through `.vite/manifest.json`), extension process in `apps/vscode/dist/extension.js`, and native frontend in `packages/editor-web/dist`.
 
-The repository builds the kernel once with `build:kernel`. Webviews load the unchanged JS/CSS from `dist/renderer/`; the extension process loads the DOM-free `document-kernel.cjs` (`@markleaf/editor-core/document`) and type contracts. `TextDocument` still owns document content and the save lifecycle. The DOM renderer never enters the Node process.
+Build and packaging checks cover the Webview entry point, lazy modules, styles, licenses and file hashes. The Webview uses the shared renderer. The extension uses VS Code document APIs. The standalone document kernel is excluded from the VSIX.

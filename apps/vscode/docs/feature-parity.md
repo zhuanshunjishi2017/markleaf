@@ -1,4 +1,4 @@
-# VS Code 功能对应说明（0.3.1）
+# VS Code 功能对应说明（0.3.2）
 
 本表按当前共享编辑器、macOS 菜单和 Windows 宿主已有职责核对。编辑功能复用共享内核，文件和窗口管理由 VS Code 提供；导出与打印在 VS Code 中使用已安装 Chrome/Edge，HTML 生成复用共享内核。表中的接入情况指源码链路和入口，实际平台交互仍需安装验收。
 
@@ -29,7 +29,7 @@
 
 菜单可用和选中状态由共享 `command-state.ts` 投影提供；产品只映射命令和收集参数。空选区的行内格式命令设置后续输入格式，修改现有内容需要先选择文字。
 
-默认 VSIX 的身份为 `markleaf.markleaf@0.3.1`，最低宿主版本为 VS Code 1.120。设置和帮助从 `ExtensionContext.extension.id` 获取当前安装包的发布者与名称。使用 `--publisher` 打包时，扩展 ID 随发布者变化，38 项设置统一使用 `markleaf.*` 配置键。
+默认 VSIX 的身份为 `markleaf.markleaf@0.3.2`，最低宿主版本为 VS Code 1.120。设置和帮助从 `ExtensionContext.extension.id` 获取当前安装包的发布者与名称。使用 `--publisher` 打包时，扩展 ID 随发布者变化，38 项设置统一使用 `markleaf.*` 配置键。
 
 ## 验证口径
 

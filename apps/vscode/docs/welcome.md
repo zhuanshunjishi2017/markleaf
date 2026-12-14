@@ -1,6 +1,6 @@
 # MarkLeaf for VS Code
 
-MarkLeaf 0.3.1 需要 VS Code 1.120 或更高版本。打开 Markdown 文件即可阅读和编辑，包括 `.markdown`、`.mdown` 和 `.mkd` 等常用扩展名。若已指定其他默认编辑器，可从 **Reopen Editor With…** 选择 MarkLeaf。
+MarkLeaf 0.3.2 需要 VS Code 1.120 或更高版本。打开 Markdown 文件即可阅读和编辑，包括 `.markdown`、`.mdown` 和 `.mkd` 等常用扩展名。若已指定其他默认编辑器，可从 **Reopen Editor With…** 选择 MarkLeaf。
 
 ## 打开文档与查看差异
 

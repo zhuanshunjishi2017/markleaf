@@ -12,6 +12,7 @@ on:
         type: string
 
 permissions:
+  actions: read
   contents: write
 
 jobs:
@@ -24,7 +25,7 @@ jobs:
           fetch-depth: 0
       - uses: pnpm/action-setup@v4
         with:
-          version: '11.9.0'
+          package_json_file: package.json
       - uses: actions/setup-node@v4
         with:
           node-version: '24.x'
@@ -104,7 +105,7 @@ jobs:
           fetch-depth: 0
       - uses: pnpm/action-setup@v4
         with:
-          version: '11.9.0'
+          package_json_file: package.json
       - uses: actions/setup-node@v4
         with:
           node-version: '24.x'
@@ -122,6 +123,7 @@ jobs:
         with:
           name: MarkLeaf-vscode
           path: artifacts/markleaf-vscode-*.vsix
+          if-no-files-found: error
 
   release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
@@ -149,40 +151,48 @@ jobs:
           printf 'version=%s\nbuild=%s\ncommit=%s\n' "$VERSION" "$build" "$(git rev-parse HEAD)" \
             > "release-assets/MarkLeaf-build-$build.txt"
           cat "release-assets/MarkLeaf-build-$build.txt"
-      - name: Wait for the Windows and Android release workflows
-        run: |
-          set -euo pipefail
-          sha=$(git rev-parse HEAD)
-          # Windows 与 Android 安装包由各自的发布工作流在同一次 tag push 中上传。必须先等它们
-          # 跑完，否则汇总时读到的会是上一轮构建的同名资产（校验和对应不到新安装包）。
-          # 等待有上限，超时按当前资产生成，避免发布卡死。
-          wait_for_workflow() {
-            local workflow="$1" deadline runs pending
-            deadline=$(( SECONDS + 300 ))
-            while [ "$SECONDS" -lt "$deadline" ]; do
-              runs=$(gh run list --workflow "$workflow" --commit "$sha" --limit 20 \
-                --json status --jq 'length' 2>/dev/null || echo 0)
-              if [ "${runs:-0}" -gt 0 ]; then
-                break
-              fi
-              sleep 10
-            done
-            deadline=$(( SECONDS + 1800 ))
-            while [ "$SECONDS" -lt "$deadline" ]; do
-              pending=$(gh run list --workflow "$workflow" --commit "$sha" --limit 20 \
-                --json status --jq '[.[] | select(.status != "completed")] | length' 2>/dev/null || echo 0)
-              if [ "${pending:-0}" -eq 0 ]; then
-                break
-              fi
-              sleep 20
-            done
-          }
-          wait_for_workflow release-windows.yml
-          wait_for_workflow release-android.yml
-      - name: Collect published assets and write checksums
+      - name: Collect Windows and Android releases and write checksums
         run: |
           set -euo pipefail
           build=$(git rev-list --count HEAD)
+          sha=$(git rev-parse HEAD)
+          # Only accept a successful tag run for this commit. A stale release
+          # may contain the same filenames from a previous build.
+          successful_run() {
+            local workflow="$1" runs run deadline=$(( SECONDS + 1800 ))
+            while [ "$SECONDS" -lt "$deadline" ]; do
+              runs=$(gh run list --workflow "$workflow" --commit "$sha" --event push --limit 50 \
+                --json databaseId,headBranch,headSha,status,conclusion) || return 1
+              run=$(jq -c --arg tag "$VERSION" --arg sha "$sha" \
+                '[.[] | select(.headSha == $sha and .headBranch == $tag)] | max_by(.databaseId)' <<<"$runs") || return 1
+              if [ "$(jq -r .status <<<"$run")" = completed ]; then
+                jq -e '.conclusion == "success"' <<<"$run" >/dev/null || { echo "$workflow failed" >&2; return 1; }
+                jq -er .databaseId <<<"$run"
+                return
+              fi
+              sleep 15
+            done
+            echo "Timed out waiting for $workflow" >&2
+            return 1
+          }
+          id=$(successful_run release-windows.yml)
+          for arch in x64 arm64; do
+            for sc in false true; do
+              gh run download "$id" --name "MarkLeaf-win-$arch-$sc" --dir windows-run
+            done
+            for suffix in .exe -with-runtime.exe -with-runtime.zip; do
+              name="MarkLeaf-$VERSION-win-$arch$suffix"
+              test -s "windows-run/$name"
+              gh release download "$VERSION" --pattern "$name" --output "release-assets/$name"
+              cmp "windows-run/$name" "release-assets/$name"
+            done
+          done
+          id=$(successful_run release-android.yml)
+          gh run download "$id" --name MarkLeaf-android --dir android-run
+          name="MarkLeaf-$VERSION-android.apk"
+          test -s "android-run/$name"
+          gh release download "$VERSION" --pattern "$name" --output "release-assets/$name"
+          cmp "android-run/$name" "release-assets/$name"
           # 清掉上一轮构建残留的标记文件，发布页只保留本次 build 的标记。
           markers=$(gh release view "$VERSION" --json assets 2>/dev/null \
             | jq -r '.assets[].name | select(test("^MarkLeaf-build-[0-9]+[.]txt$"))' 2>/dev/null || true)
@@ -191,18 +201,6 @@ jobs:
               gh release delete-asset "$VERSION" "$name" --yes
             fi
           done
-          # 汇总各端资产：Windows 与 Android 安装包取自当前 Release，
-          # macOS 包与 VS Code 扩展来自本工作流的构建产物。
-          download_matching() {
-            local pattern="$1" name
-            for name in $(gh release view "$VERSION" --json assets 2>/dev/null \
-                | jq -r --arg p "$pattern" '.assets[].name | select(test($p))' 2>/dev/null \
-                || true); do
-              gh release download "$VERSION" --pattern "$name" --output "release-assets/$name" --clobber
-            done
-          }
-          download_matching '^MarkLeaf-[0-9.]+-win-(x64|arm64)(-with-runtime)?[.](exe|zip)$'
-          download_matching '^MarkLeaf-[0-9.]+-android[.]apk$'
           cd release-assets
           rm -f SHA256SUMS.txt
           find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -print0 \
@@ -211,4 +209,9 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
-          files: release-assets/*
+          fail_on_unmatched_files: true
+          files: |
+            release-assets/MarkLeaf-*-macos-arm64.*
+            release-assets/markleaf-vscode-*.vsix
+            release-assets/MarkLeaf-build-*.txt
+            release-assets/SHA256SUMS.txt

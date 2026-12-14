@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createEditor, getMarkdown, setImageResourceResolver, updateEditorMarkdown } from '@markleaf/editor-core'
 import * as editorModule from '@markleaf/editor-core'
+import { largeDocument, monitorRendering } from '../src/vscode-loading'
 import { defaultSettings } from '../src/vscode-settings'
 import { isWebviewMessage, type ExtensionMessage, type WebviewMessage } from '../src/vscode-protocol'
 
@@ -21,6 +22,33 @@ afterEach(() => {
 })
 
 describe('shared editor in a VS Code text host', () => {
+  it('paints only a read-only prose preview with a localized loading status', () => {
+    const source = 'Plain text 文本 '.repeat(6000) + 'End'
+    expect(largeDocument(source)).toBe(true)
+    expect(largeDocument('Hello')).toBe(false)
+    const mount = document.createElement('main'), status = document.createElement('span')
+    status.id = 'sync-status'
+    document.body.append(mount, status)
+    const original = document.documentElement.lang
+    const view = monitorRendering(mount)
+    try {
+      for (const [lang, text] of [['en', 'Loading…'], ['zh-CN', '正在加载…'], ['zh-TW', '正在載入…'], ['ja', '読み込み中…']] as const) {
+        document.documentElement.lang = lang
+        view.loading(source)
+        expect(status.textContent).toBe(text)
+        expect(mount.textContent).toBe(source.slice(0, 4096))
+        expect(mount.querySelector('[contenteditable]')).toBeNull()
+        view.parsing()
+        expect(mount.childElementCount).toBe(0)
+      }
+      view.loading('# Title\n\n' + source)
+      expect(mount.childElementCount).toBe(0)
+    } finally {
+      document.documentElement.lang = original
+      view.dispose()
+    }
+  })
+
   it('lets the text host own history while retaining native editor history by default', () => {
     const visual = editor('hello')
     expect(visual.extensionManager.extensions.some(extension => extension.name === 'undoRedo')).toBe(false)
@@ -103,8 +131,12 @@ describe('shared editor in a VS Code text host', () => {
     })
     await import('../src/vscode')
     const receive = (message: ExtensionMessage) => window.dispatchEvent(new MessageEvent('message', { data: message }))
+    receive({ type: 'document', markdown: 'Large '.repeat(50000), version: 0, writable: true })
+    expect(create).not.toHaveBeenCalled()
     receive({ type: 'document', markdown: '# Title\n\nHello\n', version: 1, writable: true })
-    expect(messages).toEqual([{ type: 'ready', mac: /Mac/i.test(navigator.platform) }, { type: 'focus', target: null }])
+    await vi.waitFor(() => expect(create).toHaveBeenCalledOnce())
+    expect(create.mock.calls[0]?.[1]).toBe('# Title\n\nHello\n')
+    expect(messages).toEqual([{ type: 'ready', mac: /Mac/i.test(navigator.platform) }, { type: 'focus', target: null }, { type: 'editing', enabled: true }])
     const instance = visual!
     expect(initiallyEditable).toBe(true)
     expect(instance.isEditable).toBe(true)
@@ -200,6 +232,9 @@ describe('shared editor in a VS Code text host', () => {
     receive({ type: 'document', markdown: 'Source changed', version: 4, writable: true })
     expect(instance.isEditable).toBe(false)
     expect(instance.getText()).toContain('Local draft')
+    expect(messages.filter(m => m.type === 'preserveDraft')).toEqual([
+      { type: 'preserveDraft', markdown: expect.stringContaining('Local draft') },
+    ])
     document.querySelector<HTMLButtonElement>('#recover')!.click()
     expect(messages.at(-1)).toMatchObject({ type: 'recoverDraft', markdown: expect.stringContaining('Local draft') })
     receive({ type: 'recovered', document: { type: 'document', markdown: 'Source changed', version: 4, writable: true } })

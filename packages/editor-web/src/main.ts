@@ -97,6 +97,7 @@ const isMacHost = window.chrome?.webview?.hostPlatform === 'macOS'
 const isAndroidHost = window.chrome?.webview?.hostPlatform === 'Android'
 const usesNativeFormatMenu = ['macOS', 'Windows'].includes(window.chrome?.webview?.hostPlatform ?? '')
 document.documentElement.classList.toggle('markleaf-host-macos', isMacHost)
+document.documentElement.classList.toggle('markleaf-host-linux', window.chrome?.webview?.hostPlatform === 'Linux')
 document.documentElement.classList.toggle('markleaf-host-android', window.chrome?.webview?.hostPlatform === 'Android')
 // 部分 Android Chromium WebView 的 vh 视口单位解析为 0（innerHeight 正常），
 // 导致 100vh 布局与浮层 max-height 全部塌陷。用真实像素覆盖 --ml-vh
@@ -173,6 +174,7 @@ let tableColumnResizePreferred = true
 const editorCreationOptions = {
   allowTableColumnResize: true,
   spellCheck: !isAndroidHost,
+  suppressTouchFocus: isAndroidHost,
   themedVisualSelection: themedVisualSelectionEnabled,
   handlePaste: handleVisualEditorPaste,
   sourceContextMenu: ({ clientX, clientY }: { clientX: number; clientY: number }) => {

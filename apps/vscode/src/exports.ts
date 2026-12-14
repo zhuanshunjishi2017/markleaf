@@ -11,10 +11,11 @@ import type { ExtensionMessage, WebviewMessage } from '../webview/src/vscode-pro
 type Rendered = Extract<WebviewMessage, { type: 'exportRendered' }>
 type Pending = { requestId: number; resolve(result: ExportHtmlResult): void; reject(error: unknown): void }
 
-export function exportPaths(target: vscode.Uri, count: number): vscode.Uri[] {
+export function exportPaths(target: vscode.Uri, count: number, format: ExportFormat = 'png'): vscode.Uri[] {
   if (count === 1) return [target]
-  const extension = extname(target.path)
-  const stem = target.path.slice(0, -extension.length)
+  const suffix = extname(target.path)
+  const extension = suffix || '.' + format
+  const stem = suffix ? target.path.slice(0, -suffix.length) : target.path
   return Array.from({ length: count }, (_, index) => target.with({ path: `${stem}-${String(index + 1).padStart(2, '0')}${extension}` }))
 }
 
@@ -55,7 +56,11 @@ export class DocumentExports implements vscode.Disposable {
         clearTimeout(timer)
         signal.removeEventListener('abort', abort)
         if (this.pending?.requestId === requestId) this.pending = undefined
-        if (result) resolve(result); else reject(error)
+        if (result) resolve(result)
+        else {
+          this.post({ type: 'stopExport', requestId })
+          reject(error)
+        }
       }
       this.pending = { requestId, resolve: result => finish(result), reject: error => finish(undefined, error) }
       signal.addEventListener('abort', abort, { once: true })
@@ -119,7 +124,7 @@ export class DocumentExports implements vscode.Disposable {
           signal.throwIfAborted()
           let paths: vscode.Uri[] = []
           const prepareFiles = async (count: number): Promise<void> => {
-            paths = exportPaths(target!, count)
+            paths = exportPaths(target!, count, options.format)
             // Save As confirmed only the selected path, not derived split names.
             if (count > 1) {
               const existing: string[] = []

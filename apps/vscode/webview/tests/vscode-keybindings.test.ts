@@ -16,6 +16,7 @@ vi.mock('vscode', async () => {
   const subscribe = () => ({ dispose() {} })
   return {
     ...base,
+    RelativePattern: class {},
     ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
     ViewColumn: { Beside: -2 },
     commands: {
@@ -27,6 +28,7 @@ vi.mock('vscode', async () => {
     },
     workspace: {
       ...base.workspace,
+      createFileSystemWatcher: () => ({ onDidCreate: subscribe, onDidChange: subscribe, onDidDelete: subscribe, dispose() {} }),
       onDidChangeTextDocument: subscribe,
       onWillSaveTextDocument: subscribe,
       onDidChangeConfiguration: subscribe,
@@ -35,6 +37,7 @@ vi.mock('vscode', async () => {
     },
     window: {
       ...base.window,
+      onDidChangeWindowState: subscribe,
       get activeTextEditor() { return host.textEditor },
       registerCustomEditorProvider: (_id: string, provider: vscode.CustomTextEditorProvider) => {
         host.provider = provider
@@ -96,7 +99,8 @@ describe('VS Code shortcut command and focus boundary', () => {
       onDidChangeViewState: (callback: () => void) => { changed = callback; return subscribe() },
       onDidDispose: (callback: () => void) => { disposed = callback; return subscribe() },
       webview: {
-        options: {}, html: '',
+        options: {} as vscode.WebviewOptions, html: '',
+        asWebviewUri: (uri: vscode.Uri) => uri,
         onDidReceiveMessage: (callback: typeof receive) => { receive = callback; return subscribe() },
         postMessage: async (message: ExtensionMessage) => { messages.push(message); return true },
       },
@@ -136,6 +140,20 @@ describe('VS Code shortcut command and focus boundary', () => {
     receive({ type: 'flushed', requestId: unsynced.requestId, success: false })
     await blocked
     expect(host.execute).not.toHaveBeenCalled()
+
+    vi.useFakeTimers()
+    try {
+      receive({ type: 'editing', enabled: true })
+      receive({ type: 'resolveImages', paths: ['../pictures/external.png'] })
+      const images = messages.at(-1)!
+      if (images.type !== 'flush') throw new Error('Expected a flush before recreating the webview')
+      await vi.advanceTimersByTimeAsync(1200)
+      expect(panel.webview.options.localResourceRoots?.some(root => root.path === '/pictures')).toBe(false)
+      receive({ type: 'flushed', requestId: images.requestId, success: true })
+      await Promise.resolve()
+      expect(panel.webview.options.localResourceRoots?.some(root => root.path === '/pictures')).toBe(true)
+      expect(messages.at(-1)?.type).toBe('images')
+    } finally { vi.useRealTimers() }
 
     panel.active = false
     changed()

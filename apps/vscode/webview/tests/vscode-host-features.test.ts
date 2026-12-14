@@ -3,7 +3,7 @@ import type * as vscode from 'vscode'
 import { Uri, files, window, workspace } from './vscode-mock'
 import { applicable, pickFormat } from '../../src/formatting'
 import { imageReference, importImages, pickImages, saveImageAs } from '../../src/images'
-import { resolveDocumentLink } from '../../src/resources'
+import { localResourceRoots, resolveDocumentLink } from '../../src/resources'
 import { defaultSettings } from '../src/vscode-settings'
 import { isWebviewMessage } from '../src/vscode-protocol'
 import { resolveEditorActions } from '@markleaf/editor-core/command-state'
@@ -83,18 +83,27 @@ describe('VS Code host inputs and image filesystem boundary', () => {
 
   it('handles file-picker cancellation, original file references and image save-as', async () => {
     window.showOpenDialog.mockResolvedValueOnce(undefined)
-    expect(await pickImages(doc(), defaultSettings, vi.fn())).toBeUndefined()
+    expect(await pickImages(doc(), defaultSettings)).toBeUndefined()
     expect(workspace.fs.writeFile).not.toHaveBeenCalled()
     const source = Uri.file('/pictures/my image.png')
     files.set(source.toString(), new Uint8Array([1, 2, 3]))
     window.showOpenDialog.mockResolvedValueOnce([source])
-    const grant = vi.fn()
-    expect(await pickImages(doc(), { ...defaultSettings, fileImageHandling: 'reference' }, grant)).toEqual(['../pictures/my%20image.png'])
-    expect(grant).toHaveBeenCalledTimes(1)
+    expect(await pickImages(doc(), { ...defaultSettings, fileImageHandling: 'reference' })).toEqual(['../pictures/my%20image.png'])
+    expect(workspace.fs.writeFile).not.toHaveBeenCalled()
     const target = Uri.file('/project/copy.png')
     window.showSaveDialog.mockResolvedValueOnce(target)
     await saveImageAs(doc(), '../pictures/my%20image.png')
     expect(files.get(target.toString())).toEqual(new Uint8Array([1, 2, 3]))
+  })
+
+  it('covers sibling and nested images before mount without duplicating roots or mixing remote authorities', () => {
+    const document = doc('vscode-remote://remote/project/notes/file.md')
+    const project = Uri.parse('vscode-remote://remote/project')
+    workspace.workspaceFolders = [{ uri: project }]
+    document.getText = () => '![nested](sub/img.png)\n![outside](../../pictures/img.png)\n![same](../../pictures/img.png)'
+    const assets = Uri.file('/project') as unknown as vscode.Uri
+    expect(localResourceRoots(document, assets).map(root => [root.authority, root.path]))
+      .toEqual([['', '/project'], ['remote', '/project'], ['remote', '/pictures']])
   })
 
   it('validates imported image messages before passing bytes to filesystem operations', () => {

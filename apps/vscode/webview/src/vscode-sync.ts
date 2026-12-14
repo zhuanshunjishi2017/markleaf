@@ -3,6 +3,36 @@ import type { DocumentSnapshot, SourceChanges, WebviewMessage } from './vscode-p
 import { preserveDocumentLineEndings } from '@markleaf/editor-core'
 import { documentReplacement } from './vscode-text-edit'
 
+function applyChanges(markdown: string, message: SourceChanges): string | undefined {
+  for (const changes of message.batches) {
+    // VS Code offsets in each group refer to the same pre-change text.
+    const pieces: string[] = []
+    let cursor = 0
+    for (let index = changes.length - 1; index >= 0; index--) {
+      const { start, end, text } = changes[index]!
+      if (!Number.isInteger(start) || !Number.isInteger(end) || start < cursor || end < start || end > markdown.length) {
+        return undefined
+      }
+      pieces.push(markdown.slice(cursor, start), text)
+      cursor = end
+    }
+    pieces.push(markdown.slice(cursor))
+    markdown = pieces.join('')
+  }
+  return markdown
+}
+
+// Before the first paint no local transaction is possible. Fold contiguous
+// snapshots and patches, leaving commands and version gaps in queue order.
+export function initialSnapshot(base: DocumentSnapshot, next: SourceChanges | DocumentSnapshot): DocumentSnapshot | undefined {
+  if (next.version < base.version) return base
+  if (next.type === 'document') return next
+  if (next.baseVersion !== base.version) return
+  const markdown = applyChanges(base.markdown, next)
+  if (markdown === undefined) return
+  return { type: 'document', version: next.version, writable: next.writable, encoding: next.encoding, eol: next.eol, markdown }
+}
+
 /** One edit in flight, with the latest local snapshot queued behind it.
  * Acknowledgements never parse or replace the visible editor document. */
 export class TextDocumentSync {
@@ -31,6 +61,10 @@ export class TextDocumentSync {
 
   get markdown(): string { return this.visible }
 
+  permissionChanged(writable: boolean): void {
+    if (this.deferredDocument) this.deferredDocument.writable = writable
+  }
+
   receiveChanges(message: SourceChanges): void {
     const base = this.deferredDocument
     if (message.version <= (base?.version ?? this.version)) return
@@ -38,16 +72,18 @@ export class TextDocumentSync {
       this.callbacks.post({ type: 'requestDocument' })
       return
     }
-    let markdown = base?.markdown ?? this.source
-    for (const changes of message.batches) {
-      // VS Code offsets in each group refer to the same pre-change text.
-      for (const { start, end, text } of changes) markdown = markdown.slice(0, start) + text + markdown.slice(end)
+    const markdown = applyChanges(base?.markdown ?? this.source, message)
+    if (markdown === undefined) {
+      this.callbacks.post({ type: 'requestDocument' })
+      return
     }
     this.receiveDocument({ ...message, type: 'document', markdown })
   }
 
   receiveDocument(document: DocumentSnapshot): void {
     if (document.version < (this.deferredDocument?.version ?? this.version)) return
+    // A repeated, already acknowledged host snapshot is not a concurrent edit.
+    if ((this.pending || this.conflict) && document.version === this.version && document.markdown === this.source) return
     if (this.composing) {
       this.deferredDocument = document
       return

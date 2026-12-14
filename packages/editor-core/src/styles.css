@@ -320,11 +320,7 @@ body.markleaf-theme-dark {
   font-size: 1em;
 }
 
-.markleaf-math-block {
-  margin: 1em 0;
-  text-align: center;
-  overflow: hidden;
-}
+
 
 /* 公式是不可编辑的原子节点。KaTeX 把内容拆成大量字形级 span，WebKit 的
    异步选区一旦触及（例如点击公式把上文锚点延伸到公式）就会逐字形绘制
@@ -756,10 +752,34 @@ body.markleaf-theme-dark {
 }
 
 /* 数学公式（KaTeX 渲染） */
+.markleaf-cjk-autospace #editor .markleaf-long-prose { text-autospace: normal; }
+.markleaf-visual-break { display: block; height: 0; pointer-events: none; }
 .markleaf-math-block {
+  position: relative;
   margin: 1em 0;
   text-align: center;
-  overflow: hidden;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+}
+.markleaf-math-block .katex-display { width: max-content; min-width: 100%; }
+.markleaf-math[data-render-state="error"] { text-decoration: underline dotted; cursor: help; }
+.markleaf-document .markleaf-table-wrapper :is(td, th) { min-width: 5em; }
+.markleaf-document .markleaf-mermaid > .markleaf-mermaid-view {
+  min-width: 0;
+  overflow-x: auto;
+  justify-content: safe center;
+}
+.markleaf-document .markleaf-mermaid-view > svg {
+  flex: none;
+  min-width: var(--ml-diagram-min, 0px);
+  cursor: zoom-in;
+}
+.markleaf-document .markleaf-mermaid-view[data-expanded] { justify-content: flex-start; }
+.markleaf-document .markleaf-mermaid-view[data-expanded] svg {
+  flex: none;
+  max-width: none !important;
+  width: var(--ml-diagram-width);
+  cursor: zoom-out;
 }
 
 /* 默认滚动条宽度，颜色由各主题 colors-*.css 的 ::-webkit-scrollbar-thumb 控制。 */

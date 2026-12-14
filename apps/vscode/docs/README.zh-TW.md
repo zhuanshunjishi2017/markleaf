@@ -4,7 +4,7 @@
 
 在 VS Code 中閱讀和視覺化編輯 Markdown，重用 MarkLeaf 的 Tiptap/ProseMirror 編輯核心、KaTeX、Mermaid 和排版樣式。擴充功能由 TypeScript 編寫，使用 VS Code 提供的 API 與 Webview，沒有獨立 Electron 相依套件或桌面殼層。
 
-**0.3.1 需要 VS Code 1.120 或更新版本。** 頂端依格式、編輯、檢視和匯出分組，底部可切換原始碼、編碼、行尾字元與縮放。長文件中的一般段落依變更範圍同步，公式優先繪製可見區域附近的內容，本機圖片參照會合併處理。擴充功能提供 38 項設定和 70 項可設定快速鍵的格式操作。
+**0.3.2 需要 VS Code 1.120 或更新版本。** 頂端依格式、編輯、檢視和匯出分組，底部可切換原始碼、編碼、行尾字元與縮放。長文件中的一般段落依變更範圍同步，公式優先繪製可見區域附近的內容，本機圖片參照會合併處理。擴充功能提供 38 項設定和 70 項可設定快速鍵的格式操作。
 
 透過工具列「檢視 → 大綱」開啟文件側欄。大綱對齊 Windows 桌面版的標題階層，提供搜尋、展開／摺疊、定位目前標題、鍵盤導覽與可見項目跟隨。側欄及分隔線填滿可用高度，目錄清單獨立捲動，長標題可懸停查看全文。保留既有的 markleaf.showOutline 設定。
 
@@ -27,20 +27,20 @@
 
 PDF、圖片、預覽與列印使用已安裝的 **Chrome/Edge**，不附帶或下載瀏覽器。自動尋找失敗時可選擇執行檔，或設定 **MarkLeaf: Export Browser Path**（`markleaf.exportBrowserPath`，機器層級）。macOS 範例：`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`。不連接既有瀏覽器工作階段，每次使用暫存設定檔，完成或取消後釋放。
 
-匯出先等待編輯同步，再取得 VS Code `TextDocument` 的本次快照，不儲存或修改 Markdown。未同步衝突、圖片讀取或公式／圖表解析失敗會停止並保留原始錯誤。依文件 URI 讀取本機、工作區及 HTTP/HTTPS 圖片並內嵌，單張限 16 MiB；網路圖片須可存取。正文字型使用本機字型，僅內嵌 KaTeX 字型。可取消長工作，已寫出的分片會在結果中列出。
+匯出先等待編輯同步，再取得 VS Code `TextDocument` 的本次快照，不儲存或修改 Markdown。未同步衝突、圖片讀取或公式／圖表解析失敗會停止並保留原始錯誤。依文件 URI 讀取本機、工作區及 HTTP/HTTPS 圖片並內嵌，單張限 16 MiB；網路圖片須可存取。正文字型使用本機字型，僅內嵌 KaTeX 字型。可取消長工作，已寫出的分片會在結果中列出。 嵌入圖片按出現次數計算，編碼後的總大小上限為 64 MiB。
 
 遠端擴充宿主可透過其檔案系統和已安裝瀏覽器匯出檔案。互動預覽與列印限定本機桌面 VS Code；SSH/WSL 請先匯出再於本機開啟。Windows/Linux/遠端及實際印表機仍需在對應環境驗收。
 
 
 ## 安裝和開啟
 
-在本機建置得到 `artifacts/markleaf-vscode-0.3.1.vsix` 後，於 VS Code 擴充功能選單選擇 **Install from VSIX…**，或從儲存庫根目錄執行：
+在本機建置得到 `artifacts/markleaf-vscode-0.3.2.vsix` 後，於 VS Code 擴充功能選單選擇 **Install from VSIX…**，或從儲存庫根目錄執行：
 
 ```bash
-code --install-extension artifacts/markleaf-vscode-0.3.1.vsix
+code --install-extension artifacts/markleaf-vscode-0.3.2.vsix
 ```
 
-0.3.1 需要 VS Code 1.120 或更新版本。Markdown 與常見別名（如 `.mdown`、`.mkd`）預設使用視覺化編輯器。檔案總管中的 **MarkLeaf: 開啟文件** 也能以原生文字編輯器開啟 JSON、原始碼、記錄檔和沒有副檔名的文字，保留原文、編碼與換行。已開啟的 Markdown 原始碼可透過 **Reopen Editor With… → MarkLeaf** 或 **Ctrl/Cmd+Shift+V** 切換。
+0.3.2 需要 VS Code 1.120 或更新版本。Markdown 與常見別名（如 `.mdown`、`.mkd`）預設使用視覺化編輯器。檔案總管中的 **MarkLeaf: 開啟文件** 也能以原生文字編輯器開啟 JSON、原始碼、記錄檔和沒有副檔名的文字，保留原文、編碼與換行。已開啟的 Markdown 原始碼可透過 **Reopen Editor With… → MarkLeaf** 或 **Ctrl/Cmd+Shift+V** 切換。
 
 升級 VSIX 後請先儲存文件，再執行 **Developer: Reload Window**，讓目前視窗重新載入擴充功能及其設定宣告。如果設定頁仍只有舊選項，或提示「沒有註冊設定 markleaf.shortcuts」，也請重新載入整個視窗後再錄入鍵位；僅重新啟動擴充功能宿主可能留下舊的設定註冊狀態。
 
@@ -125,9 +125,11 @@ MarkLeaf 選單僅顯示 `markleaf.shortcuts` 的有效設定。VS Code 公開�
 
 VS Code 的 `TextDocument` 是文件的唯一事實來源，負責儲存、未儲存標記和編輯歷程。「源码 / 并排」（原始碼／並排）開啟原生 Markdown 編輯器，共用同一份文件。連續輸入依同步批次復原，輸入法組字在確認後同步；底部「已同步到 VS Code」表示編輯已進入文字緩衝區，是否寫入磁碟以 VS Code 未儲存標記為準。
 
-Webview 一次只送出一項編輯，收到版本確認後再送出期間累積的新內容，自身編輯確認不會重建編輯器。如果其他檢視同時修改檔案，過期編輯不會覆寫新版本，未同步內容保留在 MarkLeaf，並提供「将未同步内容打开为草稿」（將未同步內容開啟為草稿）。VS Code 開啟草稿後，MarkLeaf 重新載入檔案目前內容；請在原始碼中合併草稿。
+每個檢視會依序送出變更。版本衝突時，MarkLeaf 會在旁邊開啟未命名草稿，保留本機內容。選取「開啟未同步草稿」返回草稿並重新整理原檢視，手動合併後儲存。
 
-每個檔案允許一個 MarkLeaf 視覺化檢視，可與原生原始碼並排。隱藏檢視保留內容以保護未完成輸入。日常儲存會等待文件同步；VS Code 結束時可能略過儲存參與者，因此關閉視窗前應確認同步完成，衝突內容應先開啟為草稿。
+同一檔案可以分割為多個檢視，也可以與原始碼並排。各檢視共用儲存協調器。關閉視窗前請確認同步完成並儲存草稿，VS Code 結束時可能略過儲存參與者。
+
+超長純文字可先顯示唯讀開頭，圖片、公式與圖表稍後載入。寬表格與公式可在區塊內捲動，按住 Alt 按一下圖表可放大。
 
 若在輸入法組字期間儲存，VS Code 可能先寫入已確認的文字。保持文件開啟，組字確認並同步後，擴充功能會自動補存一次。
 
@@ -135,7 +137,7 @@ Webview 一次只送出一項編輯，收到版本確認後再送出期間累積
 
 透過「檢視」的排版與設定入口選擇常用選項，再選擇「全部 MarkLeaf 设置…」；也可在擴充功能詳細資料的齒輪選單選擇 **擴充功能設定 / Extension Settings**，或直接搜尋設定鍵（如 `markleaf.fontSize`）。設定與說明入口從 VS Code 取得目前的擴充功能 ID，Windows、macOS、Linux 使用相同邏輯。設定遵循既有的使用者、工作區或工作區資料夾範圍。
 
-目前套件版本為 **0.3.1**，預設發行者為 `markleaf`，ID 為 `markleaf.markleaf`。在儲存庫根目錄執行 `corepack pnpm package:vscode --publisher <發行者ID>`，可覆寫本次套件的身分，產生 `artifacts/markleaf-vscode-0.3.1-<發行者ID>.vsix`，不會改寫來源設定。預設打包仍產生 `artifacts/markleaf-vscode-0.3.1.vsix`，也可用 `--out` 指定絕對路徑或相對於擴充功能目錄的輸出路徑。設定與說明依目前安裝套件的實際 ID 開啟；如果既有 `@ext:` 篩選導致清單為空，請清除篩選後從擴充功能詳細資料重新開啟設定。`markleaf.*` 設定鍵保持不變，不必遷移既有設定。擴充功能版本來自 `apps/vscode/package.json` 的 `version`，與儲存庫套件及原生產品版本分開管理。
+目前套件版本為 **0.3.2**，預設發行者為 `markleaf`，ID 為 `markleaf.markleaf`。在儲存庫根目錄執行 `corepack pnpm package:vscode --publisher <發行者ID>`，可覆寫本次套件的身分，產生 `artifacts/markleaf-vscode-0.3.2-<發行者ID>.vsix`，不會改寫來源設定。預設打包仍產生 `artifacts/markleaf-vscode-0.3.2.vsix`，也可用 `--out` 指定絕對路徑或相對於擴充功能目錄的輸出路徑。設定與說明依目前安裝套件的實際 ID 開啟；如果既有 `@ext:` 篩選導致清單為空，請清除篩選後從擴充功能詳細資料重新開啟設定。`markleaf.*` 設定鍵保持不變，不必遷移既有設定。擴充功能版本來自 `apps/vscode/package.json` 的 `version`，與儲存庫套件及原生產品版本分開管理。
 
 匯出與快速鍵視窗固定標題及操作區，中間內容獨立捲動；窄視窗選單限制在可見區域內，公式與圖表浮層沿用共用核心的層級及定位。
 
@@ -172,7 +174,7 @@ corepack pnpm install:vscode
 corepack pnpm package:vscode
 ```
 
-安裝入口依序準備核心、Webview 與擴充宿主。打包入口依序建置並產生 `artifacts/markleaf-vscode-0.3.1.vsix`。僅建置使用 `corepack pnpm build:vscode`；適配層測試單獨使用 `corepack pnpm test:vscode`。
+安裝入口依序準備核心、Webview 與擴充宿主。打包入口依序建置並產生 `artifacts/markleaf-vscode-0.3.2.vsix`。僅建置使用 `corepack pnpm build:vscode`；適配層測試單獨使用 `corepack pnpm test:vscode`。
 
 開發時可使用既有 VS Code，無需額外桌面執行環境：
 
@@ -185,11 +187,10 @@ code --new-window --extensionDevelopmentPath="$PWD/apps/vscode" path/to/document
 | 路徑 | 職責 |
 | --- | --- |
 | `packages/editor-core/src/index.ts` | 共享渲染核心入口（`@markleaf/editor-core`），三端共用 |
-| `packages/editor-core/dist/document-kernel.cjs` | 由擴充行程載入的共享無 DOM 文件產物 |
 | `apps/vscode/webview/src/vscode.ts` | 擴充前端入口：擴充協定、設定、匯出、快捷鍵裝配 |
 | `apps/vscode/src/extension.ts` | 擴充行程：VS Code 文件適配層（`TextDocument` / `WorkspaceEdit`） |
 | `packages/editor-web/src/main.ts` | Windows/macOS 入口，搭配 `protocol.ts` 原生宿主協定 |
 
 建置輸出：擴充前端 `apps/vscode/dist/webview`（由 `webviewHtml()` 經 `.vite/manifest.json` 讀取）、擴充行程 `apps/vscode/dist/extension.js`、原生前端 `packages/editor-web/dist`。
 
-核心由儲存庫的 `build:kernel` 統一編譯。Webview 原樣載入 `dist/renderer/` 的 JS/CSS；擴充行程載入無 DOM 的 `document-kernel.cjs`（`@markleaf/editor-core/document`）與型別契約。`TextDocument` 繼續管理實際文件及儲存生命週期，DOM 渲染入口不進入 Node 行程。
+建置和封裝時會驗證 Webview 入口、動態模組、樣式、授權檔及檔案摘要。Webview 使用共用渲染產物。擴充行程使用 VS Code 文件介面，VSIX 不包含獨立文件核心。

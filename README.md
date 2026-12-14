@@ -79,13 +79,13 @@ Windows 原生版支持 PDF、HTML、PNG/JPG 长图和打印；macOS 原生版�
 
 三个宿主共享编辑内核与排版样式。VS Code 扩展使用已有 VS Code 运行环境，不引入独立 Electron 依赖或桌面壳。支持阅读与可视化编辑、格式刷、表格、脚注、公式与 Mermaid、图片粘贴和拖放、查找替换、大纲及排版偏好。保存、撤销重做、标签页和原生源码由 VS Code 管理，支持源码切换及并排。
 
-VS Code 扩展 0.3.1 提供 38 项设置和 70 项可配置格式操作；公式与图表使用内核统一的选中、再次点击展开和视口内浮层定位行为。快捷键配置仅作用于 VS Code 中的 MarkLeaf，不改变原生应用的键位。项目与扩展说明均提供简体中文、英文、日文和繁体中文；扩展界面尚未全部本地化，具体入口与范围见 [扩展说明](./apps/vscode/README.md) 和 [功能对应说明](./apps/vscode/docs/feature-parity.md)。
+VS Code 扩展 0.3.2 提供 38 项设置和 70 项可配置格式操作；公式与图表使用内核统一的选中、再次点击展开和视口内浮层定位行为。快捷键配置仅作用于 VS Code 中的 MarkLeaf，不改变原生应用的键位。项目与扩展说明均提供简体中文、英文、日文和繁体中文；扩展界面尚未全部本地化，具体入口与范围见 [扩展说明](./apps/vscode/README.md) 和 [功能对应说明](./apps/vscode/docs/feature-parity.md)。
 
 三个产品的文档交互由共享内核定义：“复制 HTML”得到源码文本；可视编辑中的普通文本粘贴和“粘贴纯文本”均解析 Markdown，源码编辑保留字面文本。粘贴提示区分成功、格式转换、纯文本降级及失败，并保留降级原因。
 
 正文渲染同样默认使用 `minimal`（网页·极简），保留字体层级、留白和表格细节；已保存的用户或工作区排版选择优先。
 
-VS Code 扩展 **0.3.1** 需要 **VS Code 1.120 或更高版本**。Markdown 和常用别名默认进入可视编辑器，Git 比较使用原生文本 diff。“MarkLeaf: 打开文档”可用原生文本编辑器阅读 JSON、日志、源码及无扩展名文本。
+VS Code 扩展 **0.3.2** 需要 **VS Code 1.120 或更高版本**。Markdown 和常用别名默认进入可视编辑器，Git 比较使用原生文本 diff。“MarkLeaf: 打开文档”可用原生文本编辑器阅读 JSON、日志、源码及无扩展名文本。
 
 ## 项目结构
 
@@ -133,7 +133,7 @@ VS Code：apps/vscode/webview/src/vscode.ts，使用 VS Code 原生 Markdown 源
 
 内核现在统一提供命令状态、公式／图表点击与源码框操作、右键选区、大纲与文内链接、格式刷、打字机滚动、排版依赖、图片展示及 HTML 导出。产品菜单消费内核投影的 `enabled` / `checked`，系统对话框、剪贴板、文件 API 和原生外观由适配层接入。空选区的行内格式命令只设置后续输入格式，已有整段文字保持原样。
 
-共享渲染内核通过 `build:editor-web` 或 `build:products` 编译，供 macOS、Windows 和 VS Code Webview 加载；无 DOM 的 `document-kernel.cjs` 仅由 VS Code Node.js 加载。macOS 与 Windows 继续使用各自原生的编码、文件读写和恢复实现。`build:products` 会在构建 VS Code 时额外生成文档内核。
+`build:products` 构建共享渲染内核，供 VS Code 与原生 Webview 复用。独立的 `document-kernel.cjs` 用于文档规则验证。VSIX 由 VS Code 的 `TextDocument` 管理编码、撤销和保存。macOS 与 Windows 保留原生文件读写和恢复实现。
 
 职责与本轮收敛范围见 [内核边界说明](./docs/kernel-boundaries.md)。
 
@@ -148,7 +148,7 @@ corepack pnpm install:vscode
 corepack pnpm package:vscode
 ```
 
-产物为 `artifacts/markleaf-vscode-0.3.1.vsix`。
+产物为 `artifacts/markleaf-vscode-0.3.2.vsix`。
 
 扩展版本由 `apps/vscode/package.json` 的 `version` 管理，与原生产品版本独立。默认发布者为 `markleaf`，扩展 ID 为 `markleaf.markleaf`；在仓库根目录执行 `corepack pnpm package:vscode --publisher <发布者ID>` 可覆盖本次打包身份，且不改写源码配置。使用 MarkLeaf 的“全部设置”或扩展详情中的 **扩展设置 / Extension Settings** 打开设置页；运行时按当前安装包 ID 定位，避免沿用旧本地包的搜索筛选。`markleaf.*` 配置键保持不变。
 

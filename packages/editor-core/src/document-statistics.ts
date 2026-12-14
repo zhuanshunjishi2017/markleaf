@@ -64,17 +64,28 @@ export function documentStatistics(doc: Node) {
 
 // Full top-level nodes reuse their immutable counts. Only the two clipped ends
 // of a selection need text extraction. Separators match textBetween's block join.
+const lastRanges = new WeakMap<Node, { from: number; to: number; result: { line: number; column: number; characters: number } }>()
 export function rangeStatistics(doc: Node, from: number, to: number) {
+  const cached = lastRanges.get(doc)
+  if (cached?.from === from && cached.to === to) return cached.result
   let line = 1, column = 1, characters = 0, hasText = false
   if (from < to) doc.forEach((node, offset) => {
     if (node.type.name === 'frontMatter') return
     const start = Math.max(0, from - offset - 1), end = Math.min(node.content.size, to - offset - 1)
-    if (start >= end) return
+    if (start >= end) {
+      if (to === offset + 1 && from === 0 && node.isTextblock) {
+        if (hasText) line++
+        column = 1
+      }
+      return
+    }
     const block = start === 0 && end === node.content.size ? counts(node) : textCounts(node.textBetween(start, end, '\n', '\n'))
     line += block.breaks + Number(hasText)
     column = block.lastLineLength + 1
     characters += block.nonWhitespace
     hasText = true
   })
-  return { line, column, characters }
+  const result = { line, column, characters }
+  lastRanges.set(doc, { from, to, result })
+  return result
 }

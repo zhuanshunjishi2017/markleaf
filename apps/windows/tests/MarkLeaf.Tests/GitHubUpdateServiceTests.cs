@@ -7,6 +7,24 @@ namespace MarkLeaf.Tests;
 public sealed class GitHubUpdateServiceTests
 {
     [TestMethod]
+    [DataRow("MarkLeaf.self-contained")]
+    [DataRow("hostfxr.dll")]
+    public void RuntimeDetectionMatchesInstaller(string marker)
+    {
+        var directory = System.IO.Directory.CreateTempSubdirectory();
+        try
+        {
+            Assert.IsFalse(GitHubUpdateService.HasBundledRuntime(directory.FullName));
+            System.IO.File.WriteAllText(System.IO.Path.Combine(directory.FullName, marker), "1");
+            Assert.IsTrue(GitHubUpdateService.HasBundledRuntime(directory.FullName));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [TestMethod]
     [DataRow("1.7.8")]
     [DataRow("1.7.8.5")]
     public void ReleaseDisplayAndSkipKeyPreserveTheRevision(string tag)

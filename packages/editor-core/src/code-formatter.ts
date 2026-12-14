@@ -96,31 +96,18 @@ export function normalizeInlineCodeWhitespace(code: string): string {
   return code.trim().replace(/[ \t]{2,}/g, ' ')
 }
 
-async function loadPrettier(): Promise<{
-  format: typeof import('prettier/standalone')['format']
-  plugins: PrettierPlugin[]
-}> {
-  const [{ format }, babel, estree, typescript, postcss, html, yaml, markdown] = await Promise.all([
-    import('prettier/standalone'),
-    import('prettier/plugins/babel'),
-    import('prettier/plugins/estree'),
-    import('prettier/plugins/typescript'),
-    import('prettier/plugins/postcss'),
-    import('prettier/plugins/html'),
-    import('prettier/plugins/yaml'),
-    import('prettier/plugins/markdown'),
-  ])
-  return {
-    format,
-    plugins: [babel, estree.default, typescript, postcss, html, yaml, markdown] as unknown as PrettierPlugin[],
-  }
-}
-
-let prettierLoader: Promise<Awaited<ReturnType<typeof loadPrettier>>> | null = null
-
-function loadFormatter(): Promise<Awaited<ReturnType<typeof loadPrettier>>> {
-  prettierLoader ??= loadPrettier()
-  return prettierLoader
+async function loadFormatter(parser: keyof typeof supportedParsers) {
+  // Embedded languages in HTML, Vue and Markdown need the other parsers.
+  const embedded = ['html', 'vue', 'markdown'].includes(parser)
+  const plugins: Promise<unknown>[] = []
+  if (embedded || ['babel', 'json', 'json5'].includes(parser)) plugins.push(import('prettier/plugins/babel'))
+  if (embedded || parser === 'typescript') plugins.push(import('prettier/plugins/typescript'))
+  if (embedded || ['babel', 'json', 'json5', 'typescript'].includes(parser)) plugins.push(import('prettier/plugins/estree').then(m => m.default))
+  if (embedded || ['css', 'scss', 'less'].includes(parser)) plugins.push(import('prettier/plugins/postcss'))
+  if (embedded) plugins.push(import('prettier/plugins/html'), import('prettier/plugins/markdown'))
+  if (embedded || parser === 'yaml') plugins.push(import('prettier/plugins/yaml'))
+  const [{ format }, loaded] = await Promise.all([import('prettier/standalone'), Promise.all(plugins)])
+  return { format, plugins: loaded as PrettierPlugin[] }
 }
 
 export async function formatCode(
@@ -140,7 +127,7 @@ export async function formatCode(
   }
 
   try {
-    const prettier = await loadFormatter()
+    const prettier = await loadFormatter(parser)
     const formatted = await prettier.format(code, {
       parser: supportedParsers[parser],
       plugins: prettier.plugins,

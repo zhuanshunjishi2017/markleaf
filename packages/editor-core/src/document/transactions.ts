@@ -61,7 +61,8 @@ export function selectRecoveries(records: RecoveryRecord[]): RecoveryRecord[] {
   for (const record of records) {
     const key = record.documentId.replace(/-/g, '').toLowerCase()
     const previous = selected.get(key)
-    if (!previous || Date.parse(previous.timestamp) < Date.parse(record.timestamp)) selected.set(key, record)
+    const delta = previous ? Date.parse(record.timestamp) - Date.parse(previous.timestamp) : 0
+    if (!previous || delta > 0 || (delta === 0 && BigInt(record.revision) > BigInt(previous.revision))) selected.set(key, record)
   }
   return [...selected.values()].sort((left, right) => Date.parse(right.timestamp) - Date.parse(left.timestamp))
 }

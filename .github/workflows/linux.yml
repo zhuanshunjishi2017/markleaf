@@ -10,12 +10,23 @@ on:
       - 'apps/macos/Sources/MarkLeaf/Services/L10n.swift'
       - 'packages/editor-web/**'
       - 'packages/editor-core/**'
+      - 'packages/styles/**'
+      - 'packages/typography/**'
+      - 'package.json'
       - '.github/workflows/linux.yml'
   pull_request:
     paths:
       - 'apps/linux/**'
       - 'packages/optional-fonts/**'
       - 'tests/fixtures/optional-fonts/**'
+      # Linux 的界面文案表由 macOS 的 L10n.swift 生成:那边改了文案,这边要能发现不同步。
+      - 'apps/macos/Sources/MarkLeaf/Services/L10n.swift'
+      - 'packages/editor-web/**'
+      - 'packages/editor-core/**'
+      - 'packages/styles/**'
+      - 'packages/typography/**'
+      - 'package.json'
+      - '.github/workflows/linux.yml'
 
 jobs:
   build:
@@ -25,7 +36,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '24'
+          node-version: '24.x'
 
       - uses: pnpm/action-setup@v4
 

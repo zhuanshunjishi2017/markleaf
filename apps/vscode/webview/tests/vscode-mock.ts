@@ -19,6 +19,11 @@ export const files = new Map<string, Uint8Array>()
 export const workspace = {
   workspaceFolders: undefined as Array<{ uri: Uri }> | undefined,
   fs: {
+    stat: vi.fn(async (uri: Uri) => {
+      const content = files.get(uri.toString())
+      if (!content) throw Object.assign(new Error('File not found'), { code: 'FileNotFound' })
+      return { size: content.length }
+    }),
     readFile: vi.fn(async (uri: Uri) => {
       const content = files.get(uri.toString())
       if (!content) throw new Error('File not found')

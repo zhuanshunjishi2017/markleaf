@@ -9,7 +9,7 @@ const editors: ReturnType<typeof createEditor>[] = []
 afterEach(() => {
   for (const editor of editors.splice(0)) editor.destroy()
   document.body.replaceChildren()
-  document.documentElement.classList.remove('markleaf-host-macos', 'markleaf-host-android')
+  document.documentElement.classList.remove('markleaf-host-macos', 'markleaf-host-android', 'markleaf-host-linux', 'markleaf-host-vscode')
 })
 
 function mountEditor(source: string) {
@@ -21,7 +21,7 @@ function mountEditor(source: string) {
 }
 
 describe('host-dependent icons', () => {
-  it.each(['markleaf-host-macos', 'markleaf-host-android'])(
+  it.each(['markleaf-host-macos', 'markleaf-host-android', 'markleaf-host-linux', 'markleaf-host-vscode'])(
     'draws the front matter and copy icons inline on %s', (host) => {
       document.documentElement.classList.add(host)
       const mount = mountEditor(markdown)
