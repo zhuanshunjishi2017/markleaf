@@ -886,7 +886,7 @@ impl Sidebar {
         }
     }
 
-    fn select_workspace_path(&self, path: &std::path::Path) {
+    pub(super) fn select_workspace_path(&self, path: &std::path::Path) {
         let Some(root) = self.current_workspace_root.borrow().clone() else {
             return;
         };

@@ -137,6 +137,12 @@ pub struct SessionWindow {
     pub workspace_path: Option<String>,
     #[serde(default = "default_true")]
     pub sidebar_visible: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidebar_width: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidebar_tab: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_bar_visible: Option<bool>,
     pub tabs: Vec<SessionTab>,
     pub active_tab: usize,
     #[serde(default)]
@@ -217,6 +223,11 @@ fn normalize_window(raw: &serde_json::Value) -> Option<SessionWindow> {
             .filter(|path| !path.is_empty())
             .map(str::to_string),
         sidebar_visible: raw.get("sidebarVisible").and_then(|v| v.as_bool()).unwrap_or(true),
+        sidebar_width: raw.get("sidebarWidth").and_then(|v| v.as_i64())
+            .and_then(|v| i32::try_from(v).ok()).filter(|&v| v > 0),
+        sidebar_tab: raw.get("sidebarTab").and_then(|v| v.as_str())
+            .filter(|v| matches!(*v, "workspace" | "outline")).map(str::to_owned),
+        status_bar_visible: raw.get("statusBarVisible").and_then(|v| v.as_bool()),
         // v1 写的是 activeTab(与 v2 同名);再早的构建写过 active_tab,也认。
         active_tab: raw
             .get("activeTab")
@@ -628,6 +639,9 @@ mod tests {
         assert_eq!((window.width, window.height), (0, 0));
         assert!(!window.maximized);
         assert!(window.sidebar_visible);
+        assert_eq!(window.sidebar_width, None);
+        assert_eq!(window.sidebar_tab, None);
+        assert_eq!(window.status_bar_visible, None);
         assert!(window.workspace_path.is_none());
     }
 
@@ -641,6 +655,9 @@ mod tests {
                 maximized: true,
                 workspace_path: Some("/tmp/ws".into()),
                 sidebar_visible: false,
+                sidebar_width: Some(325),
+                sidebar_tab: Some("outline".into()),
+                status_bar_visible: Some(false),
                 tabs: vec![SessionTab {
                     path: Some("/tmp/ws/a.md".into()),
                     title: "a.md".into(),

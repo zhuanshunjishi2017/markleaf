@@ -352,6 +352,11 @@ fn end_on_first(session: &Rc<Session>, context: Rc<Context>, window: Rc<AppWindo
 /// 5. 会话记录:窗口还开着、里面有未保存的修改,这时采下的记录带着「未保存」的标记和
 ///    快照的 id(应用没走关窗确认就结束时的样子);「退出」把它写成清单。
 fn record_session(session: &Rc<Session>, context: Rc<Context>, window: Rc<AppWindow>) {
+    activate_command(&window, "outlineTab");
+    activate_command(&window, "toggleStatusBar");
+    let split = super::widgets::find_of_type(window.gtk_window(), gtk::Paned::static_type())
+        .unwrap().downcast::<gtk::Paned>().unwrap();
+    split.set_position(325);
     if std::env::var_os("MARKLEAF_PROBE_WM").is_some() {
         window.gtk_window().set_default_size(920, 660);
         step(session, 600, move |session| {
@@ -415,6 +420,9 @@ fn save_then_restore(session: &Rc<Session>, context: Rc<Context>) {
         expect!(session, record.maximized && (record.width, record.height) == (920, 660),
             "最大化退出应保留普通窗口尺寸: {}x{}", record.width, record.height);
     }
+    expect!(session, record.sidebar_width == Some(325) && record.sidebar_tab.as_deref() == Some("outline")
+        && record.status_bar_visible == Some(false), "侧栏和状态栏未按窗口保存");
+    context.settings.borrow_mut().sidebar_width = 260;
     // 启动选项的依据也写回了设置:工作区与活动标签成对。
     let settings = context.settings.borrow();
     expect!(session, settings.last_folder.as_deref() == Some(context.workspace.to_string_lossy().as_ref()), "退出时应记下 lastFolder:{:?}", settings.last_folder);
@@ -440,6 +448,11 @@ fn save_then_restore(session: &Rc<Session>, context: Rc<Context>) {
         expect!(session, tab_title(&window) == "first.md", "恢复之后活动的应是 first.md:{:?}", tab_title(&window));
         // 采记录的那个窗口还开着(它没有关),加上恢复出来的新窗口。
         expect!(session, context.windows.borrow().len() == 2, "新窗口应登记进窗口表(采记录的那个窗口还开着):{:?}", context.windows.borrow().len());
+        let split = super::widgets::find_of_type(window.gtk_window(), gtk::Paned::static_type())
+            .unwrap().downcast::<gtk::Paned>().unwrap();
+        let layout = window.session_record();
+        expect!(session, split.position() == 325 && layout.sidebar_tab.as_deref() == Some("outline")
+            && layout.status_bar_visible == Some(false), "窗口布局未恢复: {} {:?} {:?}", split.position(), layout.sidebar_tab, layout.status_bar_visible);
         // 工作区、已关闭的标签回来了。
         expect!(session, window.workspace_path().as_deref() == Some(context.workspace.as_path()), "恢复之后工作区应回来:{:?}", window.workspace_path());
         expect!(session, window.closed_tab_count() == 1, "恢复之后应有一个已关闭的标签:{}", window.closed_tab_count());

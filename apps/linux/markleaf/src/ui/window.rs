@@ -1016,6 +1016,8 @@ impl AppWindow {
         paned.set_end_child(Some(&tab_box));
         // 不许把侧栏压扁:GTK 自己守住侧栏的最小宽度,拖到头分隔条停在最小值上。
         // (允许收缩时拖到最左会得到 position=0 而侧栏并没变窄,等于把侧栏关掉。)
+        // 调整窗口大小时优先伸缩编辑区，保留用户拖出的侧栏宽度。
+        paned.set_resize_start_child(false);
         paned.set_shrink_start_child(false);
         paned.set_position(sidebar_width_for_window(settings.borrow().sidebar_width, sidebar.min_width(), 0));
 
@@ -1549,6 +1551,21 @@ impl AppWindow {
             }
         }
         *self.closed_tabs.borrow_mut() = session.closed_tabs.clone();
+        if let Some(width) = session.sidebar_width {
+            let width = sidebar_width_for_window(width, self.sidebar.min_width(), self.window.default_size().0);
+            self.sidebar_width_memory.set(width);
+            if session.sidebar_visible {
+                self.paned.set_position(width);
+            }
+        }
+        match session.sidebar_tab.as_deref() {
+            Some("outline") => self.sidebar.show_page(super::sidebar::SidebarPage::Outline),
+            Some("workspace") => self.sidebar.show_page(super::sidebar::SidebarPage::Workspace),
+            _ => {}
+        }
+        if let Some(visible) = session.status_bar_visible {
+            self.status_bar.set_visible(visible);
+        }
         // 侧栏上次是收着的:不动画,直接收起(见 animate_sidebar_toggle)。
         if !session.sidebar_visible {
             self.paned.set_shrink_start_child(true);
@@ -1667,6 +1684,10 @@ impl AppWindow {
         }
         if let Some(page) = active_page.or(first_page) {
             self.tabs.borrow().set_selected_page(&page);
+            // 只定位最终的活动文档，恢复各个标签时不强制切回工作区。
+            if let Some(path) = self.active_tab().and_then(|tab| tab.document.borrow().path.clone()) {
+                self.sidebar.select_workspace_path(&path);
+            }
         }
     }
 
@@ -2005,6 +2026,14 @@ impl AppWindow {
                 tab
             })
             .collect();
+        // 最简模式只是暂时隐藏；动画期间按目标状态保存，避免留下中间帧。
+        let (sidebar_visible, status_visible) = if self.minimal_mode.get() {
+            self.minimal_restore.get()
+        } else {
+            (self.sidebar_animation.borrow().as_ref().map_or_else(
+                || self.paned.position() > 0, |animation| animation.opening,
+            ), self.status_bar.is_visible())
+        };
         crate::data::session::SessionWindow {
             width,
             height,
@@ -2014,7 +2043,13 @@ impl AppWindow {
                 .borrow()
                 .as_ref()
                 .map(|root| root.to_string_lossy().into_owned()),
-            sidebar_visible: self.paned.position() > 0,
+            sidebar_visible,
+            sidebar_width: Some(self.sidebar_width_memory.get()),
+            sidebar_tab: Some(match self.sidebar.current_page() {
+                super::sidebar::SidebarPage::Workspace => "workspace",
+                super::sidebar::SidebarPage::Outline => "outline",
+            }.into()),
+            status_bar_visible: Some(status_visible),
             active_tab: self.active_tab_index(),
             tabs,
             closed_tabs: self.closed_tabs.borrow().iter().filter(|r| r.path.is_some()).cloned().collect(),
@@ -2631,8 +2666,10 @@ impl AppWindow {
         self.refresh_status_bar_content(&state);
         // 打开文档时在工作区树中定位选中(对齐 macOS revealWorkspacePath)。
         let path_for_reveal = state.document.borrow().path.clone();
-        if let Some(path) = path_for_reveal.as_deref() {
-            self.sidebar.reveal_workspace_path(path);
+        if self.restore_waiters.borrow().is_none() {
+            if let Some(path) = path_for_reveal.as_deref() {
+                self.sidebar.reveal_workspace_path(path);
+            }
         }
         state.page.clone()
     }
@@ -4509,7 +4546,7 @@ impl AppWindow {
             self.paned.connect_position_notify(move |paned| {
                 let Some(window) = window.upgrade() else { return };
                 // 折叠/展开动画的中间帧、以及已收起的隐藏态,不钳制也不保存。
-                if window.sidebar_animation.borrow().is_some() || paned.position() == 0 {
+                if paned.width() <= 0 || window.sidebar_animation.borrow().is_some() || paned.position() == 0 {
                     return;
                 }
                 let position = paned.position();
