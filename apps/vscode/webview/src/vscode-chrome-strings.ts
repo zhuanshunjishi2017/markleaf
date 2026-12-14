@@ -28,6 +28,12 @@ const labels = {
   syncing: ['Synchronizing…', '正在同步…', '正在同步…', '同期中…'], conflict: ['Unsynchronized edits', '存在未同步编辑', '有未同步編輯', '未同期の編集あり'],
   readonly: ['Read-only', '文件只读', '唯讀', '読み取り専用'], readMode: ['Read mode', '阅读模式', '閱讀模式', '閲覧モード'],
   failed: ['Document load failed', '文档加载失败', '文件載入失敗', '読み込み失敗'],
+  retry: ['Retry', '重试', '重試', '再試行'],
+  timeout: ['Loading is taking longer than expected', '加载时间较长', '載入時間較長', '読み込みに時間がかかっています'],
+  overflow: ['Content exceeds the view width', '部分内容超过视图宽度', '部分內容超出檢視寬度', '表示幅を超えた内容があります'],
+  resourceError: ['Some resources failed to load', '部分资源加载失败', '部分資源載入失敗', '一部のリソースの読み込みに失敗しました'],
+  imageRetry: ['Image unavailable. Double-click to retry', '图片加载失败，双击重试', '圖片載入失敗，按兩下重試', '画像を読み込めません。ダブルクリックで再試行'],
+  draftOpened: ['Unsynced edits opened in a draft. Merge before continuing.', '已将未同步内容打开为草稿，请合并后再继续编辑。', '已將未同步內容開啟為草稿，請合併後再繼續編輯。', '未同期の編集を下書きで開きました。先に変更を統合してください。'],
   loading: ['Loading…', '正在加载…', '正在載入…', '読み込み中…'], recover: ['Open Unsynced Draft', '将未同步内容打开为草稿', '開啟未同步草稿', '未同期の下書きを開く'],
   fitTableContents: ['Fit Table to Contents', '按内容调整列宽', '依內容調整欄寬', '内容に合わせて列幅を調整'],
   distributeTableColumns: ['Distribute Columns', '平均分配列宽', '平均分配欄寬', '列幅を均等にする'],
@@ -44,13 +50,6 @@ export function chromeLabel(key: ChromeLabel, language: string): string {
   const index = /^zh-(tw|hk|hant)/i.test(language) ? 2 : /^zh/i.test(language) ? 1 : /^ja/i.test(language) ? 3 : 0
   return labels[key][index]
 }
-export function localizeChrome(language: string): void {
-  document.documentElement.lang = language
-  for (const el of document.querySelectorAll<HTMLElement>('[data-ui], #toolbar [data-action], #toolbar [data-command]')) {
-    const key = el.dataset.ui || el.dataset.command || el.dataset.action || ''
-    if (!(key in labels)) continue
-    const label = chromeLabel(key as ChromeLabel, language)
-    if (el.dataset.uiIcon !== undefined) { el.title = label; el.setAttribute('aria-label', label) }
-    else el.textContent = label
-  }
+export function isChromeLabel(value: string): value is ChromeLabel {
+  return Object.hasOwn(labels, value)
 }

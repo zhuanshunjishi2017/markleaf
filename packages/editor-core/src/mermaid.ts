@@ -254,6 +254,10 @@ async function renderMermaidSvgInto(
     const { svg } = result
     host.innerHTML = svg
     normalizeMermaidSvg(host, settings.fontFamily)
+    // Keep a large graph readable in a split pane. The editor scrolls
+    // locally, while exports use their own page sizing.
+    const width = host.querySelector('svg')?.viewBox?.baseVal.width
+    host.style.setProperty('--ml-diagram-min', width ? width * 0.75 + 'px' : '0px')
     return 'rendered' as const
   }).catch((error: unknown) => {
     cleanupMermaidErrorArtifacts()
@@ -329,10 +333,20 @@ const MermaidNodeView = ({ node }: { node: { type?: { name: string }; textConten
   let scheduled = false
   let destroyed = false
   let generation = 0
-  let pendingKey: string | undefined
+  let pendingKey: string | undefined, renderedKey: string | undefined
   const section = document.createElement('div')
   section.className = 'markleaf-mermaid-view'
   wrapper.append(section)
+  section.addEventListener('click', event => {
+    if (!(event.target instanceof Element)) return
+    const svg = event.target.closest('svg')
+    if (!svg || event.target.closest('a') || !event.altKey) return
+    event.preventDefault()
+    event.stopPropagation()
+    section.style.setProperty('--ml-diagram-width', Math.max(svg.viewBox?.baseVal.width || 0, section.clientWidth * 2) + 'px')
+    section.toggleAttribute('data-expanded')
+  })
+  section.title = sharedEditorStrings(document.documentElement.lang, 'ctrl').mermaidExpand
 
   const renderCurrent = () => {
     if (scheduled || destroyed) return
@@ -352,11 +366,15 @@ const MermaidNodeView = ({ node }: { node: { type?: { name: string }; textConten
         // preparation now runs before the asynchronous render queue.
         generation += 1
         pendingKey = undefined
+        wrapper.dataset.renderState = 'error'
+        wrapper.dispatchEvent(new Event('markleaf-resource', { bubbles: true }))
         renderMermaidMessage(section, mermaidStrings.mermaidError, 'error')
         return
       }
       const key = JSON.stringify([source, settings])
-      if (pendingKey === key) return
+      if (pendingKey === key || (renderedKey === key && section.querySelector('svg'))) return
+      renderedKey = undefined
+      wrapper.dataset.renderState = 'pending'
       const version = ++generation
       pendingKey = key
       const isCurrent = () => !destroyed && version === generation
@@ -364,9 +382,15 @@ const MermaidNodeView = ({ node }: { node: { type?: { name: string }; textConten
       void renderMermaidSvgInto(section, source, settings, isCurrent).then((result) => {
         if (!isCurrent()) return
         pendingKey = undefined
+        wrapper.dataset.renderState = result === 'rendered' || result === 'empty' ? 'done' : 'error'
+        if (result === 'rendered') renderedKey = key
+        wrapper.dispatchEvent(new Event('markleaf-resource', { bubbles: true }))
         if (result !== 'rendered' && result !== 'empty' && result !== 'cancelled') {
           renderMermaidMessage(section, mermaidFailureMessage(result), 'error',
-            result === 'load-error' || result === 'error' ? undefined : renderCurrent)
+            result === 'error' ? undefined : () => {
+              if (result === 'load-error') mermaidPromise = null
+              renderCurrent()
+            })
         }
         // Notify only after the current result has entered the document.
         window.requestAnimationFrame(() => {
@@ -375,8 +399,26 @@ const MermaidNodeView = ({ node }: { node: { type?: { name: string }; textConten
       })
     })
   }
-  wrapper.addEventListener('markleaf-rerender-mermaid', renderCurrent)
-  renderCurrent()
+  const rerender = () => { renderedKey = undefined; renderCurrent() }
+  wrapper.addEventListener('markleaf-rerender-mermaid', rerender)
+  wrapper.dataset.renderState = 'pending'
+  // Visible diagrams enter the serial renderer first. Idle diagrams must
+  // eventually progress even if scrolling never reaches them.
+  let observer: IntersectionObserver | undefined
+  let fallback: ReturnType<typeof setTimeout> | undefined
+  const start = () => {
+    observer?.disconnect()
+    clearTimeout(fallback)
+    renderCurrent()
+  }
+  if (typeof IntersectionObserver === 'undefined') start()
+  else {
+    observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) start()
+    }, { rootMargin: '500px' })
+    observer.observe(wrapper)
+    fallback = setTimeout(start, 350)
+  }
 
   return {
     dom: wrapper,
@@ -390,8 +432,10 @@ const MermaidNodeView = ({ node }: { node: { type?: { name: string }; textConten
     },
     destroy: () => {
       destroyed = true
+      observer?.disconnect()
+      clearTimeout(fallback)
       generation += 1
-      wrapper.removeEventListener('markleaf-rerender-mermaid', renderCurrent)
+      wrapper.removeEventListener('markleaf-rerender-mermaid', rerender)
     },
   }
 }
@@ -456,7 +500,8 @@ export const Mermaid = Node.create({
   },
 })
 
-export async function renderMermaidInHtml(html: string, theme?: MermaidThemeName, throwOnError = false): Promise<string> {
+export async function renderMermaidInHtml(html: string, theme?: MermaidThemeName, throwOnError = false, signal?: AbortSignal): Promise<string> {
+  signal?.throwIfAborted()
   const parsed = new DOMParser().parseFromString(html, 'text/html')
   const placeholders = Array.from(parsed.body.querySelectorAll<HTMLElement>('.markleaf-mermaid[data-mermaid="1"]'))
   if (placeholders.length === 0) return html
@@ -476,7 +521,8 @@ export async function renderMermaidInHtml(html: string, theme?: MermaidThemeName
     }
 
     try {
-      const result = await renderQueuedMermaid(sourceWithDocumentColors(source, theme), settings)
+      const result = await renderQueuedMermaid(sourceWithDocumentColors(source, theme), settings, () => !signal?.aborted)
+      signal?.throwIfAborted()
       if (!result) return
       const { svg } = result
       const host = parsed.createElement('div')
@@ -485,6 +531,7 @@ export async function renderMermaidInHtml(html: string, theme?: MermaidThemeName
       normalizeMermaidSvg(host, settings.fontFamily)
       placeholder.replaceWith(host)
     } catch (error) {
+      signal?.throwIfAborted()
       cleanupMermaidErrorArtifacts(parsed)
       if (throwOnError) throw error
       const host = parsed.createElement('div')

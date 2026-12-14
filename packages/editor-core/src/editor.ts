@@ -1,3 +1,5 @@
+import { highlightCode, normalizeCodeLanguage, type CodeHighlightToken } from './code-highlight'
+export { supportsCodeHighlighting } from './code-highlight'
 import { FOOTNOTE_DEFINITION_SENTINEL, protectFootnoteDefinitionsForVisualMarkdown, frontMatterTokenizer, highlightTokenizer, alertTokenizer, footnoteTokenizer, normalizeDisplayMathAfterList } from './document/markdown-syntax'
 import { resolveImageResource, getImageResourcePath as getMarkLeafImagePath } from './image-resources'
 import { resolveOutlineHeading, scrollToOutlineHeading } from './outline'
@@ -7,12 +9,12 @@ import { exportMermaidImage, type MermaidImageFormat, type MermaidImageExport } 
 import { documentStatistics, rangeStatistics } from './document-statistics'
 import type { EditorCommandState, EditorStatus } from './editor-state'
 export type { EditorCommandState, EditorStatus } from './editor-state'
-import { Editor, Extension, InputRule, Mark, Node, ResizableNodeView, renderNestedMarkdownContent, getMarkRange, flattenExtensions, generateJSON, type JSONContent } from '@tiptap/core'
+import { Editor, Extension, InputRule, Mark, Node, ResizableNodeView, renderNestedMarkdownContent, getMarkRange, flattenExtensions, elementFromString, type JSONContent } from '@tiptap/core'
 import { AllSelection, NodeSelection, Selection, TextSelection } from '@tiptap/pm/state'
 import { Plugin, PluginKey, type Transaction, type EditorState } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { closeHistory } from '@tiptap/pm/history'
-import { DOMSerializer, type Mark as ProseMirrorMark, type Node as ProseMirrorNode, type NodeType } from '@tiptap/pm/model'
+import { DOMParser as ProseMirrorDOMParser, DOMSerializer, type Mark as ProseMirrorMark, type Node as ProseMirrorNode, type NodeType } from '@tiptap/pm/model'
 import { CellSelection, TableMap, tableEditingKey, selectedRect } from '@tiptap/pm/tables'
 import Image from '@tiptap/extension-image'
 import Link from '@tiptap/extension-link'
@@ -24,6 +26,7 @@ import Bold from '@tiptap/extension-bold'
 import Code from '@tiptap/extension-code'
 import Italic from '@tiptap/extension-italic'
 import { MarkdownUnderline } from './markdown-underline'
+import { LongDocumentLayout, longTextThreshold, plainProseDocument } from './long-document'
 import { ContinuousInlineInput, continuousInlineMarkNames } from './inline-format-input'
 import { serializeWithLiteralMarkers } from './markdown-literal-markers'
 import CodeBlock from '@tiptap/extension-code-block'
@@ -81,7 +84,7 @@ let mermaidRenderButtonText = sharedEditorStrings('zh-Hans', 'ctrl').mermaidRend
 let frontMatterStrings = sharedEditorStrings('zh-Hans', 'ctrl')
 let editorSharedStrings = frontMatterStrings
 let formulaInputAssistantText = frontMatterStrings.formulaInputAssistant
-let codeHighlightVisible = false
+const codeHighlightVisible = new WeakMap<Editor, boolean>()
 let codeBlockLanguageRequested: ((position: number, language: string) => void) | null = null
 let copyCodeBlockRequested: ((text: string) => void) | null = null
 
@@ -167,6 +170,9 @@ const isLatinSpacingCharacter = /[A-Za-z0-9]/
 function cjkSpacingIn(doc: ProseMirrorNode, from: number, to: number): Decoration[] {
   const decorations: Decoration[] = []
   doc.nodesBetween(from, to, (node, pos) => {
+    // Mixed-script prose can otherwise generate a DOM element for every
+    // character. Use the browser's text-autospace for long textblocks.
+    if (node.isTextblock && node.content.size >= longTextThreshold) return false
     if (node.type.name === 'codeBlock' || node.type.name === 'code') return false
     if (!node.isText || !node.text || node.marks.some(mark => mark.type.name === 'code')) return
     const text = node.text, end = Math.min(text.length, to - pos)
@@ -198,6 +204,15 @@ function updateCjkSpacing(tr: Transaction, previous: DecorationSet): DecorationS
   })
   from = Math.max(0, from - 1)
   to = Math.min(tr.doc.content.size, to + 2)
+  // Rebuild the affected textblock when crossing the native spacing limit.
+  for (const point of [from, to]) {
+    const next = tr.doc.resolve(point)
+    const old = tr.before.resolve(tr.mapping.invert().map(point))
+    if (next.parent.isTextblock && (next.parent.content.size >= longTextThreshold) !== (old.parent.content.size >= longTextThreshold)) {
+      from = Math.min(from, next.start())
+      to = Math.max(to, next.end())
+    }
+  }
   const mapped = previous.map(tr.mapping, tr.doc)
   const touched = mapped.find(from, to).filter(d => d.from >= from && d.from < to)
   return mapped.remove(touched).add(tr.doc, cjkSpacingIn(tr.doc, from, to))
@@ -858,13 +873,13 @@ function runCodeFormattingShortcut(editor: Editor): boolean {
     && editor.state.selection.$from.sameParent(editor.state.selection.$to)
     && editor.state.selection.$from.parent.type.name === 'codeBlock'
   if (editor.isEditable && current && hasCodeSelection && isFormatterSupportedLanguage(current.language)) {
-    void formatSelectedCodeBlock(editor)
+    requestFormatting(editor, formatSelectedCodeBlock(editor))
     return true
   }
   if (!editor.isEditable || !current || !isFormatterSupportedLanguage(current.language)) {
     return false
   }
-  void formatCurrentCodeBlock(editor)
+  requestFormatting(editor, formatCurrentCodeBlock(editor))
   return true
 }
 
@@ -1210,6 +1225,7 @@ const ThemedSelection = Extension.create({
           }, 16)
         }
         let managedDragActive = false
+        let dragRevision = 0
         let managedDragAnchor: number | null = null
         let managedDragMoved = false
         let managedDragPointer: { clientX: number; clientY: number } | null = null
@@ -1367,8 +1383,9 @@ const ThemedSelection = Extension.create({
           // browser has delivered its final mouseup/selectionchange turn. If
           // it is removed synchronously, WebKit can briefly paint its stale
           // endpoint at a table-cell edge before the themed range settles.
-          window.setTimeout(() => {
-            if (!managedDragActive) return
+          const revision = dragRevision
+          ownerWindow.setTimeout(() => {
+            if (!managedDragActive || revision !== dragRevision || view.isDestroyed) return
             managedDragActive = false
             managedDragAnchor = null
             managedDragMoved = false
@@ -1380,16 +1397,10 @@ const ThemedSelection = Extension.create({
             // Restore focus so the final TextSelection remains the insertion
             // range when the user types immediately after releasing the drag.
             view.focus()
-            // focus() reruns ProseMirror's selection-to-DOM pass. Keep the
-            // neutral native-selection shield in place until the next frame,
-            // then hand the final selection back to WebKit. The editor-owned
-            // CSS Highlight is a drag-time transport layer; keeping it after
-            // mouseup makes syntax-token colors leak through as a second,
-            // darker selection surface.
-            window.requestAnimationFrame(() => {
-              // A new drag may have started before this deferred cleanup. In
-              // that case its shield belongs to the new gesture and must stay.
-              if (managedDragActive) return
+            // Keep the selection shield until the next frame. Delayed cleanup
+            // must never clear the selection from a newer drag or another view.
+            ownerWindow.requestAnimationFrame(() => {
+              if (revision !== dragRevision || view.isDestroyed) return
               const wasReadOnlyDrag = readOnlyDragDecoration
               readOnlyDragDecoration = false
               if (highlightRegistry && highlightCtor) {
@@ -1449,6 +1460,8 @@ const ThemedSelection = Extension.create({
           event.stopPropagation()
           const selection = TextSelection.near(view.state.doc.resolve(resolved.pos), 1)
           managedDragAnchor = selection.anchor
+          dragRevision++
+          managedDragMoved = false
           managedDragActive = true
           // 置位必须在任何 dispatch 之前：decorations() 只在事务里重新求值。
           readOnlyDragDecoration = !view.editable
@@ -1679,6 +1692,7 @@ const ThemedSelection = Extension.create({
           composing = true
           view.dom.ownerDocument.documentElement.classList.add('markleaf-composing')
           clearSelectionHighlight()
+          refreshImeHighlight()
         }
         const onCompositionEnd = () => {
           composing = false
@@ -1709,12 +1723,16 @@ const ThemedSelection = Extension.create({
             imeHighlightRegistry.delete(imeHighlightName)
           }
         }
-        view.dom.addEventListener('compositionstart', () => { onCompositionStart(); refreshImeHighlight() })
+        const updateImeSelection = () => { if (composing) refreshImeHighlight() }
+        view.dom.addEventListener('compositionstart', onCompositionStart)
         view.dom.addEventListener('compositionupdate', refreshImeHighlight)
-        view.dom.addEventListener('compositionend', () => { onCompositionEnd(); refreshImeHighlight() })
-        view.dom.ownerDocument.addEventListener('selectionchange', () => { if (composing) refreshImeHighlight() })
+        view.dom.addEventListener('compositionend', onCompositionEnd)
+        view.dom.ownerDocument.addEventListener('selectionchange', updateImeSelection)
         return {
             destroy() {
+              dragRevision++
+              managedDragActive = false
+              mount.classList.remove('markleaf-managed-selection-active')
               if (managedDragScrollFrame) ownerWindow.cancelAnimationFrame(managedDragScrollFrame)
               managedDragScrollFrame = 0
               managedDragPointer = null
@@ -1724,8 +1742,9 @@ const ThemedSelection = Extension.create({
               view.dom.ownerDocument.removeEventListener('mousemove', handleManagedDragMove, true)
               view.dom.ownerDocument.removeEventListener('mouseup', handleMouseUp, true)
               view.dom.removeEventListener('compositionstart', onCompositionStart)
+              view.dom.removeEventListener('compositionupdate', refreshImeHighlight)
               view.dom.removeEventListener('compositionend', onCompositionEnd)
-              view.dom.ownerDocument.removeEventListener('selectionchange', refreshImeHighlight)
+              view.dom.ownerDocument.removeEventListener('selectionchange', updateImeSelection)
               imeHighlightRegistry?.delete(imeHighlightName)
               view.dom.ownerDocument.documentElement.classList.remove('markleaf-composing')
               clearSelectionHighlight()
@@ -2516,6 +2535,9 @@ function alignTableColumn(editor: Editor, alignment: 'left' | 'center' | 'right'
   return true
 }
 
+// Only an explicit source replacement may complete its pending percentage
+// dimensions. A decoded image from a snapshot never owns a document edit.
+const pendingImageReplacements = new WeakSet<ProseMirrorNode>()
 const MarkLeafImage = Image.extend({
   addAttributes() {
     return {
@@ -2632,6 +2654,8 @@ const MarkLeafImage = Image.extend({
       const image = document.createElement('img')
       image.className = 'markleaf-image-content'
       image.draggable = false
+      image.decoding = 'async'
+      image.loading = 'lazy'
       frame.appendChild(image)
 
       const applyImageLayout = (attrs: Record<string, unknown>, previewWidth?: number, previewHeight?: number) => {
@@ -2676,7 +2700,9 @@ const MarkLeafImage = Image.extend({
 
       const syncImage = (attrs: Record<string, unknown>) => {
         const markdownPath = typeof attrs.src === 'string' ? attrs.src : ''
-        image.src = resolveImageResource(markdownPath, image)
+        const url = resolveImageResource(markdownPath, image)
+        if (!url) image.removeAttribute('src')
+        else if (image.getAttribute('src') !== url) image.src = url
         image.setAttribute('data-markleaf-path', markdownPath)
         image.setAttribute('data-markleaf-rotation', String(normalizeImageRotation(attrs.rotation)))
         if (typeof attrs.alt === 'string') image.alt = attrs.alt
@@ -2691,11 +2717,13 @@ const MarkLeafImage = Image.extend({
         const naturalHeight = image.naturalHeight
         if (!Number.isFinite(naturalWidth) || !Number.isFinite(naturalHeight)
           || naturalWidth <= 0 || naturalHeight <= 0) return
+        if (!pendingImageReplacements.delete(currentNode) || !editor.isEditable || editor.isDestroyed) return
         const position = getPos()
         const attrs = currentNode.attrs as Record<string, unknown>
-        if (position === undefined || typeof attrs.widthPercent !== 'number') return
-        const aspectRatio = naturalHeight / naturalWidth
-        if (attrs.aspectRatio === aspectRatio && attrs.width == null && attrs.height == null) return
+        if (position === undefined || editor.state.doc.nodeAt(position) !== currentNode
+          || typeof attrs.widthPercent !== 'number' || attrs.aspectRatio != null) return
+        const rotated = attrs.rotation === 90 || attrs.rotation === 270
+        const aspectRatio = rotated ? naturalWidth / naturalHeight : naturalHeight / naturalWidth
         editor.view.dispatch(editor.state.tr.setNodeMarkup(position, undefined, {
           ...attrs,
           aspectRatio,
@@ -2713,6 +2741,7 @@ const MarkLeafImage = Image.extend({
         getPos,
         onResize: (width, height) => applyImageLayout(currentNode.attrs, width, height),
         onCommit: (width, height) => {
+          if (editor.isDestroyed || !editor.isEditable) return
           const position = getPos()
           if (position === undefined) return
           const pageWidth = getPageWidth()
@@ -3181,17 +3210,11 @@ function createCodeBlockControls(
   const copy = document.createElement('button')
   copy.type = 'button'
   copy.className = 'markleaf-code-block-copy'
-  // 复制图标：macOS/Android 用内联 SVG（跨平台，无字体依赖），Windows 保留 Segoe 图标。
-  if (document.documentElement.classList.contains('markleaf-host-macos')
-    || document.documentElement.classList.contains('markleaf-host-android')) {
-    copy.innerHTML =
+  copy.innerHTML =
       '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">' +
       '<rect x="5.5" y="5.5" width="8" height="8" rx="1.5" stroke="currentColor" stroke-width="1.5"/>' +
       '<path d="M10.5 5.5V4A1.5 1.5 0 0 0 9 2.5H4A1.5 1.5 0 0 0 2.5 4V9A1.5 1.5 0 0 0 4 10.5" stroke="currentColor" stroke-width="1.5"/>' +
       '</svg>'
-  } else {
-    copy.textContent = '\uE8C8'
-  }
   copy.tabIndex = -1
   copy.setAttribute('aria-label', editorSharedStrings.copyCodeBlock)
 
@@ -3239,15 +3262,20 @@ function createCodeBlockControls(
   return controls
 }
 
-type CodeHighlightToken = { from: number; to: number; className: string }
-
-const CodeBlockHighlight = Extension.create({
+const highlights = new WeakMap<ProseMirrorNode, CodeHighlightToken[]>()
+const highlightSets = new WeakMap<ProseMirrorNode, DecorationSet>()
+const CodeBlockHighlight = Extension.create<{ enabled: boolean }>({
   name: 'markleafCodeBlockHighlight',
+  addOptions: () => ({ enabled: false }),
   addProseMirrorPlugins() {
+    const editor = this.editor
+    if (!codeHighlightVisible.has(editor)) codeHighlightVisible.set(editor, this.options.enabled)
     return [new Plugin({
       props: {
         decorations(state) {
-          if (!codeHighlightVisible) return DecorationSet.empty
+          if (!codeHighlightVisible.get(editor)) return DecorationSet.empty
+          const cached = highlightSets.get(state.doc)
+          if (cached) return cached
           const decorations: Decoration[] = []
           state.doc.descendants((node, pos) => {
             if (node.type.name !== 'codeBlock' && node.type.name !== 'frontMatter') return
@@ -3255,8 +3283,12 @@ const CodeBlockHighlight = Extension.create({
               ? 'yaml'
               : normalizeCodeLanguage(node.attrs.language)
             if (!language) return
-            const text = node.textContent
-            for (const token of highlightCode(text, language)) {
+            let tokens = highlights.get(node)
+            if (!tokens) {
+              tokens = highlightCode(node.textContent, language)
+              highlights.set(node, tokens)
+            }
+            for (const token of tokens) {
               decorations.push(Decoration.inline(
                 pos + 1 + token.from,
                 pos + 1 + token.to,
@@ -3264,9 +3296,9 @@ const CodeBlockHighlight = Extension.create({
               ))
             }
           })
-          return decorations.length > 0
-            ? DecorationSet.create(state.doc, decorations)
-            : DecorationSet.empty
+          const set = decorations.length ? DecorationSet.create(state.doc, decorations) : DecorationSet.empty
+          highlightSets.set(state.doc, set)
+          return set
         },
       },
     })]
@@ -3571,7 +3603,7 @@ function createFormulaSymbolToolbar(
         kind: current.type.name,
       }))
     code.textContent = nextSource
-    renderEditableCodeHighlight(code, nextSource, 'latex')
+    renderEditableCodeHighlight(editor, code, nextSource, 'latex')
     code.focus()
     setCaretOffset(code, nextCaret)
   }
@@ -3813,7 +3845,7 @@ function createExpandedSourceEditor(
   let composing = false
   const language = kind === 'mermaid' ? 'mermaid' : 'latex'
   const refreshHighlight = (source: string, caretOffset?: number) => {
-    renderEditableCodeHighlight(code, source, language, caretOffset)
+    renderEditableCodeHighlight(editor, code, source, language, caretOffset)
   }
   code.addEventListener('compositionstart', () => { composing = true })
   code.addEventListener('compositionend', () => {
@@ -3978,7 +4010,7 @@ const ExpandedSourceEditor = Extension.create({
                   const source = node.textContent
                   code.textContent = source
                   renderEditableCodeHighlight(
-                    code,
+                    editor, code,
                     source,
                     expanded.kind === 'mermaid' ? 'mermaid' : 'latex',
                   )
@@ -4039,108 +4071,6 @@ export function collapseSourceEditor(editor: Editor): boolean {
   if (expandedSourceEditorKey.getState(editor.state) === null) return false
   editor.view.dispatch(editor.state.tr.setMeta(expandedSourceEditorKey, null).setMeta('skipTrailingNode', true))
   return true
-}
-
-function normalizeCodeLanguage(value: unknown): string {
-  const language = typeof value === 'string' ? value.trim().toLowerCase() : ''
-  return ({
-    js: 'javascript',
-    jsx: 'javascript',
-    mjs: 'javascript',
-    cjs: 'javascript',
-    ts: 'typescript',
-    tsx: 'typescript',
-    py: 'python',
-    rb: 'ruby',
-    sh: 'shell',
-    bash: 'shell',
-    zsh: 'shell',
-    ps1: 'powershell',
-    pwsh: 'powershell',
-    'c++': 'cpp',
-    cc: 'cpp',
-    cs: 'csharp',
-    'c#': 'csharp',
-    cpp: 'cpp',
-    cxx: 'cpp',
-    hpp: 'cpp',
-    'objective-c': 'objectivec',
-    objc: 'objectivec',
-    m: 'objectivec',
-    mm: 'objectivec',
-    rs: 'rust',
-    sv: 'systemverilog',
-    html: 'markup',
-    htm: 'markup',
-    xml: 'markup',
-    xaml: 'markup',
-    md: 'markdown',
-    tex: 'latex',
-    yml: 'yaml',
-  } as Record<string, string>)[language] ?? language
-}
-
-export function supportsCodeHighlighting(language: string): boolean {
-  return getCodeHighlightRules(normalizeCodeLanguage(language)) !== null
-}
-
-function highlightCode(text: string, language: string): CodeHighlightToken[] {
-  const rules = getCodeHighlightRules(language)
-  if (!rules) return []
-  const tokens: CodeHighlightToken[] = []
-  for (const rule of rules) {
-    const regex = new RegExp(rule.pattern.source, rule.pattern.flags.includes('g') ? rule.pattern.flags : `${rule.pattern.flags}g`)
-    let match: RegExpExecArray | null
-    while ((match = regex.exec(text)) !== null) {
-      const value = match[1] ?? match[0]
-      if (!value) {
-        regex.lastIndex += 1
-        continue
-      }
-      const from = match.index + match[0].indexOf(value)
-      tokens.push({ from, to: from + value.length, className: rule.className })
-    }
-  }
-  const highlighted = removeOverlappingHighlightTokens(tokens)
-  if (language === 'latex' || language === 'yaml') {
-    highlighted.push(...findMismatchedBrackets(text, highlighted, language))
-  }
-  return highlighted.sort((a, b) => a.from - b.from || b.to - a.to)
-}
-
-function findMismatchedBrackets(
-  text: string,
-  ignored: CodeHighlightToken[],
-  language: 'latex' | 'yaml',
-): CodeHighlightToken[] {
-  const stack: Array<{ character: string; position: number }> = []
-  const errors: CodeHighlightToken[] = []
-  const pairs: Record<string, string> = { '(': ')', '[': ']', '{': '}' }
-  const closing = new Set(Object.values(pairs))
-  const isIgnored = (position: number) => ignored.some(token => position >= token.from && position < token.to
-    && (token.className === 'ml-code-string' || token.className === 'ml-code-comment'))
-
-  for (let position = 0; position < text.length; position += 1) {
-    const character = text[position]!
-    if (!(character in pairs) && !closing.has(character)) continue
-    if (isIgnored(position)) continue
-    if (language === 'latex' && position > 0 && text[position - 1] === '\\') continue
-    if (character in pairs) {
-      stack.push({ character, position })
-      continue
-    }
-    const latest = stack.at(-1)
-    if (!latest || pairs[latest.character] !== character) {
-      errors.push({ from: position, to: position + 1, className: 'ml-code-invalid' })
-      continue
-    }
-    stack.pop()
-  }
-  return errors.concat(stack.map(entry => ({
-    from: entry.position,
-    to: entry.position + 1,
-    className: 'ml-code-invalid',
-  })))
 }
 
 function getCaretOffset(root: HTMLElement): number {
@@ -4228,12 +4158,13 @@ function setCaretOffset(root: HTMLElement, offset: number): void {
 }
 
 function renderEditableCodeHighlight(
+  editor: Editor,
   element: HTMLElement,
   source: string,
   language: string,
   caretOffset?: number,
 ): void {
-  if (!codeHighlightVisible) {
+  if (!codeHighlightVisible.get(editor)) {
     element.textContent = source
     if (caretOffset !== undefined) setCaretOffset(element, caretOffset)
     return
@@ -4254,159 +4185,13 @@ function renderEditableCodeHighlight(
   if (caretOffset !== undefined) setCaretOffset(element, caretOffset)
 }
 
-function removeOverlappingHighlightTokens(tokens: CodeHighlightToken[]): CodeHighlightToken[] {
-  const result: CodeHighlightToken[] = []
-  for (const token of tokens.sort((a, b) => a.from - b.from || b.to - a.to)) {
-    if (result.some(existing => token.from < existing.to && token.to > existing.from)) continue
-    result.push(token)
-  }
-  return result
-}
-
-function getCodeHighlightRules(language: string): { pattern: RegExp; className: string }[] | null {
-  const string = { pattern: /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/g, className: 'ml-code-string' }
-  const number = { pattern: /\b(?:0x[\da-f]+|\d+(?:\.\d+)?)\b/gi, className: 'ml-code-number' }
-  const comment = { pattern: /\/\/.*|\/\*[\s\S]*?\*\//g, className: 'ml-code-comment' }
-  const hashComment = { pattern: /#.*/g, className: 'ml-code-comment' }
-  const keyword = (words: string) => ({ pattern: new RegExp(`\\b(?:${words})\\b`, 'g'), className: 'ml-code-keyword' })
-  const type = (words: string) => ({ pattern: new RegExp(`\\b(?:${words})\\b`, 'g'), className: 'ml-code-type' })
-  const fn = { pattern: /\b([A-Za-z_$][\w$]*)\s*(?=\()/g, className: 'ml-code-function' }
-
-  if (['javascript', 'typescript'].includes(language)) {
-    return [comment, string, keyword('as|async|await|break|case|catch|class|const|continue|default|delete|do|else|export|extends|finally|for|from|function|get|if|import|in|instanceof|interface|let|new|of|return|set|static|super|switch|this|throw|try|type|typeof|var|void|while|yield'), type('boolean|number|string|unknown|never|any|object|Record|Promise|Array'), number, fn]
-  }
-  if (language === 'python') {
-    return [hashComment, string, keyword('and|as|assert|async|await|break|case|class|continue|def|del|elif|else|except|False|finally|for|from|global|if|import|in|is|lambda|match|None|nonlocal|not|or|pass|raise|return|True|try|while|with|yield'), number, fn]
-  }
-  if (['c', 'cpp', 'csharp', 'java', 'go', 'rust', 'php', 'objectivec'].includes(language)) {
-    return [comment, string, keyword('abstract|as|async|await|break|case|catch|class|const|continue|default|defer|do|else|enum|extends|false|finally|fn|for|foreach|func|if|implements|import|in|interface|match|namespace|new|null|package|private|protected|public|return|static|struct|switch|this|throw|trait|true|try|using|var|void|while'), type('bool|boolean|byte|char|decimal|double|float|int|long|short|string|uint|ulong|usize|i32|i64|u32|u64|String|Task'), number, fn]
-  }
-  if (language === 'swift') {
-    return [comment, string, keyword('actor|as|async|await|break|case|catch|class|continue|default|defer|deinit|do|else|enum|extension|fallthrough|false|for|func|guard|if|import|in|init|inout|is|let|nil|open|private|protocol|public|repeat|return|self|static|struct|subscript|super|switch|throw|throws|true|try|typealias|where|while|willSet|didSet'), type('Any|Bool|Character|Double|Float|Int|String|UInt'), number, fn]
-  }
-  if (language === 'kotlin') {
-    return [comment, string, keyword('abstract|as|break|by|catch|class|companion|const|constructor|continue|crossinline|data|do|else|enum|external|false|final|finally|for|fun|if|import|in|infix|init|inline|inner|interface|internal|is|lateinit|lazy|null|object|open|operator|out|override|package|private|protected|public|reified|return|sealed|super|suspend|this|throw|true|try|val|var|vararg|when|where|while'), type('Any|Boolean|Byte|Char|Double|Float|Int|List|Long|Map|Short|String'), number, fn]
-  }
-  if (language === 'ruby') {
-    return [
-      hashComment,
-      string,
-      { pattern: /:[A-Za-z_][\w!?]*/g, className: 'ml-code-string' },
-      keyword('BEGIN|END|alias|and|begin|break|case|class|def|defined?|do|else|elsif|end|ensure|false|for|if|in|module|next|nil|not|or|redo|rescue|retry|return|self|super|then|true|undef|unless|until|when|while|yield'),
-      { pattern: /@[A-Za-z_]\w*|@@[A-Za-z_]\w*|\$[A-Za-z_]\w*/g, className: 'ml-code-property' },
-      number,
-      fn,
-    ]
-  }
-  if (language === 'r') {
-    return [
-      hashComment,
-      string,
-      { pattern: /<-|->/g, className: 'ml-code-operator' },
-      keyword('break|else|for|function|if|in|Inf|library|NA|NaN|next|NULL|repeat|return|TRUE|FALSE|while'),
-      number,
-      fn,
-    ]
-  }
-  if (['json'].includes(language)) {
-    return [{ pattern: /"(?:\\.|[^"\\])*"\s*(?=:)/g, className: 'ml-code-property' }, string, number, keyword('true|false|null')]
-  }
-  if (['css', 'scss', 'less'].includes(language)) {
-    return [comment, { pattern: /#[\da-f]{3,8}\b/gi, className: 'ml-code-number' }, string, { pattern: /[.#]?[A-Za-z_-][\w-]*(?=\s*:)/g, className: 'ml-code-property' }, keyword('important|inherit|initial|unset|revert|none|block|inline|flex|grid|absolute|relative|fixed|sticky')]
-  }
-  if (language === 'markup') {
-    return [comment, { pattern: /<\/?[A-Za-z][\w:-]*/g, className: 'ml-code-keyword' }, { pattern: /\s([A-Za-z_:][\w:.-]*)(?==)/g, className: 'ml-code-property' }, string]
-  }
-  if (['sql'].includes(language)) {
-    return [
-      { pattern: /--.*|\/\*[\s\S]*?\*\//g, className: 'ml-code-comment' },
-      string,
-      { pattern: /\b(?:ADD|ALTER|AND|AS|ASC|BY|CREATE|DELETE|DESC|DISTINCT|DROP|FROM|GROUP|HAVING|IN|INSERT|INTO|IS|JOIN|KEY|LEFT|LIKE|LIMIT|NOT|NULL|ON|OR|ORDER|PRIMARY|RIGHT|SELECT|SET|TABLE|UPDATE|VALUES|WHERE)\b/gi, className: 'ml-code-keyword' },
-      number,
-    ]
-  }
-  if (['shell', 'powershell'].includes(language)) {
-    return [hashComment, string, { pattern: /\b(?:cd|cp|curl|echo|git|grep|ls|mkdir|mv|npm|pnpm|rm|sed|ssh|sudo|tar|where|dotnet)\b/g, className: 'ml-code-keyword' }, { pattern: /--?[\w-]+/g, className: 'ml-code-property' }, number]
-  }
-  if (language === 'markdown') {
-    return [{ pattern: /^#{1,6}.*/gm, className: 'ml-code-keyword' }, { pattern: /`[^`]+`/g, className: 'ml-code-string' }, { pattern: /\[[^\]]+\]\([^)]+\)/g, className: 'ml-code-function' }]
-  }
-  if (language === 'mermaid') {
-    return [
-      { pattern: /%%.*$/gm, className: 'ml-code-comment' },
-      { pattern: /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, className: 'ml-code-string' },
-      { pattern: /\b(?:flowchart|graph|sequenceDiagram|classDiagram|stateDiagram(?:-v2)?|erDiagram|journey|gantt|pie|gitGraph|mindmap|timeline|quadrantChart|xychart-beta|sankey-beta|block-beta|architecture-beta)\b/g, className: 'ml-code-keyword' },
-      { pattern: /\b(?:direction|subgraph|end|participant|actor|note|over|loop|alt|else|opt|par|and|rect|class|classDef|style|click|link|linkStyle|title|section|dateFormat|axisFormat|todayMarker|accTitle|accDescr)\b/g, className: 'ml-code-type' },
-      { pattern: /\b\d+(?:\.\d+)?\b/g, className: 'ml-code-number' },
-      { pattern: /(?:-->>|->>|-->|---|-.->|==>|===|~~~|--|->|\+\+|--)/g, className: 'ml-code-operator' },
-    ]
-  }
-  if (language === 'latex') {
-    return [
-      { pattern: /%.*/g, className: 'ml-code-comment' },
-      { pattern: /\\[A-Za-z@]+|\\./g, className: 'ml-code-keyword' },
-      { pattern: /\b\d+(?:\.\d+)?\b/g, className: 'ml-code-number' },
-      { pattern: /[&_^=+\-*/]/g, className: 'ml-code-operator' },
-    ]
-  }
-  if (language === 'yaml') {
-    return [
-      { pattern: /#.*/g, className: 'ml-code-comment' },
-      { pattern: /"(?:\\.|[^"\\])*"|'(?:''|[^'])*'/g, className: 'ml-code-string' },
-      { pattern: /^\s*([A-Za-z0-9_.-]+)(?=\s*:)/gm, className: 'ml-code-property' },
-      { pattern: /\b(?:true|false|null|yes|no|on|off)\b/gi, className: 'ml-code-keyword' },
-      { pattern: /\b[-+]?\d+(?:\.\d+)?\b/g, className: 'ml-code-number' },
-      { pattern: /^\s*(-)(?=\s+)/gm, className: 'ml-code-operator' },
-    ]
-  }
-  if (language === 'toml') {
-    return [
-      { pattern: /#.*$/gm, className: 'ml-code-comment' },
-      { pattern: /"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\])*"|'(?:[^'])*'/g, className: 'ml-code-string' },
-      { pattern: /^\s*\[[A-Za-z0-9_.-]+\]\s*$/gm, className: 'ml-code-keyword' },
-      { pattern: /^\s*[A-Za-z0-9_.-]+(?=\s*=)/gm, className: 'ml-code-property' },
-      { pattern: /\b(?:true|false)\b/g, className: 'ml-code-keyword' },
-      { pattern: /\b[-+]?(?:\d+(?:\.\d+)*|\d+\.\d+)(?:_?\d)*\b/g, className: 'ml-code-number' },
-    ]
-  }
-  if (['verilog', 'systemverilog'].includes(language)) {
-    return [
-      { pattern: /\/\/.*|\/\*[\s\S]*?\*\//g, className: 'ml-code-comment' },
-      string,
-      {
-        pattern: /\b(?:always|always_comb|always_ff|assign|begin|bit|case|default|else|end|endcase|endgenerate|endmodule|generate|input|interface|logic|module|negedge|output|parameter|posedge|reg|return|struct|typedef|wire|while)\b/g,
-        className: 'ml-code-keyword',
-      },
-      { pattern: /\b(?:logic|reg|wire)\s*(?:\[[^\]]+\])?\s*(?=[A-Za-z_])/g, className: 'ml-code-type' },
-      number,
-    ]
-  }
-  if (language === 'ini') {
-    return [
-      { pattern: /^[;#].*$/gm, className: 'ml-code-comment' },
-      { pattern: /^\s*\[[^\]]+\]\s*$/gm, className: 'ml-code-keyword' },
-      { pattern: /^\s*[^=\n]+(?=\s*=)/gm, className: 'ml-code-property' },
-      { pattern: /\b(?:true|false|yes|no|on|off)\b/gi, className: 'ml-code-keyword' },
-      number,
-    ]
-  }
-  if (language === 'diff') {
-    return [
-      { pattern: /^diff .*|^index .*|^--- .*|^\+\+\+ .*/gm, className: 'ml-code-comment' },
-      { pattern: /^@@.*@@$/gm, className: 'ml-code-keyword' },
-      { pattern: /^\+[^\n]*/gm, className: 'ml-code-string' },
-      { pattern: /^-[^\n]*/gm, className: 'ml-code-operator' },
-    ]
-  }
-  return null
-}
-
 const editorExtensions = [
   MarkdownFrontMatter,
   MarkdownShortcuts,
   ContinuousInlineInput,
   MarkdownEmoji,
   CjkAutoSpacing,
+  LongDocumentLayout,
   TypographyProjection,
   MarkdownHighlight,
   MarkdownAlert,
@@ -4487,6 +4272,7 @@ export type EditorCreationOptions = {
   sourceSelectionChange?: (selection: { rect: { x: number; y: number; w: number; h: number } | null; hasSelection: boolean }) => void
   /** 可视化模式拼写检查（默认开启；Android WebView 红线干扰编辑，宿主可关）。 */
   spellCheck?: boolean
+  suppressTouchFocus?: boolean
 }
 
 const sourceContextMenus = new WeakMap<Editor, NonNullable<EditorCreationOptions['sourceContextMenu']>>()
@@ -4500,11 +4286,11 @@ export function createEditor(
 ): Editor {
   // Apply the host's initial preference before creating the document view.
   // Enabling it afterwards rebuilds decorations across the whole document.
-  codeHighlightVisible = options.codeHighlightVisible ?? codeHighlightVisible
   // 触屏焦点守卫（Android）：任务勾选/代码控件等组件点击不弹软键盘。
-  const isAndroidHost = document.documentElement.classList.contains('markleaf-host-android')
+  const suppressTouchFocus = options.suppressTouchFocus ?? false
   let focusSuppressDeadline = 0
   const extensions = editorExtensions.map(extension => {
+    if (extension.name === CodeBlockHighlight.name) return CodeBlockHighlight.configure({ enabled: options.codeHighlightVisible ?? false })
     if (extension.name === 'starterKit') {
       return extension.configure({
         trailingNode: { notAfter: ['codeBlock'] },
@@ -4513,16 +4299,20 @@ export function createEditor(
     }
     return extension
   })
+  const prose = plainProseDocument(content)
+  // The initial ProseMirror view has no plugins. Keep it detached until
+  // visual breaks exist, otherwise Chromium lays out the unsplit text first.
+  const deferredMount = !!prose || (content.length >= 256 * 1024 && content.split('\n').some(line => line.length >= 256 * 1024))
   const editor = new Editor({
-    element,
+    element: deferredMount ? document.createElement('div') : element,
     enableInputRules: flattenExtensions(extensions)
       .filter(extension => !continuousInlineMarkNames.has(extension.name))
       .map(extension => extension.name),
     extensions: options.themedVisualSelection
       ? [...extensions, ThemedSelection]
       : extensions,
-    content: protectFootnoteDefinitionsForVisualMarkdown(normalizeDisplayMathAfterList(content)),
-    contentType: 'markdown',
+    content: prose ?? visualSource(content),
+    contentType: prose ? 'json' : 'markdown',
     autofocus: false,
     editable: !readOnly,
     editorProps: {
@@ -4605,7 +4395,7 @@ export function createEditor(
         focus: (_view, event) => {
           // 任务勾选的 toggle 链会显式 chain().focus()，pointerdown 拦不住；
           // 守卫窗口内的焦点直接放弃，对齐桌面“点勾选不弹键盘”的直觉。
-          if (isAndroidHost && Date.now() < focusSuppressDeadline) {
+          if (suppressTouchFocus && Date.now() < focusSuppressDeadline) {
             (event.target as HTMLElement | null)?.blur?.()
           }
           return false
@@ -4626,6 +4416,8 @@ export function createEditor(
       transformPastedHTML: sanitizePastedHtml,
     },
   })
+
+  if (deferredMount) element.append(editor.view.dom)
   if (options.allowTableColumnResize === false) setTableLayoutEnabled(editor, false)
   normalizeTableCaptions(editor)
   if (options.sourceContextMenu) sourceContextMenus.set(editor, options.sourceContextMenu)
@@ -4653,12 +4445,19 @@ export function replaceEditorDocument(
   return createEditor(element, content, readOnly, options)
 }
 
+// Keep source probes and host updates on the same Markdown dialect as initial loading.
+function visualSource(content: string) {
+  return protectFootnoteDefinitionsForVisualMarkdown(normalizeDisplayMathAfterList(content))
+}
+
+export function parseEditorMarkdown(editor: Editor, content: string): JSONContent | undefined {
+  return plainProseDocument(content) ?? editor.markdown?.parse(visualSource(content))
+}
+
 /** Apply a text host's external update without replacing the editor or its DOM.
  * The host must suppress its change callback while calling this function. */
 export function updateEditorMarkdown(editor: Editor, content: string): void {
-  const selection = editor.state.selection
-  const source = protectFootnoteDefinitionsForVisualMarkdown(normalizeDisplayMathAfterList(content))
-  const parsed = editor.markdown?.parse(source)
+  const parsed = parseEditorMarkdown(editor, content)
   if (parsed?.content?.length) {
     const next = editor.schema.nodeFromJSON(parsed)
     const before = editor.state.doc.content
@@ -4667,22 +4466,30 @@ export function updateEditorMarkdown(editor: Editor, content: string): void {
       const end = before.findDiffEnd(next.content)!
       const overlap = Math.max(0, from - Math.min(end.a, end.b))
       const transaction = editor.state.tr.replace(from, end.a + overlap, next.slice(from, end.b + overlap))
-      if (transaction.doc.eq(next)) editor.view.dispatch(transaction.setMeta('preventUpdate', true).setMeta('addToHistory', false))
-      else editor.commands.setContent(source, { contentType: 'markdown', emitUpdate: false })
+      if (transaction.doc.eq(next)) {
+        // If the text under the caret itself was replaced, keep the column
+        // within that textblock instead of jumping to the end of the edit.
+        const { $from, empty } = editor.state.selection
+        if (empty && from <= $from.pos && $from.pos < end.a && $from.parent.isTextblock
+          && $from.start() <= from && end.a <= $from.end()) {
+          const target = transaction.doc.resolve(Math.min(from, transaction.doc.content.size))
+          if (target.parent.type === $from.parent.type && target.start() === $from.start() && end.b <= target.end()) {
+            transaction.setSelection(TextSelection.create(transaction.doc, Math.min(target.end(), $from.pos)))
+          }
+        }
+        editor.view.dispatch(transaction.setMeta('preventUpdate', true).setMeta('addToHistory', false))
+      }
+      else editor.commands.setContent(visualSource(content), { contentType: 'markdown', emitUpdate: false })
     }
   } else {
-    editor.commands.setContent(source, { contentType: 'markdown', emitUpdate: false })
+    editor.commands.setContent(visualSource(content), { contentType: 'markdown', emitUpdate: false })
   }
   normalizeTableCaptions(editor)
   originalListMarkdown.delete(editor)
   if (hasListFormattingThatNeedsPreservation(content)) {
     originalListMarkdown.set(editor, { doc: editor.state.doc, markdown: content })
   }
-  const size = editor.state.doc.content.size
-  editor.view.dispatch(editor.state.tr.setSelection(TextSelection.between(
-    editor.state.doc.resolve(Math.min(selection.from, size)),
-    editor.state.doc.resolve(Math.min(selection.to, size)),
-  )).setMeta('addToHistory', false))
+  // Keep the transaction's mapped selection for changes outside the cursor block.
 }
 
 /** Parse clipboard plain text through the same complete Markdown pipeline used
@@ -4976,8 +4783,8 @@ export function shouldParsePastedTextAsMarkdown(editor: Editor, plainText: strin
 }
 
 export function setCodeHighlightVisible(editor: Editor, visible: boolean): void {
-  if (codeHighlightVisible === visible) return
-  codeHighlightVisible = visible
+  if (codeHighlightVisible.get(editor) === visible) return
+  codeHighlightVisible.set(editor, visible)
   // Display-only transactions must not cause StarterKit to append content.
   editor.view.dispatch(editor.state.tr.setMeta('skipTrailingNode', true))
 }
@@ -5002,12 +4809,9 @@ export function getMarkdown(editor: Editor): string {
   const stabilized = autoConvertUnsafeEmphasis
     ? stabilizeUnsafeEmphasisMarkdown(protectedMarkdown)
     : protectedMarkdown
-  // Tiptap 会统一转义普通文本中的下划线。单词内部下划线并不构成强调边界，
-  // 因此恢复这一种无歧义的字面形式；语法偏好本身由各 AST renderer 决定。
-  const output = stabilized.replace(/([\p{L}\p{N}])\\_([\p{L}\p{N}])/gu, '$1_$2')
   const markerSafeOutput = escapeMarkdownLiteralSymbols
-    ? output
-    : removeMarkdownLiteralEscapes(output)
+    ? stabilized
+    : removeMarkdownLiteralEscapes(stabilized)
   const finalOutput = escapeLiteralSymbols ? markerSafeOutput : decodeLiteralSymbols(markerSafeOutput)
   return finalOutput.replace(/\u0000markleaf-formula-(\d+)\u0000/g, (_, index: string) => formulaParts[Number(index)] ?? '')
 }
@@ -5391,6 +5195,7 @@ function countVisualLinesBetweenPositions(editor: Editor, from: number, to: numb
 }
 
 function stabilizeUnsafeEmphasisMarkdown(markdown: string): string {
+  if (!markdown.includes('*')) return markdown
   const emphasisRanges = collectParsedEmphasisRanges(markdown)
   // 按行识别围栏，只有行首（可带 0–3 空格）的 ``` / ~~~ 才是真正的代码围栏。
   // 旧的正则分割会被行内文本里的 ``` 干扰（例如 “` ```mermaid `” 说明文字），
@@ -5826,14 +5631,13 @@ function semanticTableText(table: any): string {
 }
 /**
  * 把序列化 HTML 转回 Markdown，全程不实例化第二个编辑器。
- * 路径：generateJSON（与 createEditor 的 parse 相同的 HTML→JSON 通道，
- * 但仅构建 schema，无视图、无全局监听）→ 主编辑器的 markdown 扩展
- * serialize → 字面标记保护（== 高亮）。之前的临时 createEditor 会注册
+ * 复用主编辑器的 schema 解析 DOM，再用 Markdown 扩展序列化并保护字面标记。
+ * 避免重复展开已扁平化的扩展列表。之前的临时 createEditor 会注册
  * 全局事件监听并在销毁时触发主编辑器选区重算，大选区导出（复制、
  * 恢复快照）时表现为选区高亮白闪与导出卡顿。
  */
 function markdownFromSerializedHTML(editor: Editor, html: string): string {
-  const json = generateJSON(html, editor.extensionManager.extensions) as JSONContent
+  const json = ProseMirrorDOMParser.fromSchema(editor.schema).parse(elementFromString(html)).toJSON() as JSONContent
   // 主编辑器的 markdown 序列化由扩展管理器提供；直接走同一入口。
   const manager = (editor as unknown as {
     markdown?: { serialize: (doc: JSONContent) => string }
@@ -6020,6 +5824,19 @@ function findEditorMatches(editor: Editor, query: string, caseSensitive: boolean
   return matches
 }
 
+const diagramCounts = new WeakMap<ProseMirrorNode, number>()
+function countDiagrams(doc: ProseMirrorNode): number {
+  const saved = diagramCounts.get(doc)
+  if (saved !== undefined) return saved
+  let count = 0
+  doc.descendants(node => {
+    if (node.type.name === 'mermaid' || isMermaidCodeBlock(node)) count++
+    return !node.isTextblock
+  })
+  diagramCounts.set(doc, count)
+  return count
+}
+
 export function getEditorCommandState(editor: Editor): EditorCommandState {
   const tableRect = getTableOperationRect(editor)
   let headingLevel: number | null = null
@@ -6045,10 +5862,7 @@ export function getEditorCommandState(editor: Editor): EditorCommandState {
   const frontMatterActive = editor.isActive('frontMatter')
   const frontMatterText = frontMatterActive ? editor.state.selection.$from.parent.textContent : null
   const selectedMermaid = getSelectedMermaid(editor)
-  let mermaidCount = 0
-  editor.state.doc.descendants((node) => {
-    if (node.type.name === 'mermaid' || isMermaidCodeBlock(node)) mermaidCount += 1
-  })
+  const mermaidCount = countDiagrams(editor.state.doc)
   const footnoteDefinition = parseFootnoteDefinitionText(editor.state.selection.$from.parent.textContent)
   const caption = selectedImage
     ? (typeof selectedImage.attrs.caption === 'string' && selectedImage.attrs.caption.length > 0 ? selectedImage.attrs.caption : null)
@@ -6283,9 +6097,9 @@ export function executeEditorCommand(
       const current = getCurrentCodeBlock(editor)
       if (!editor.isEditable || !current || !isFormatterSupportedLanguage(current.language)) return false
       if (!editor.state.selection.empty) {
-        void formatSelectedCodeBlock(editor)
+        requestFormatting(editor, formatSelectedCodeBlock(editor))
       } else {
-        void formatCurrentCodeBlock(editor)
+        requestFormatting(editor, formatCurrentCodeBlock(editor))
       }
       return true
     },
@@ -7079,12 +6893,33 @@ function setCodeBlockLanguage(editor: Editor, text?: string): boolean {
   return true
 }
 
+const pendingFormats = new WeakMap<Editor, Set<Promise<boolean>>>()
+
+export function pendingCodeFormats(editor: Editor): Promise<boolean>[] {
+  return [...(pendingFormats.get(editor) ?? [])]
+}
+
+function requestFormatting(editor: Editor, task: Promise<boolean>): void {
+  const pending = pendingFormats.get(editor) ?? new Set<Promise<boolean>>()
+  pendingFormats.set(editor, pending)
+  pending.add(task)
+  void task.then(() => pending.delete(task), () => pending.delete(task))
+}
+
+function captureFormatTarget(editor: Editor) {
+  const { doc, selection } = editor.state
+  return () => !editor.isDestroyed && editor.isEditable && editor.state.doc === doc
+    && editor.state.selection.eq(selection)
+}
+
 export async function formatCurrentCodeBlock(editor: Editor): Promise<boolean> {
   const current = getCurrentCodeBlock(editor)
   const language = current?.language
   if (!editor.isEditable || !current || !isFormatterSupportedLanguage(language)) return false
 
+  const currentTarget = captureFormatTarget(editor)
   const result = await formatCode(current.node.textContent, language ?? '')
+  if (!currentTarget()) return false
   const formatted = result.status === 'formatted' ? result.code.replace(/\n$/, '') : null
   if (!formatted || formatted === current.node.textContent) return false
 
@@ -7201,6 +7036,7 @@ export async function formatSelectedCodeBlock(editor: Editor): Promise<boolean> 
   const followingNewline = parent.textContent.indexOf('\n', toOffset)
   toOffset = followingNewline === -1 ? parent.content.size : followingNewline
 
+  const currentTarget = captureFormatTarget(editor)
   const original = parent.textContent.slice(fromOffset, toOffset)
 
   if (supportsExternalFormatterSelectionLineRanges(language)) {
@@ -7212,6 +7048,7 @@ export async function formatSelectedCodeBlock(editor: Editor): Promise<boolean> 
       startLine: marked.startLine,
       endLine: marked.endLine,
     })
+    if (!currentTarget()) return false
     const formattedFullCode = result.status === 'formatted' ? result.code : null
     if (!formattedFullCode) return false
     const formattedSelection = extractJavaFormattedSelection(formattedFullCode, marked.markerId)
@@ -7237,6 +7074,7 @@ export async function formatSelectedCodeBlock(editor: Editor): Promise<boolean> 
     line.startsWith(baseIndent) ? line.slice(baseIndent.length) : line.replace(/^[ \t]+/, '')
   )).join('\n')
   const result = await formatCode(dedented, language ?? '')
+  if (!currentTarget()) return false
   const formattedBody = result.status === 'formatted' ? result.code.replace(/\n$/, '') : null
   if (!formattedBody) return false
   const formatted = formattedBody.split('\n')
@@ -7277,95 +7115,6 @@ function replaceSelectedCodeBlockText(
   editor.view.dispatch(transaction.scrollIntoView())
   restoreCodeBlockScrollPosition(scrollingElement, scrollTop, scrollLeft)
   return true
-}
-
-function applyLineDiffForRange(
-  originalCode: string,
-  originalLines: string[],
-  formattedLines: string[],
-  startLine: number,
-  endLine: number,
-): { code: string; replacementStart: number; replacementEnd: number } {
-  return { code: originalCode, replacementStart: 0, replacementEnd: 0 }
-  /*
-  const operations = diffFormattedLines(originalLines, formattedLines)
-  const operations = diffFormattedLines(originalLines, formattedLines)
-  const output: string[] = []
-  const operations = diffFormattedLines(originalLines, formattedLines)
-  console.log('DEBUG diff', { originalLines, formattedLines, operations, startLine, endLine })
-  const output: string[] = []
-  let originalIndex = 0
-  let formattedIndex = 0
-  let replacementStart: number | null = null
-  let replacementEnd: number | null = null
-
-  const recordBoundary = (index: number) => {
-    if (index === startLine - 1 && replacementStart === null) replacementStart = output.length
-    if (index === endLine && replacementEnd === null) replacementEnd = output.length
-  }
-
-  let operationIndex = 0
-  while (operationIndex < operations.length || originalIndex < originalLines.length) {
-    recordBoundary(originalIndex)
-    if (operationIndex >= operations.length) {
-      output.push(originalLines[originalIndex]!)
-      originalIndex += 1
-      recordBoundary(originalIndex)
-      continue
-    }
-
-    if (operations[operationIndex]!.type === 'equal') {
-      output.push(originalLines[originalIndex]!)
-      formattedIndex += 1
-      originalIndex += 1
-      recordBoundary(originalIndex)
-      operationIndex += 1
-      recordBoundary(originalIndex)
-      continue
-    }
-
-    const deleted: string[] = []
-    const inserted: string[] = []
-    const hunkOriginalStart = originalIndex
-    while (operationIndex < operations.length && operations[operationIndex]!.type !== 'equal') {
-      const operation = operations[operationIndex]!
-      if (operation.type === 'delete') {
-        deleted.push(operation.originalLine!)
-        originalIndex += 1
-        recordBoundary(originalIndex)
-      }
-      if (operation.type === 'insert') {
-        inserted.push(operation.formattedLine!)
-        formattedIndex += 1
-      }
-      recordBoundary(originalIndex)
-      operationIndex += 1
-    }
-
-    const intersectsSelection = hunkOriginalStart < endLine && originalIndex > startLine - 1
-    if (!intersectsSelection) {
-      output.push(...deleted)
-    } else {
-      const beforeCount = Math.max(0, Math.min(deleted.length, startLine - 1 - hunkOriginalStart))
-      const afterCount = Math.max(0, Math.min(deleted.length - beforeCount, originalIndex - endLine))
-      const before = deleted.slice(0, beforeCount)
-      const after = deleted.slice(deleted.length - afterCount)
-      output.push(...before)
-      if (replacementStart === null) replacementStart = output.length
-      output.push(...inserted)
-      if (replacementEnd === null) replacementEnd = output.length
-      output.push(...after)
-    }
-    recordBoundary(originalIndex)
-  }
-
-  if (replacementStart === null) replacementStart = output.length
-  return {
-    code: output.join('\n'),
-    replacementStart,
-    replacementEnd,
-  }
-  */
 }
 
 export function normalizeCurrentInlineCode(editor: Editor): boolean {
@@ -7725,14 +7474,17 @@ function changeImageSource(editor: Editor, src?: string): boolean {
   if (!selectedImage || !src) {
     return false
   }
-  editor.view.dispatch(editor.state.tr.setNodeMarkup(selection.from, undefined, {
+  const transaction = editor.state.tr.setNodeMarkup(selection.from, undefined, {
     ...selectedImage.attrs,
     src,
     rotation: 0,
     aspectRatio: null,
     width: null,
     height: null,
-  }))
+  })
+  const replacement = transaction.doc.nodeAt(selection.from)
+  if (replacement && typeof replacement.attrs.widthPercent === 'number') pendingImageReplacements.add(replacement)
+  editor.view.dispatch(transaction)
   return true
 }
 

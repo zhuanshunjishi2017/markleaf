@@ -2,7 +2,7 @@ import { mathInlineTokenizer, mathBlockTokenizer, normalizeMathSource } from './
 import { InputRule, Node } from '@tiptap/core'
 import { Plugin } from '@tiptap/pm/state'
 import type { EditorView } from '@tiptap/pm/view'
-import { renderMathElement } from './katex-runtime'
+import { cancelMathRender, renderMathElement } from './katex-runtime'
 
 type MathNodeContent = { content?: Array<{ text?: string }> }
 
@@ -34,10 +34,21 @@ function closeInlineMathAfterComposition(view: EditorView, compositionStart: num
   const $from = selection.$from
   if (!$from.parent.isTextblock || $from.parent.type.spec.code) return
 
-  const parentStart = $from.start($from.depth)
-  const cursorOffset = $from.parentOffset
+  // Offsets in textContent exclude structural positions (hard breaks, math
+  // atoms). Search only the continuous text run that ends at this caret.
+  let run = 0, text = ''
+  $from.parent.forEach((child, offset) => {
+    if (offset >= $from.parentOffset) return
+    if (child.isText && !child.marks.some(mark => mark.type.spec.code)) {
+      text += child.text!.slice(0, $from.parentOffset - offset)
+    } else {
+      run = offset + child.nodeSize
+      text = ''
+    }
+  })
+  const parentStart = $from.start() + run
+  const cursorOffset = text.length
   const compositionOffset = Math.max(0, compositionStart - parentStart)
-  const text = $from.parent.textContent
   const closing = text.lastIndexOf('$', cursorOffset - 1)
   if (closing < compositionOffset || closing <= 0 || escapedAt(text, closing)) return
   const opening = text.lastIndexOf('$', closing - 1)
@@ -59,12 +70,15 @@ function closeInlineMathAfterComposition(view: EditorView, compositionStart: num
 
 function renderMathNode(element: HTMLElement, latex: string, displayMode: boolean): void {
   if (latex.length === 0) {
+    cancelMathRender(element)
+    delete element.dataset.renderState
+    element.removeAttribute('title')
     element.textContent = '...'
     element.classList.add('markleaf-math-placeholder')
     return
   }
   element.classList.remove('markleaf-math-placeholder')
-  renderMathElement(element, latex, displayMode)
+  renderMathElement(element, latex, displayMode, displayMode ? () => scheduleBlockMathFit(element) : undefined)
 }
 
 /// 同一帧内请求拟合的块统一处理：逐块拟合时每个块都要「读宽度 → 写测量样式 →
@@ -73,6 +87,10 @@ function renderMathNode(element: HTMLElement, latex: string, displayMode: boolea
 /// 整批只触发固定次重排，而每个块的判定结果与逐块处理完全一致。
 const pendingBlockMathFits = new Set<HTMLElement>()
 let blockMathFitHandle = 0
+
+export function refitBlockMath(root: ParentNode): void {
+  for (const block of root.querySelectorAll<HTMLElement>('.markleaf-math-block')) scheduleBlockMathFit(block)
+}
 
 function scheduleBlockMathFit(container: HTMLElement): void {
   pendingBlockMathFits.add(container)
@@ -92,8 +110,7 @@ type BlockMathMeasurement = {
   available: number
 }
 
-/// 让块级公式缩放到正好放下：KaTeX 内部全部用 em 单位布局，
-/// 缩放容器 font-size 即可按比例缩放整段公式，避免长公式产生横向滚动条。
+// KaTeX 使用 em 布局。优先适配可用宽度，缩到可读下限后保留块内滚动。
 function fitBlockMathBatch(containers: HTMLElement[]): void {
   const measurements: BlockMathMeasurement[] = []
   for (const container of containers) {
@@ -133,7 +150,7 @@ function fitBlockMathBatch(containers: HTMLElement[]): void {
     item.container.style.width = item.width
     const natural = naturals[index]!
     if (natural <= item.available) continue
-    item.container.style.fontSize = `${((bases[index]! * item.available) / natural).toFixed(2)}px`
+    item.container.style.fontSize = `${Math.max(Math.min(12, bases[index]!), bases[index]! * (item.available - 2) / natural).toFixed(2)}px`
   }
 }
 
@@ -220,7 +237,12 @@ export const MathInline = Node.create({
             const start = compositionStart
             compositionStart = null
             if (start === null) return false
-            window.setTimeout(() => closeInlineMathAfterComposition(view, start), 0)
+            const { doc, selection } = view.state
+            window.setTimeout(() => {
+              if (!view.isDestroyed && view.state.doc === doc && selection.eq(view.state.selection)) {
+                closeInlineMathAfterComposition(view, start)
+              }
+            }, 0)
             return false
           },
         },
@@ -234,7 +256,7 @@ export const MathInline = Node.create({
       span.className = 'markleaf-math markleaf-math-inline'
       span.contentEditable = 'false'
       renderMathNode(span, node.textContent, false)
-      return { dom: span }
+      return { dom: span, destroy: () => cancelMathRender(span) }
     }
   },
 })
@@ -346,6 +368,7 @@ export const MathBlock = Node.create({
           return true
         },
         destroy: () => {
+          cancelMathRender(div)
           pendingBlockMathFits.delete(div)
           observer.disconnect()
         },

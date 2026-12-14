@@ -1,3 +1,4 @@
+import { recordAssets } from './assets.mjs'
 import { build } from 'esbuild'
 import { copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, resolve, join } from 'node:path'
@@ -11,13 +12,8 @@ const result = await build({
   format: 'cjs',
   target: 'node20',
   external: ['vscode'],
-  plugins: [{ name: 'shared-document-kernel', setup(builder) {
-    builder.onResolve({ filter: /^@markleaf\/editor-core\/document$/ }, () => ({ path: './DocumentCore/document-kernel.cjs', external: true }))
-  } }],
 })
-await mkdir('dist/DocumentCore', { recursive: true })
-await copyFile('../../packages/editor-core/dist/document-kernel.cjs', 'dist/DocumentCore/document-kernel.cjs')
-await copyFile('../../packages/editor-core/dist/document-kernel-LICENSES.txt', 'dist/DocumentCore/document-kernel-LICENSES.txt')
+await rm('dist/DocumentCore', { recursive: true, force: true })
 await copyFile('../../LICENSE', 'dist/LICENSE')
 await copyFile('../../THIRD-PARTY-NOTICES.md', 'dist/THIRD-PARTY-NOTICES.md')
 await mkdir('../../artifacts', { recursive: true })
@@ -48,3 +44,5 @@ for (const [directory, manifest] of packages) {
   notices.push(`${manifest.name}@${manifest.version}: ${manifest.license ?? 'see package license'}`)
 }
 await writeFile('dist/export-licenses/INDEX.txt', notices.sort().join('\n') + '\n')
+
+await recordAssets(process.cwd())

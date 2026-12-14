@@ -172,6 +172,7 @@ let tableColumnResizePreferred = true
 const editorCreationOptions = {
   allowTableColumnResize: true,
   spellCheck: !isAndroidHost,
+  suppressTouchFocus: isAndroidHost,
   themedVisualSelection: themedVisualSelectionEnabled,
   handlePaste: handleVisualEditorPaste,
   sourceContextMenu: ({ clientX, clientY }: { clientX: number; clientY: number }) => {

@@ -4,7 +4,7 @@
 
 MarkLeaf の Tiptap/ProseMirror 編集コア、KaTeX、Mermaid、組版スタイルを使い、VS Code 内で Markdown を閲覧・ビジュアル編集できます。TypeScript 製の拡張機能は VS Code の API と Webview を利用し、独立した Electron 依存関係やデスクトップシェルを追加しません。
 
-**0.3.1 は VS Code 1.120 以降に対応します。** 上部に書式・編集・表示・エクスポートをまとめ、下部でソース、エンコード、改行コード、ズームを操作できます。長文中の通常の段落は変更範囲ごとに同期し、数式は表示領域の近くから描画します。ローカル画像の参照はまとめて解決します。設定は 38 項目、キーを割り当てられる書式操作は 70 項目です。
+**0.3.2 は VS Code 1.120 以降に対応します。** 上部に書式・編集・表示・エクスポートをまとめ、下部でソース、エンコード、改行コード、ズームを操作できます。長文中の通常の段落は変更範囲ごとに同期し、数式は表示領域の近くから描画します。ローカル画像の参照はまとめて解決します。設定は 38 項目、キーを割り当てられる書式操作は 70 項目です。
 
 ツールバーの「表示 → アウトライン」からアウトラインを表示できます。Windows デスクトップ版に合わせた階層、見出し検索、展開・折りたたみ、現在の見出しへの移動、キーボード操作と表示中の項目への追従を提供します。サイドバーと区切り線は表示領域の高さを満たし、一覧は独立してスクロールします。長い見出しはホバーで全文を確認できます。既存の markleaf.showOutline 設定は維持されます。
 
@@ -27,20 +27,20 @@ MarkLeaf の Tiptap/ProseMirror 編集コア、KaTeX、Mermaid、組版スタイ
 
 PDF・画像・プレビュー・印刷にはインストール済みの **Chrome/Edge** を使い、ブラウザーを同梱・ダウンロードしません。見つからない場合は実行ファイルを選択するか、**MarkLeaf: Export Browser Path**（`markleaf.exportBrowserPath`、マシン設定）を指定してください。macOS の例：`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`。既存セッションには接続せず、一時プロファイルを処理完了・キャンセル時に解放します。
 
-同期完了後に VS Code `TextDocument` のスナップショットを取得し、Markdown の保存・変更はしません。未同期の競合、画像読み取り、数式・図の解析に失敗した場合は停止し、元のエラーを表示します。ローカル・ワークスペース・HTTP/HTTPS の画像を文書 URI から読み込んで埋め込みます（1 枚 16 MiB まで）。ネットワーク画像はアクセス可能である必要があります。本文フォントはシステムのフォントを使い、KaTeX フォントのみ埋め込みます。中断時に書き込み済みの分割ファイルは結果に表示します。
+同期完了後に VS Code `TextDocument` のスナップショットを取得し、Markdown の保存・変更はしません。未同期の競合、画像読み取り、数式・図の解析に失敗した場合は停止し、元のエラーを表示します。ローカル・ワークスペース・HTTP/HTTPS の画像を文書 URI から読み込んで埋め込みます（1 枚 16 MiB まで）。ネットワーク画像はアクセス可能である必要があります。本文フォントはシステムのフォントを使い、KaTeX フォントのみ埋め込みます。中断時に書き込み済みの分割ファイルは結果に表示します。 埋め込み画像は重複分を含めてエンコード後の合計が 64 MiB までです。
 
 リモート拡張ホストでは、そのホストのファイルシステムとインストール済みブラウザーを使ってファイルを出力できます。対話プレビューと印刷はローカルのデスクトップ VS Code に限定します。SSH/WSL では出力後にローカルで開いてください。Windows/Linux/リモート環境と実際の印刷機器での検証は別途必要です。
 
 
 ## インストールと文書の表示
 
-ローカルで `artifacts/markleaf-vscode-0.3.1.vsix` を生成し、VS Code の **Install from VSIX…** でインストールします。リポジトリのルートから次のコマンドも使えます。
+ローカルで `artifacts/markleaf-vscode-0.3.2.vsix` を生成し、VS Code の **Install from VSIX…** でインストールします。リポジトリのルートから次のコマンドも使えます。
 
 ```bash
-code --install-extension artifacts/markleaf-vscode-0.3.1.vsix
+code --install-extension artifacts/markleaf-vscode-0.3.2.vsix
 ```
 
-0.3.1 は VS Code 1.120 以降に対応します。Markdown と `.mdown`、`.mkd` などの別名はビジュアルエディターで開きます。エクスプローラーの **MarkLeaf: ドキュメントを開く** では、JSON、ソースコード、ログ、拡張子のないテキストを元の内容・文字コード・改行のまま標準テキストエディターで開けます。開いている Markdown は **Reopen Editor With… → MarkLeaf** または **Ctrl/Cmd+Shift+V** で切り替えられます。
+0.3.2 は VS Code 1.120 以降に対応します。Markdown と `.mdown`、`.mkd` などの別名はビジュアルエディターで開きます。エクスプローラーの **MarkLeaf: ドキュメントを開く** では、JSON、ソースコード、ログ、拡張子のないテキストを元の内容・文字コード・改行のまま標準テキストエディターで開けます。開いている Markdown は **Reopen Editor With… → MarkLeaf** または **Ctrl/Cmd+Shift+V** で切り替えられます。
 
 VSIX のアップグレード後は文書を保存し、**Developer: Reload Window** でウィンドウ全体を再読み込みしてください。設定ページに古い項目しかない場合や、`markleaf.shortcuts` が未登録と表示される場合も同様です。拡張機能ホストだけを再起動すると、古い設定登録情報が残る場合があります。
 
@@ -125,9 +125,11 @@ MarkLeaf メニューが表示するのは `markleaf.shortcuts` の有効な設�
 
 文書、保存、未保存状態、編集履歴は VS Code の `TextDocument` が管理します。ソース表示・横並び表示も同じ文書を共有します。連続入力の取り消しは同期単位で行い、IME 入力は変換確定後に同期します。「已同步到 VS Code」はテキストバッファへの反映を表し、ディスク保存の有無は VS Code の未保存表示で判断します。
 
-Webview は一度に 1 件の編集を送り、バージョン確認後に蓄積した変更を送ります。自身の編集確認ではエディタを作り直しません。他の表示が文書を変えた場合、古い編集で上書きせず、未同期内容を保持して「将未同步内容打开为草稿」（未同期内容を下書きとして開く）を提供します。VS Code が下書きを開くと現在のファイルを再読み込みするので、ソース側で内容を統合してください。
+各ビューは前の変更の確認を待ってから次の編集を送信します。競合時は、ローカルの内容を隣の無題の下書きに残します。「未同期の下書きを開く」で下書きに戻り、元のビューを更新してから、手動でマージして保存してください。
 
-各ファイルの MarkLeaf ビジュアル表示は 1 つで、標準ソースと横並びにできます。非表示のビューも未完了入力を保持します。通常の保存は同期を待ちますが、VS Code 終了時は保存処理の参加機能を省略する場合があります。閉じる前に同期を確認し、競合した内容は先に下書きとして開いてください。
+同じ文書を複数のビューに分割したり、ソースと並べたりできます。保存処理は文書単位で調整します。終了時に同期が省略される場合があるため、ウィンドウを閉じる前に同期を確認し、下書きを保存してください。
+
+長いプレーンテキストは冒頭を先に表示できます。画像、数式、図は後から表示されます。幅の広い表と数式はブロック内でスクロールできます。Alt キーを押しながら図をクリックすると拡大できます。
 
 IME の変換中に保存すると、VS Code が先に確定済みの文字を書き込むことがあります。文書を開いたまま変換を確定すると、同期完了後に自動で再保存します。
 
@@ -135,7 +137,7 @@ IME の変換中に保存すると、VS Code が先に確定済みの文字を�
 
 「表示」の組版・設定項目で「全部 MarkLeaf 设置…」（すべての MarkLeaf 設定）を選びます。拡張機能の詳細ページの歯車メニューから **拡張機能の設定 / Extension Settings** を開くか、`markleaf.fontSize` などの設定キーを検索することもできます。設定とヘルプの入口は VS Code が提供する現在の拡張機能 ID を使い、Windows、macOS、Linux で同じ処理を行います。ユーザー、ワークスペース、ワークスペースフォルダの既存範囲を使用します。
 
-現在のパッケージは **0.3.1**、既定の発行者は `markleaf`、ID は `markleaf.markleaf` です。リポジトリのルートで `corepack pnpm package:vscode --publisher <発行者ID>` を実行すると、ソース設定を書き換えずに今回のパッケージの発行者を変更し、`artifacts/markleaf-vscode-0.3.1-<発行者ID>.vsix` を生成します。既定の出力は `artifacts/markleaf-vscode-0.3.1.vsix` で、`--out` に絶対パスまたは拡張機能ディレクトリからの相対パスも指定できます。設定とヘルプにはインストール済みパッケージの実際の ID を使います。既存の `@ext:` フィルターで一覧が空になる場合は、フィルターを消して拡張機能の詳細から設定を開き直してください。設定キーは `markleaf.*` のままで、移行は不要です。拡張機能のバージョンは `apps/vscode/package.json` の `version` で管理し、リポジトリやネイティブ製品のバージョンとは独立しています。
+現在のパッケージは **0.3.2**、既定の発行者は `markleaf`、ID は `markleaf.markleaf` です。リポジトリのルートで `corepack pnpm package:vscode --publisher <発行者ID>` を実行すると、ソース設定を書き換えずに今回のパッケージの発行者を変更し、`artifacts/markleaf-vscode-0.3.2-<発行者ID>.vsix` を生成します。既定の出力は `artifacts/markleaf-vscode-0.3.2.vsix` で、`--out` に絶対パスまたは拡張機能ディレクトリからの相対パスも指定できます。設定とヘルプにはインストール済みパッケージの実際の ID を使います。既存の `@ext:` フィルターで一覧が空になる場合は、フィルターを消して拡張機能の詳細から設定を開き直してください。設定キーは `markleaf.*` のままで、移行は不要です。拡張機能のバージョンは `apps/vscode/package.json` の `version` で管理し、リポジトリやネイティブ製品のバージョンとは独立しています。
 
 エクスポートとショートカットのダイアログは、タイトルと操作ボタンを固定して内容だけをスクロールします。メニューは狭いウィンドウ内に収まり、数式と図のパネルは共有カーネルの重なり順と配置に従います。
 
@@ -172,7 +174,7 @@ corepack pnpm install:vscode
 corepack pnpm package:vscode
 ```
 
-インストールはカーネル、Webview、拡張ホストの依存を準備します。パッケージ作成時はこの順にビルドし、`artifacts/markleaf-vscode-0.3.1.vsix` を生成します。ビルドのみは `corepack pnpm build:vscode`、アダプターのテストは別途 `corepack pnpm test:vscode` で実行します。
+インストールはカーネル、Webview、拡張ホストの依存を準備します。パッケージ作成時はこの順にビルドし、`artifacts/markleaf-vscode-0.3.2.vsix` を生成します。ビルドのみは `corepack pnpm build:vscode`、アダプターのテストは別途 `corepack pnpm test:vscode` で実行します。
 
 開発時は既存の VS Code を使用できます。
 
@@ -185,11 +187,10 @@ code --new-window --extensionDevelopmentPath="$PWD/apps/vscode" path/to/document
 | パス | 役割 |
 | --- | --- |
 | `packages/editor-core/src/index.ts` | 共有レンダリングカーネルの入口（`@markleaf/editor-core`）。3 つのホストで共用 |
-| `packages/editor-core/dist/document-kernel.cjs` | 拡張プロセスが読み込む共有 DOM 非依存の文書成果物 |
 | `apps/vscode/webview/src/vscode.ts` | 拡張フロントエンド：拡張プロトコル、設定、エクスポート、ショートカット |
 | `apps/vscode/src/extension.ts` | 拡張プロセス：VS Code 文書アダプター（`TextDocument` / `WorkspaceEdit`） |
 | `packages/editor-web/src/main.ts` | Windows/macOS の入口。`protocol.ts` のネイティブホストプロトコルと併用 |
 
 ビルド出力：拡張フロントエンドは `apps/vscode/dist/webview`（`webviewHtml()` が `.vite/manifest.json` 経由で読み込み）、拡張プロセスは `apps/vscode/dist/extension.js`、ネイティブフロントエンドは `packages/editor-web/dist` です。
 
-カーネルはリポジトリの `build:kernel` で一度ビルドします。Webview は `dist/renderer/` の JS/CSS をそのまま読み込み、拡張プロセスは DOM 非依存の `document-kernel.cjs`（`@markleaf/editor-core/document`）と型契約を使用します。文書内容と保存の管理は引き続き `TextDocument` が担い、DOM レンダラーは Node プロセスに含めません。
+ビルドとパッケージ作成時に Webview のエントリ、動的モジュール、スタイル、ライセンスとファイルのハッシュを検証します。Webview は共通のレンダラーを使用します。拡張機能は VS Code の文書 API を使い、独立した文書カーネルは VSIX に含めません。

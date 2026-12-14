@@ -85,17 +85,20 @@ function plausibility(text: string, id: string) {
   return score
 }
 
+function likelyUtf16(bytes: number[]) {
+  if (bytes.length < 4) return
+  let even = 0, odd = 0
+  bytes.forEach((value, index) => { if (value === 0) { if (index % 2) odd++; else even++ } })
+  if (Math.max(even, odd) >= Math.max(1, Math.floor(bytes.length / 8))) return odd >= even ? 'utf-16' : 'utf-16be'
+}
+
 export function detectEncoding(bytes: number[], codec: NativeCodec): Encoding {
   for (const id of ['utf-8-bom', 'utf-16-bom', 'utf-16be-bom']) {
     const encoding = requireEncoding(id)
     if (starts(bytes, encoding.bom)) { decodeDocument(bytes, id, codec); return encoding }
   }
-  if (bytes.length >= 4 && bytes.length % 2 === 0) {
-    let even = 0, odd = 0
-    bytes.forEach((value, index) => { if (value === 0) { if (index % 2) odd++; else even++ } })
-    const candidate = odd >= even ? 'utf-16' : 'utf-16be'
-    if (Math.max(even, odd) >= Math.max(1, Math.floor(bytes.length / 8)) && !reloadWouldLoseData(bytes, candidate, codec)) return requireEncoding(candidate)
-  }
+  const utf16 = likelyUtf16(bytes)
+  if (utf16 && bytes.length % 2 === 0 && !reloadWouldLoseData(bytes, utf16, codec)) return requireEncoding(utf16)
   if (!reloadWouldLoseData(bytes, 'utf-8', codec)) return requireEncoding('utf-8')
   let best: { encoding: Encoding; score: number } | undefined
   // Stable tie order; platform codecs supply conversion, not detection policy.
@@ -117,14 +120,15 @@ export function detectNewLine(text: string): NewLine {
 export function normalizeNewLines(text: string, style: string): string {
   if (style.toLowerCase() === 'mixed') return text
   const value = style === '\r\n' || style.toUpperCase() === 'CRLF' ? '\r\n' : style === '\r' || style.toUpperCase() === 'CR' ? '\r' : '\n'
+  if (value === '\n' && !text.includes('\r')) return text
+  if (value === '\r\n' && !/(?:^|[^\r])\n|\r(?!\n)/.test(text)) return text
   return text.replace(/\r\n|\r|\n/g, value)
 }
 
 /** Text-document hosts supply their authoritative EOL and final-newline facts. */
 export function preserveDocumentLineEndings(text: string, original: string, eol: string): string {
-  let normalized = normalizeNewLines(text, 'LF')
-  if (original.endsWith('\n') && !normalized.endsWith('\n')) normalized += '\n'
-  return normalizeNewLines(normalized, eol)
+  if (original.endsWith('\n') && !text.endsWith('\n')) text += '\n'
+  return normalizeNewLines(text, eol.toLowerCase() === 'mixed' ? 'LF' : eol)
 }
 
 export function readDocument(bytes: number[], codec: NativeCodec, encoding?: string) {
@@ -138,7 +142,7 @@ export function readPreview(bytes: number[], truncated: boolean, codec: NativeCo
   if (!truncated) return readDocument(bytes, codec).text
   // Only a bounded file prefix may end inside a multi-byte character. Complete files never trim invalid bytes.
   const bom = encodings.find(entry => entry.bom.length > 0 && starts(bytes, entry.bom))
-  for (const id of [bom?.id ?? 'utf-8']) {
+  for (const id of [bom?.id ?? likelyUtf16(bytes) ?? 'utf-8']) {
     for (let trim = 0; trim <= Math.min(3, bytes.length); trim++) {
       const prefix = bytes.slice(0, bytes.length - trim)
       if (!reloadWouldLoseData(prefix, id, codec)) return decodeDocument(prefix, id, codec)

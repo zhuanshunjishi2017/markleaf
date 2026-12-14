@@ -60,8 +60,6 @@ export type { MeasuredPlan, MeasuredLine, LineMeasurement, LineRequest, GapSlot,
 export * from './typography/projection-command'
 export * from './typography/projection-measure'
 export * from './typography/projection-correction'
-export * from './typography/projection-command'
-export * from './typography/projection-measure'
 export * from './image-resources'
 export * from './mermaid-image-export'
 

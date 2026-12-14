@@ -31,7 +31,7 @@ jobs:
           dotnet-version: '10.0.x'
       - uses: pnpm/action-setup@v4
         with:
-          version: '11.9.0'
+          package_json_file: package.json
       - uses: actions/setup-node@v4
         with:
           node-version: '24.x'
@@ -101,6 +101,7 @@ jobs:
           if ($sc -eq '1') { Compress-Archive -Path "$env:PUBLISH_DIR\*" -DestinationPath "MarkLeaf-$env:VERSION-win-$arch-with-runtime.zip" }
       - uses: actions/upload-artifact@v4
         with:
+          if-no-files-found: error
           name: MarkLeaf-${{ matrix.runtime }}-${{ matrix.self_contained }}
           path: |
             MarkLeaf-*.exe
@@ -122,11 +123,19 @@ jobs:
         shell: pwsh
         run: |
           $build = (git rev-list --count HEAD).Trim()
-          "MarkLeaf build $build`n" | Out-File -Encoding utf8 "release-assets/MarkLeaf-build-$build.txt"
-          Get-ChildItem release-assets -File | ForEach-Object {
-            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-            "$hash  $($_.Name)" | Add-Content release-assets/SHA256SUMS.txt
+          foreach ($arch in 'x64','arm64') {
+            foreach ($suffix in '.exe','-with-runtime.exe','-with-runtime.zip') {
+              $asset = "release-assets/MarkLeaf-$env:GITHUB_REF_NAME-win-$arch$suffix"
+              if (!(Test-Path -LiteralPath $asset -PathType Leaf) -or (Get-Item -LiteralPath $asset).Length -eq 0) {
+                throw "Missing Windows release asset $asset"
+              }
+            }
           }
+          "version=$env:GITHUB_REF_NAME`nbuild=$build`ncommit=$env:GITHUB_SHA" | Set-Content -Encoding utf8 "release-assets/MarkLeaf-build-$build.txt"
+          Get-ChildItem release-assets -File -Filter 'MarkLeaf-*' | Where-Object { $_.Extension -in '.exe', '.zip' } | Sort-Object Name | ForEach-Object {
+            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)"
+          } | Set-Content -Encoding utf8 release-assets/SHA256SUMS-windows.txt
       - name: Check for an existing release
         id: release
         shell: pwsh
@@ -142,6 +151,7 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
+          fail_on_unmatched_files: true
           files: release-assets/*
           generate_release_notes: ${{ steps.release.outputs.exists != 'true' }}
           prerelease: ${{ contains(github.ref_name, '-') }}

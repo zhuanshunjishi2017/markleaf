@@ -14,10 +14,7 @@ vi.mock('vscode', async () => {
     window: { ...mock.window, showWarningMessage: vi.fn(), showInformationMessage: vi.fn(), showErrorMessage: vi.fn(),
       withProgress: vi.fn((_options, task) => task({ report: vi.fn() }, { onCancellationRequested: () => ({ dispose: vi.fn() }) })) },
     workspace: { ...mock.workspace, getConfiguration: () => ({ get: (key: keyof typeof defaultSettings, fallback: unknown) => defaultSettings[key] ?? fallback }),
-      fs: { ...mock.workspace.fs, stat: vi.fn(async (uri: Uri) => {
-        if (!mock.files.has(uri.toString())) throw Object.assign(new Error('File not found'), { code: 'FileNotFound' })
-        return { size: mock.files.get(uri.toString())!.length }
-      }) } },
+    },
   }
 })
 function doc(uri = 'file:///project/readme.md'): vscode.TextDocument {
@@ -33,6 +30,11 @@ describe('VS Code export ownership and filesystem', () => {
     files.set(image.toString(), new Uint8Array([1, 2, 3]))
     const result = await embedExportImages(document, { html: '<img src="markleaf-export-image:0">', images: ['./image.png'] }, new AbortController().signal, 'en')
     expect(result).toBe('<img src="data:image/png;base64,AQID">')
+  })
+  it('charges repeated image references against the embedded HTML budget', async () => {
+    const image = 'data:image/png;base64,' + 'A'.repeat(1024 * 1024)
+    const html = '<img src="markleaf-export-image:0">'.repeat(64)
+    await expect(embedExportImages(doc(), { html, images: [image] }, new AbortController().signal, 'en')).rejects.toThrow('64 MiB')
   })
   it('propagates missing image and cancellation without empty-image substitution', async () => {
     await expect(embedExportImages(doc(), { html: '<img src="markleaf-export-image:0">', images: ['./missing.png'] }, new AbortController().signal, 'en')).rejects.toThrow(/Unable to embed image.*missing.png/)
@@ -69,9 +71,13 @@ describe('VS Code export ownership and filesystem', () => {
     await failure.start({ ...exportDefaults, format: 'html' }, false)
     expect(messages.at(-1)).toMatchObject({ type: 'exportFinished', error: true })
     expect(workspace.fs.writeFile).not.toHaveBeenCalled()
-    const closing = new DocumentExports(doc(), state as unknown as vscode.Memento, message => { if (message.type === 'renderExport') closing.dispose() }, async () => true)
+    const closing = new DocumentExports(doc(), state as unknown as vscode.Memento, message => {
+      messages.push(message)
+      if (message.type === 'renderExport') closing.dispose()
+    }, async () => true)
     window.showSaveDialog.mockResolvedValueOnce(target)
     await closing.start({ ...exportDefaults, format: 'html' }, false)
+    expect(messages).toContainEqual({ type: 'stopExport', requestId: 1 })
     expect(workspace.fs.writeFile).not.toHaveBeenCalled()
     expect(state.update).not.toHaveBeenCalled()
     failure.dispose()
@@ -79,6 +85,8 @@ describe('VS Code export ownership and filesystem', () => {
   it('keeps split-image paths in the selected directory and preserves the single-image filename', () => {
     const target = Uri.file('/project/report.png') as unknown as vscode.Uri
     expect(exportPaths(target, 1)).toEqual([target])
+    expect(exportPaths(target.with({ path: '/project/report' }), 2, 'jpg').map(uri => uri.path))
+      .toEqual(['/project/report-01.jpg', '/project/report-02.jpg'])
     expect(exportPaths(target, 3).map(uri => uri.path)).toEqual(['/project/report-01.png', '/project/report-02.png', '/project/report-03.png'])
   })
 })

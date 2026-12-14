@@ -2,6 +2,12 @@
 
 All notable changes to the MarkLeaf VS Code extension are documented here.
 
+## [0.3.2] - 2026-12-13
+
+- Show a localized loading status and an early preview for large plain documents. Defer expensive code, math and diagram rendering and adapt the layout to narrow views.
+- Preserve source text around paragraph edits, synchronize pending changes on save and recover edits when the underlying document changes.
+- Verify shared renderer assets during packaging and test the installed VSIX on the minimum and current VS Code versions.
+
 ## [0.3.1] - 2026-11-30
 
 - Require VS Code 1.120 or newer for independent text diff associations.

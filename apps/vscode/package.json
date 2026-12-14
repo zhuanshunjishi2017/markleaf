@@ -3,7 +3,7 @@
   "packageManager": "pnpm@11.9.0",
   "displayName": "MarkLeaf",
   "description": "%extension.description%",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "publisher": "markleaf",
   "icon": "appicon.png",
   "license": "MIT",

@@ -26,5 +26,24 @@ export function resolveDocumentLink(document: vscode.TextDocument, value: string
 
 export function localResourceRoots(document: vscode.TextDocument, assets: vscode.Uri): vscode.Uri[] {
   const directory = documentDirectory(document)
-  return [assets, ...(vscode.workspace.workspaceFolders ?? []).map(folder => folder.uri), ...(directory ? [directory] : [])]
+  const roots = [assets, ...(vscode.workspace.workspaceFolders ?? []).map(folder => folder.uri), ...(directory ? [directory] : [])]
+  // Changing Webview.options after mount recreates the frame. Preflight
+  // ordinary Markdown image references before the first editable paint.
+  const source = document.getText()
+  for (const match of source.matchAll(/!\[[^\]\r\n]*\]\(\s*(?:<([^>\r\n]+)>|([^\s)]+))/g)) {
+    const value = match[1] ?? match[2]!
+    if (!/^(?:file:|[a-z]:[\\/]|[\\/])|(?:^|[\\/])\.\.(?:[\\/]|$)/i.test(value)) continue
+    const uri = resolveDocumentLink(document, value)
+    if (uri && uri.scheme !== 'http' && uri.scheme !== 'https' && uri.scheme !== 'mailto') roots.push(vscode.Uri.joinPath(uri, '..'))
+  }
+  return extendRoots([], roots)
+}
+
+export function extendRoots(roots: readonly vscode.Uri[], candidates: vscode.Uri[]): vscode.Uri[] {
+  const next = [...roots]
+  for (const uri of candidates) {
+    if (!next.some(parent => parent.scheme === uri.scheme && parent.authority === uri.authority &&
+      (parent.path === uri.path || uri.path.startsWith(parent.path.replace(/\/$/, '') + '/')))) next.push(uri)
+  }
+  return next
 }

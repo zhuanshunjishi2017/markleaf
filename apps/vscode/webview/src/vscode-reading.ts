@@ -2,7 +2,7 @@ import { chromeLabel } from './vscode-chrome-strings'
 import type { Editor } from '@markleaf/editor-core'
 import {
   createTypographyCoordinator, createTypographyMeasurementService, setTableLayoutEnabled,
-  createReadingBehavior, getEditorStatus, rerenderMermaidElements, setAutoConvertUnsafeEmphasis, setBlockHandleVisible,
+  createReadingBehavior, getEditorStatus, refitBlockMath, rerenderMermaidElements, setAutoConvertUnsafeEmphasis, setBlockHandleVisible,
   setBlockTypeLabels, setCodeHighlightVisible, setEditorFocusMode, setEditorSharedStrings,
   setMarkdownEditingSettings, setMermaidStrings, sharedEditorStrings,
 } from '@markleaf/editor-core'
@@ -23,6 +23,8 @@ export function createReadingView(editor: Editor, mount: HTMLElement, count: HTM
   const onCompositionEnd = () => projection?.setComposing(false)
   mount.addEventListener('compositionstart', onCompositionStart)
   mount.addEventListener('compositionend', onCompositionEnd)
+  const refit = () => refitBlockMath(mount)
+  document.fonts?.addEventListener?.('loadingdone', refit)
   const area = document.createElement('div')
   area.id = 'document-area'
   const outline = createOutlineView(editor, headerBottom)
@@ -33,7 +35,12 @@ export function createReadingView(editor: Editor, mount: HTMLElement, count: HTM
   const custom = document.createElement('style')
   document.head.append(theme, typography, custom)
   function headerBottom(): number {
-    return document.querySelector('#editor-chrome')!.getBoundingClientRect().bottom
+    const top = document.querySelector('#editor-chrome')!.getBoundingClientRect().bottom
+    const nav = document.getElementById('outline')
+    if (nav && !nav.hidden && window.innerWidth <= 460 && window.innerHeight > 360) {
+      return Math.max(top, nav.getBoundingClientRect().bottom)
+    }
+    return top
   }
   function update(): void {
     const state = getEditorStatus(editor)
@@ -105,9 +112,11 @@ export function createReadingView(editor: Editor, mount: HTMLElement, count: HTM
       outline.refresh()
       update()
       // Initial node views render after this synchronous settings pass.
+      refit()
       if (diagramStyleChanged) rerenderMermaidElements(mount)
     },
     dispose(): void {
+      document.fonts?.removeEventListener?.('loadingdone', refit)
       projection?.dispose()
       mount.removeEventListener('compositionstart', onCompositionStart)
       mount.removeEventListener('compositionend', onCompositionEnd)

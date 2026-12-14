@@ -1,7 +1,7 @@
 import * as vscode from 'vscode'
 import { DocumentExports } from './exports'
-import type { TextChange } from '../webview/src/vscode-text-edit'
-import { localResourceRoots, resolveDocumentLink } from './resources'
+import { DocumentSession } from './document-session'
+import { extendRoots, localResourceRoots, resolveDocumentLink } from './resources'
 import { webviewHtml } from './webview'
 import { pickFormat, prepareFormatCommand } from './formatting'
 import { importImages, pickImages, saveImageAs } from './images'
@@ -28,18 +28,22 @@ class EditorPanel implements vscode.Disposable {
   focus: WebviewFocus = null
   private readonly exports: DocumentExports
   private readonly subscriptions: vscode.Disposable[] = []
-  private applying?: { change: TextChange; version?: number }
+  private editing = false
+  private draft?: { content: string; document: Thenable<vscode.TextDocument> }
   private observedVersion: number
   private changes?: SourceChanges
   private changeTimer?: ReturnType<typeof setTimeout>
   private deferredSave?: number
   private ready = false
+  private readonly resources = new Map<string, vscode.Uri>()
+  private readonly watching = new Map<string, vscode.Disposable>()
+  private imageRevision = 0
   private mac = false
   private disposed = false
   private flushId = 0
-  private readonly flushes = new Map<number, { resolve(success: boolean): void; timer: ReturnType<typeof setTimeout> }>()
+  private readonly flushes = new Map<number, { resolve(success: boolean): void; timer?: ReturnType<typeof setTimeout> }>()
 
-  constructor(readonly document: vscode.TextDocument, readonly panel: vscode.WebviewPanel, private readonly updateFocus: () => void, state: vscode.Memento, private readonly extensionId: string) {
+  constructor(private readonly session: DocumentSession, readonly document: vscode.TextDocument, readonly panel: vscode.WebviewPanel, private readonly updateFocus: () => void, state: vscode.Memento, private readonly extensionId: string, private readonly assets: vscode.Uri) {
     this.observedVersion = document.version
     this.exports = new DocumentExports(document, state, message => this.post(message), () => this.flush())
     this.subscriptions.push(
@@ -50,41 +54,59 @@ class EditorPanel implements vscode.Disposable {
       panel.webview.onDidReceiveMessage((message: unknown) => {
         if (isWebviewMessage(message)) void this.receive(message).catch(error => this.report(error))
       }),
-      vscode.workspace.onDidChangeTextDocument(event => {
-        if (event.document !== document) return
-        const baseVersion = this.observedVersion
-        this.observedVersion = document.version
-        if (!this.ready) return
-        if (!event.contentChanges.length) {
-          if (document.version !== baseVersion) this.post(this.snapshot())
-          return
-        }
-        const [first] = event.contentChanges
-        const own = this.applying
-        if (own && own.version === undefined && event.contentChanges.length === 1 && first
-          && first.rangeOffset === own.change.start && first.rangeLength === own.change.end - own.change.start
-          && first.text === own.change.text) {
-          own.version = document.version
-          return
-        }
-        const batch = event.contentChanges.map(c => ({ start: c.rangeOffset, end: c.rangeOffset + c.rangeLength, text: c.text }))
-          .sort((a, b) => b.start - a.start)
-        if (!this.changes) this.changes = { type: 'documentChanges', baseVersion, version: document.version, batches: [], ...this.metadata() }
-        this.changes.version = document.version
-        this.changes.eol = document.eol === vscode.EndOfLine.CRLF ? '\r\n' : '\n'
-        this.changes.batches.push(batch)
-        this.changeTimer ??= setTimeout(() => this.sendChanges(), 24)
-      }),
-      vscode.workspace.onWillSaveTextDocument(event => {
-        if (event.document === document && this.ready && !this.disposed) {
-          // A save participant cannot veto a native save. Keep the request until IME and edits settle.
-          event.waitUntil(this.flush(true).then(() => undefined))
-        }
-      }),
+      session.attach(this),
       vscode.workspace.onDidChangeConfiguration(event => {
         if (event.affectsConfiguration('markleaf', document.uri)) void this.settings().catch(error => this.report(error))
       }),
     )
+  }
+
+  changed(event: vscode.TextDocumentChangeEvent, own: boolean): void {
+    const { document } = this
+    const baseVersion = this.observedVersion
+    this.observedVersion = document.version
+    if (own || !this.ready || this.disposed) return
+    if (!event.contentChanges.length) {
+      if (document.version !== baseVersion) this.post(this.snapshot())
+      return
+    }
+    const batch = event.contentChanges.map(c => ({ start: c.rangeOffset, end: c.rangeOffset + c.rangeLength, text: c.text }))
+      .sort((a, b) => b.start - a.start)
+    if (!this.changes) this.changes = { type: 'documentChanges', baseVersion, version: document.version, batches: [], ...this.metadata() }
+    this.changes.version = document.version
+    this.changes.eol = document.eol === vscode.EndOfLine.CRLF ? '\r\n' : '\n'
+    this.changes.batches.push(batch)
+    this.changeTimer ??= setTimeout(() => this.sendChanges(), 24)
+  }
+
+  saving(): Promise<boolean> {
+    return this.ready && !this.disposed ? this.flush('save') : Promise.resolve(true)
+  }
+
+  permission(writable: boolean): void {
+    if (this.ready) this.post({ type: 'permission', writable })
+  }
+
+  private async preserve(content: string, focus: boolean): Promise<void> {
+    if (!this.draft || this.draft.content !== content) {
+      this.draft = { content, document: vscode.workspace.openTextDocument({ language: 'markdown', content }) }
+    }
+    const pending = this.draft
+    try {
+      const draft = await pending.document
+      if (draft.isClosed) {
+        this.draft = undefined
+        return this.preserve(content, focus)
+      }
+      await vscode.window.showTextDocument(draft, { viewColumn: vscode.ViewColumn.Beside, preview: false, preserveFocus: !focus })
+      if (focus) {
+        this.draft = undefined
+        this.post({ type: 'recovered', document: this.snapshot() })
+      } else this.post({ type: 'draftOpened' })
+    } catch (error) {
+      if (this.draft === pending) this.draft = undefined
+      throw error
+    }
   }
 
   dispose(): void {
@@ -92,6 +114,9 @@ class EditorPanel implements vscode.Disposable {
     clearTimeout(this.changeTimer)
     this.changes = undefined
     this.deferredSave = undefined
+    this.resources.clear()
+    for (const watcher of this.watching.values()) watcher.dispose()
+    this.watching.clear()
     this.exports.dispose()
     this.focus = null
     this.updateFocus()
@@ -101,7 +126,7 @@ class EditorPanel implements vscode.Disposable {
   }
 
   private metadata() {
-    return { writable: vscode.workspace.fs.isWritableFileSystem(this.document.uri.scheme) !== false,
+    return { writable: this.session.canWrite,
       eol: this.document.eol === vscode.EndOfLine.CRLF ? '\r\n' : '\n',
       encoding: this.document.encoding }
   }
@@ -150,21 +175,38 @@ class EditorPanel implements vscode.Disposable {
     this.post({ type: 'settings', settings, customCss, language: vscode.env.language, shortcuts: readShortcutSettings(this.document.uri) })
   }
 
-  private grantImageDirectory(uri: vscode.Uri): void {
-    const roots = this.panel.webview.options.localResourceRoots ?? []
-    if (!roots.some(root => root.toString() === uri.toString())) {
-      this.panel.webview.options = { ...this.panel.webview.options, localResourceRoots: [...roots, uri] }
+  private watchImage(path: string, uri: vscode.Uri): void {
+    this.resources.set(path, uri)
+    const parent = vscode.Uri.joinPath(uri, '..')
+    if (this.watching.has(parent.toString())) return
+    const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(parent, '*'))
+    const invalidate = (changed: vscode.Uri) => {
+      if (this.disposed) return
+      const urls: Record<string, string> = Object.create(null)
+      for (const [name, file] of this.resources) {
+        if (changed.scheme !== file.scheme || changed.authority !== file.authority || changed.path !== file.path) continue
+        const revision = 'mlVersion=' + ++this.imageRevision
+        const fresh = file.with({ query: file.query ? file.query + '&' + revision : revision })
+        urls[name] = this.panel.webview.asWebviewUri(fresh).toString()
+      }
+      if (Object.keys(urls).length) this.post({ type: 'images', urls })
     }
+    watcher.onDidCreate(invalidate)
+    watcher.onDidChange(invalidate)
+    watcher.onDidDelete(invalidate)
+    this.watching.set(parent.toString(), watcher)
   }
 
-  flush(forSave = false): Promise<boolean> {
+  flush(reason: 'save' | 'action' | 'images' = 'action'): Promise<boolean> {
     if (!this.ready || this.disposed) return Promise.resolve(false)
     return new Promise(resolve => {
       const requestId = ++this.flushId
       this.sendChanges()
-      const timer = setTimeout(() => {
+      // Image grants may recreate the webview. Wait for the real acknowledgement
+      // even during a long IME composition. Disposal resolves outstanding waits.
+      const timer = reason === 'images' ? undefined : setTimeout(() => {
         this.flushes.delete(requestId)
-        if (forSave) this.deferredSave = requestId
+        if (reason === 'save') this.deferredSave = requestId
         resolve(false)
       }, 900)
       this.flushes.set(requestId, { resolve, timer })
@@ -181,31 +223,12 @@ class EditorPanel implements vscode.Disposable {
 
   private async edit(message: EditMessage): Promise<void> {
     const reject = (error: string): void => this.post({ type: 'rejected', sequence: message.sequence, document: this.snapshot(), error })
-    if (this.applying || message.baseVersion !== this.document.version || this.document.isClosed) {
-      reject('文件版本已改变。未同步的编辑保留在此处，请打开为草稿后与源码合并。')
-      return
-    }
-    const replacement = message.change
-    const start = this.document.positionAt(replacement.start)
-    const end = this.document.positionAt(replacement.end)
-    if (this.document.offsetAt(start) !== replacement.start || this.document.offsetAt(end) !== replacement.end) {
-      reject('无效的文本范围。未同步内容已保留。')
-      return
-    }
-    const edit = new vscode.WorkspaceEdit()
-    edit.replace(this.document.uri, new vscode.Range(start, end), replacement.text)
-    const applying = this.applying = { change: replacement, version: undefined as number | undefined }
+    if (!this.editing) return reject('当前视图不可编辑。')
     try {
-      const applied = await vscode.workspace.applyEdit(edit)
-      if (!applied || applying.version !== this.document.version) {
-        reject('VS Code 未能确认此次编辑，文件可能已发生变化。未同步内容已保留，请打开为草稿。')
-      } else {
-        this.post({ type: 'accepted', sequence: message.sequence, version: this.document.version })
-      }
+      const version = await this.session.apply(this, message.baseVersion, message.change)
+      this.post({ type: 'accepted', sequence: message.sequence, version })
     } catch (error) {
-      reject(`写入 VS Code 文档失败：${error instanceof Error ? error.message : String(error)}。未同步内容已保留。`)
-    } finally {
-      this.applying = undefined
+      reject(error instanceof Error ? error.message : String(error))
     }
   }
 
@@ -218,7 +241,10 @@ class EditorPanel implements vscode.Disposable {
       case 'print': this.exports.open('print'); break
       case 'exportLast': await this.exports.last(); break
       case 'save':
-        if (!await this.document.save()) throw new Error('VS Code 未保存此文档。')
+        if (!await this.document.save()) {
+          if (this.document.isDirty || !this.session.canWrite) await this.preserve(this.document.getText(), false)
+          throw new Error('VS Code 未保存此文档。')
+        }
         break
       case 'undo': case 'redo':
         if (!this.panel.active) throw new Error('当前编辑器已切换，请聚焦原文档后再执行撤销或重做。')
@@ -243,7 +269,7 @@ class EditorPanel implements vscode.Disposable {
         break
       }
       case 'insertImage': {
-        const paths = await pickImages(this.document, readSettings(this.document.uri), uri => this.grantImageDirectory(uri))
+        const paths = await pickImages(this.document, readSettings(this.document.uri))
         if (paths) this.post({ type: 'command', command: 'insertImages', text: JSON.stringify(paths) })
         break
       }
@@ -274,7 +300,7 @@ class EditorPanel implements vscode.Disposable {
         if (command === 'changeImage') {
           const source = await vscode.window.showQuickPick(['从文件选择', '输入图片地址'], { title: '替换当前图片' })
           if (!source) return
-          if (source === '从文件选择') text = (await pickImages(this.document, readSettings(this.document.uri), uri => this.grantImageDirectory(uri), false))?.[0]
+          if (source === '从文件选择') text = (await pickImages(this.document, readSettings(this.document.uri), false))?.[0]
           else text = await vscode.window.showInputBox({ prompt: '替换图片地址', value: context.imageSource,
             validateInput: text => resolveDocumentLink(this.document, text) ? undefined : '请输入有效的图片地址' })
         } else if (command === 'setImageCaption') {
@@ -311,8 +337,23 @@ class EditorPanel implements vscode.Disposable {
       }
       case 'cancelExport': this.exports.cancel(); break
       case 'exportRendered': this.exports.rendered(message); break
-      case 'ready': this.mac = message.mac === true; this.ready = true; try { await this.settings() } finally { this.post(this.snapshot()) }; break
+      case 'editing': this.editing = message.enabled; break
+      case 'ready': {
+        this.ready = this.editing = false
+        this.mac = message.mac === true
+        try { await Promise.all([this.session.refreshPermissions(), this.settings()]) }
+        finally { this.ready = true; this.post(this.snapshot()) }
+        break
+      }
       case 'focus': this.focus = this.panel.active ? message.target : null; this.updateFocus(); break
+      case 'openFallback':
+        await vscode.commands.executeCommand('vscode.openWith', this.document.uri, 'default', { viewColumn: vscode.ViewColumn.Beside })
+        break
+      case 'retryLoad':
+        if (!this.editing) {
+          this.panel.webview.html = await webviewHtml(this.panel.webview, this.assets)
+        }
+        break
       case 'requestDocument': this.post(this.snapshot()); break
       case 'edit': await this.edit(message); break
       case 'action':
@@ -339,10 +380,18 @@ class EditorPanel implements vscode.Disposable {
         }
         break
       }
+      case 'releaseImages': {
+        for (const path of message.paths) this.resources.delete(path)
+        const parents = new Set([...this.resources.values()].map(file => vscode.Uri.joinPath(file, '..').toString()))
+        for (const [parent, watcher] of this.watching) {
+          if (!parents.has(parent)) { watcher.dispose(); this.watching.delete(parent) }
+        }
+        break
+      }
       case 'resolveImages': {
         const urls: Record<string, string> = Object.create(null)
         const roots = this.panel.webview.options.localResourceRoots ?? []
-        const directories = new Map(roots.map(uri => [uri.toString(), uri]))
+        const directories: vscode.Uri[] = []
         for (const path of message.paths) {
           urls[path] = ''
           const uri = resolveDocumentLink(this.document, path)
@@ -350,21 +399,23 @@ class EditorPanel implements vscode.Disposable {
             // Referenced images can live beside another document or outside
             // the workspace. Recreate their directory grants when reopening.
             const parent = vscode.Uri.joinPath(uri, '..')
-            directories.set(parent.toString(), parent)
+            directories.push(parent)
+            this.watchImage(path, uri)
             urls[path] = this.panel.webview.asWebviewUri(uri).toString()
           }
         }
-        if (directories.size !== roots.length) this.panel.webview.options = { ...this.panel.webview.options, localResourceRoots: [...directories.values()] }
+        if (extendRoots(roots, directories).length !== roots.length) {
+          if (!await this.flush('images') || this.disposed) return
+          const options = this.panel.webview.options
+          const current = options.localResourceRoots ?? []
+          const next = extendRoots(current, directories)
+          if (next.length !== current.length) this.panel.webview.options = { ...options, localResourceRoots: next }
+        }
         this.post({ type: 'images', urls })
         break
       }
-      case 'recoverDraft': {
-        // An untitled VS Code document makes the unsaved content visible and recoverable.
-        const draft = await vscode.workspace.openTextDocument({ language: 'markdown', content: message.markdown })
-        await vscode.window.showTextDocument(draft, { viewColumn: vscode.ViewColumn.Beside, preview: false })
-        this.post({ type: 'recovered', document: this.snapshot() })
-        break
-      }
+      case 'preserveDraft': await this.preserve(message.markdown, false); break
+      case 'recoverDraft': await this.preserve(message.markdown, true); break
       case 'copy': await vscode.env.clipboard.writeText(message.text); break
       case 'openLink': {
         const uri = resolveDocumentLink(this.document, message.href)
@@ -380,8 +431,13 @@ class EditorPanel implements vscode.Disposable {
 
 export function activate(context: vscode.ExtensionContext): void {
   const panels = new Set<EditorPanel>()
-  const active = (uri?: vscode.Uri): EditorPanel | undefined => [...panels].find(item => uri
-    ? item.document.uri.toString() === uri.toString() : item.panel.active)
+  const sessions = new Map<vscode.TextDocument, DocumentSession>()
+  const active = (uri?: vscode.Uri): EditorPanel | undefined => {
+    const matches = [...panels].filter(item => !uri || item.document.uri.toString() === uri.toString())
+    return matches.find(item => item.panel.active) ?? (uri
+      ? matches.find(item => item.panel.viewColumn === vscode.window.tabGroups.activeTabGroup.viewColumn) ?? matches[0]
+      : undefined)
+  }
   // An active editor tab can remain active while the terminal or sidebar has
   // keyboard focus. The webview reports its own focus, including input fields.
   const updateFocus = (): void => { void vscode.commands.executeCommand('setContext', 'markleaf.focus', active()?.focus ?? null) }
@@ -396,7 +452,12 @@ export function activate(context: vscode.ExtensionContext): void {
       }
       const assets = vscode.Uri.joinPath(context.extensionUri, 'dist', 'webview')
       panel.webview.options = { enableScripts: true, localResourceRoots: localResourceRoots(document, assets) }
-      const editor = new EditorPanel(document, panel, updateFocus, context.globalState, context.extension.id)
+      let session = sessions.get(document)
+      if (!session) {
+        session = new DocumentSession(document, () => sessions.delete(document))
+        sessions.set(document, session)
+      }
+      const editor = new EditorPanel(session, document, panel, updateFocus, context.globalState, context.extension.id, assets)
       panels.add(editor)
       panel.onDidDispose(() => { panels.delete(editor); editor.dispose() }, undefined, context.subscriptions)
       try { panel.webview.html = await webviewHtml(panel.webview, assets) }
@@ -406,7 +467,7 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     vscode.window.registerCustomEditorProvider(viewType, provider, {
       webviewOptions: { retainContextWhenHidden: true, enableFindWidget: false },
-      supportsMultipleEditorsPerDocument: false,
+      supportsMultipleEditorsPerDocument: true,
     }),
     vscode.commands.registerCommand('markleaf.open', async (uri?: vscode.Uri) => {
       if (inTextDiff(uri)) return

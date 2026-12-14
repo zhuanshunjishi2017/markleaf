@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { TextDocumentSync } from '../src/vscode-sync'
-import type { DocumentSnapshot, WebviewMessage } from '../src/vscode-protocol'
+import { initialSnapshot, TextDocumentSync } from '../src/vscode-sync'
+import type { DocumentSnapshot, SourceChanges, WebviewMessage } from '../src/vscode-protocol'
 import { documentReplacement } from '../src/vscode-text-edit'
 import { preserveDocumentLineEndings } from '@markleaf/editor-core'
 
@@ -14,6 +14,35 @@ function client() {
 }
 
 describe('VS Code document synchronization', () => {
+  it('folds changes before the first render without accepting invalid offsets or version gaps', () => {
+    const start = snapshot('hello\n')
+    const next: SourceChanges = { type: 'documentChanges', version: 2, baseVersion: 1, writable: true, eol: '\n',
+      batches: [[{ start: 5, end: 5, text: '!' }]] }
+    const latest = initialSnapshot(start, next)!
+    expect(latest.markdown).toBe('hello!\n')
+    expect(initialSnapshot(latest, start)).toBe(latest)
+    expect(initialSnapshot(start, { ...next, baseVersion: 4 })).toBeUndefined()
+    expect(initialSnapshot(start, { ...next, batches: [[{ start: 9, end: 9, text: '!' }]] })).toBeUndefined()
+  })
+
+  it('ignores a duplicate acknowledged snapshot during a pending edit', () => {
+    const { sync, render } = client()
+    sync.change('new')
+    sync.receiveDocument(snapshot('hello\n'))
+    expect(sync.conflict).toBeUndefined()
+    expect(render).toHaveBeenCalledTimes(1)
+    sync.accept(1, 2)
+    expect(sync.pending).toBe(false)
+  })
+
+  it('requests a full snapshot for overlapping or out-of-bounds changes', () => {
+    const { sync, messages, render } = client()
+    sync.receiveChanges({ type: 'documentChanges', baseVersion: 1, version: 2, eol: '\n', writable: true,
+      batches: [[{ start: 2, end: 5, text: 'Q' }, { start: 1, end: 4, text: 'P' }]] })
+    expect(messages).toEqual([{ type: 'requestDocument' }])
+    expect(render).toHaveBeenCalledOnce()
+  })
+
   it('does not write on opening, even when serialization normalizes the source', () => {
     const { sync, messages } = client()
     expect(sync.pending).toBe(false)

@@ -30,6 +30,9 @@ export type SharedEditorStrings = {
   mermaidLoadTimeout: string
   mermaidBlocked: string
   mermaidRetry: string
+  mermaidExpand: string
+  mathRetry: string
+  mathInvalid: string
   copyCodeBlock: string
   declareLanguage: string
   formulaInputAssistant: string
@@ -86,6 +89,9 @@ const tables: Record<string, LocalizedStrings> = {
     mermaidLoadTimeout: '图表组件加载超时',
     mermaidBlocked: '前一张图表仍在处理，本图尚未渲染',
     mermaidRetry: '重试',
+    mermaidExpand: 'Alt + 单击放大或还原图表',
+    mathRetry: '公式组件加载失败，点击重试',
+    mathInvalid: '公式无法排版，请检查公式源码',
     copyCodeBlock: '复制代码块', declareLanguage: '...',
     formulaInputAssistant: '公式键入辅助',
     formulaGroupGreek: '希腊字母', formulaGroupOperators: '运算符', formulaGroupRelations: '关系符号',
@@ -117,6 +123,9 @@ const tables: Record<string, LocalizedStrings> = {
     mermaidLoadTimeout: '圖表元件載入逾時',
     mermaidBlocked: '前一張圖表仍在處理，本圖尚未算繪',
     mermaidRetry: '重試',
+    mermaidExpand: 'Alt + 按一下放大或還原圖表',
+    mathRetry: '公式元件載入失敗，按一下重試',
+    mathInvalid: '公式無法排版，請檢查公式原始碼',
     copyCodeBlock: '複製程式碼區塊', declareLanguage: '...',
     formulaInputAssistant: '公式鍵入輔助',
     formulaGroupGreek: '希臘字母', formulaGroupOperators: '運算符', formulaGroupRelations: '關係符號',
@@ -148,6 +157,9 @@ const tables: Record<string, LocalizedStrings> = {
     mermaidLoadTimeout: 'Diagram component loading timed out',
     mermaidBlocked: 'The previous diagram is still processing. This diagram has not started.',
     mermaidRetry: 'Retry',
+    mermaidExpand: 'Alt + click to expand or restore the diagram',
+    mathRetry: 'Math failed to load. Click to retry',
+    mathInvalid: 'Check the formula syntax',
     copyCodeBlock: 'Copy code block', declareLanguage: '...',
     formulaInputAssistant: 'Formula input assistant',
     formulaGroupGreek: 'Greek letters', formulaGroupOperators: 'Operators', formulaGroupRelations: 'Relations',
@@ -179,6 +191,9 @@ const tables: Record<string, LocalizedStrings> = {
     mermaidLoadTimeout: '図表コンポーネントの読み込みがタイムアウトしました',
     mermaidBlocked: '前の図表を処理中のため、この図表の描画は開始されていません',
     mermaidRetry: '再試行',
+    mermaidExpand: 'Alt + クリックで図を拡大または元に戻す',
+    mathRetry: '数式を読み込めません。クリックで再試行',
+    mathInvalid: '数式の構文を確認してください',
     copyCodeBlock: 'コードブロックをコピー', declareLanguage: '...',
     formulaInputAssistant: '数式入力補助',
     formulaGroupGreek: 'ギリシャ文字', formulaGroupOperators: '演算子', formulaGroupRelations: '関係記号',

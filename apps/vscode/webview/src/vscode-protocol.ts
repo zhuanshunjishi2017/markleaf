@@ -45,10 +45,13 @@ export type WebviewMessage =
   | { type: 'updateShortcut'; requestId: number; command: string; binding: string }
   | { type: 'openShortcutSettings' }
   | { type: 'updateSetting'; key: keyof MarkLeafSettings; value: string | number | boolean }
+  | { type: 'openFallback' | 'retryLoad' }
   | { type: 'requestDocument' }
+  | { type: 'releaseImages'; paths: string[] }
   | { type: 'resolveImages'; paths: string[] }
   | { type: 'flushed'; requestId: number; success: boolean }
-  | { type: 'recoverDraft'; markdown: string }
+  | { type: 'recoverDraft' | 'preserveDraft'; markdown: string }
+  | { type: 'editing'; enabled: boolean }
   | { type: 'copy'; text: string }
   | { type: 'openLink'; href: string }
   | { type: 'error'; message: string }
@@ -58,11 +61,14 @@ export type SourceChanges = { type: 'documentChanges'; baseVersion: number; vers
 export type ExtensionMessage = DocumentSnapshot
   | SourceChanges
   | { type: 'exportOptions'; options: ExportOptions }
+  | { type: 'stopExport'; requestId: number }
   | { type: 'renderExport'; requestId: number; markdown: string; title: string; options: ExportOptions; settings: MarkLeafSettings; language: string }
   | { type: 'exportFinished'; message: string; error?: boolean }
   | { type: 'requestAction'; action: HostAction }
   | { type: 'requestFormatCommand'; command: string }
   | { type: 'shortcutSaved'; requestId: number; shortcuts: ShortcutSettings; error?: string }
+  | { type: 'permission'; writable: boolean }
+  | { type: 'draftOpened' }
   | { type: 'recovered'; document: DocumentSnapshot }
   | { type: 'actionFinished' }
   | { type: 'accepted'; sequence: number; version: number }
@@ -87,7 +93,7 @@ export function isWebviewMessage(value: unknown): value is WebviewMessage {
     }
     case 'ready': return message.mac === undefined || typeof message.mac === 'boolean'
     case 'focus': return message.target === null || message.target === 'document' || message.target === 'input'
-    case 'requestDocument': return true
+    case 'openFallback': case 'retryLoad': case 'requestDocument': return true
     case 'edit': {
       const change = message.change as Partial<TextChange> | undefined
       return integer(message.sequence) && integer(message.baseVersion) && !!change && integer(change.start)
@@ -103,8 +109,10 @@ export function isWebviewMessage(value: unknown): value is WebviewMessage {
     case 'updateSetting': return typeof message.key === 'string' && ['string', 'boolean', 'number'].includes(typeof message.value)
     case 'updateShortcut': return integer(message.requestId) && isFormatCommand(message.command) && typeof message.binding === 'string'
     case 'openShortcutSettings': return true
-    case 'resolveImages': return Array.isArray(message.paths) && message.paths.every(p => typeof p === 'string')
+    case 'releaseImages': case 'resolveImages': return Array.isArray(message.paths) && message.paths.every(p => typeof p === 'string')
     case 'flushed': return integer(message.requestId) && typeof message.success === 'boolean'
+    case 'editing': return typeof message.enabled === 'boolean'
+    case 'preserveDraft':
     case 'recoverDraft': return typeof message.markdown === 'string'
     case 'copy': return typeof message.text === 'string'
     case 'openLink': return typeof message.href === 'string'

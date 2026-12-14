@@ -25,5 +25,12 @@ modules:
       - mkdir -p /app/share/markleaf
       - cp -R apps/linux/markleaf/resources/editor /app/share/markleaf/editor
     sources:
+      - type: file
+        path: ../../target/release/markleaf
+        dest: apps/linux/target/release
       - type: dir
-        path: ../../..
+        path: ../../markleaf/data
+        dest: apps/linux/markleaf/data
+      - type: dir
+        path: ../../markleaf/resources/editor
+        dest: apps/linux/markleaf/resources/editor

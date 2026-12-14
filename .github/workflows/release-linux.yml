@@ -14,11 +14,11 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: '24.x'
 
       - uses: pnpm/action-setup@v4
         with:
-          version: 11.9.0
+          package_json_file: package.json
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -28,7 +28,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libgtk-4-dev libadwaita-1-dev libwebkitgtk-6.0-dev \
             build-essential pkg-config xvfb flatpak-builder \
-            linuxdeploy appstream
+            appstream flatpak
 
       - name: Build editor web bundle
         run: |
@@ -42,33 +42,36 @@ jobs:
 
       - name: Release build
         working-directory: apps/linux
-        run: cargo build --release --bin markleaf
+        run: cargo build --release --bin markleaf --bin smoke --bin diag
 
-      - name: Smoke (render diagnostic on installed layout)
-        working-directory: apps/linux
+      - name: Verify installed editor resources
         env:
-          WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: "1"
+          WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: '1'
         run: |
-          # 真实编辑器页渲染冒烟:diag 加载 markleaf://editor 页面 + 文档,
-          # 对像素采样输出色数;经 AppDir 同款相对查找链定位资源。
-          timeout 90 xvfb-run -a -s "-screen 0 1024x768x24" \
-            cargo run --release --bin diag 2>&1 | tee diag-output.txt
-          grep -q "\[diag\] 编辑器页" diag-output.txt
-          ! grep -qE "\[diag\] 编辑器页.*采样 1 种" diag-output.txt
-
-      - name: Prepare AppDir
-        run: bash apps/linux/script/appimage/build.sh artifacts/linux
+          bash apps/linux/script/appimage/build.sh artifacts/linux
+          bin=artifacts/linux/AppDir/usr/bin
+          cp apps/linux/target/release/{smoke,diag} "$bin/"
+          timeout 90 xvfb-run -a -s "-screen 0 1024x768x24" "$bin/smoke"
+          timeout 90 xvfb-run -a -s "-screen 0 1024x768x24" "$bin/diag" 2>&1 | tee diag-output.txt
+          grep -Eq '\[diag\] 编辑器页.*采样 ([2-9]|[1-9][0-9]+) 种' diag-output.txt
+          rm "$bin/smoke" "$bin/diag"
 
       - name: Build AppImage
         run: |
           cd artifacts/linux
-          linuxdeploy --appdir AppDir --output appimage
-          mv MarkLeaf-*.AppImage ../ || true
+          metadata=$(curl --fail --location --retry 3 https://api.github.com/repos/linuxdeploy/linuxdeploy/releases/tags/continuous)
+          asset=$(jq -ce '.assets[] | select(.name == "linuxdeploy-x86_64.AppImage")' <<<"$metadata")
+          digest=$(jq -er '.digest | select(startswith("sha256:"))' <<<"$asset")
+          curl --fail --location --retry 3 "$(jq -er '.browser_download_url' <<<"$asset")" -o linuxdeploy
+          echo "${digest#sha256:}  linuxdeploy" | sha256sum --check -
+          chmod +x linuxdeploy
+          APPIMAGE_EXTRACT_AND_RUN=1 ./linuxdeploy --appdir AppDir --output appimage
+          mv MarkLeaf-*.AppImage ../
 
       - name: Flatpak build
         run: |
-          flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-          flatpak-builder --force-clean --repo=artifacts/flatpak-repo build/flatpak apps/linux/script/flatpak/com.markleaf.MarkLeaf.yml
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak-builder --user --install-deps-from=flathub --force-clean --default-branch=stable --repo=artifacts/flatpak-repo build/flatpak apps/linux/script/flatpak/com.markleaf.MarkLeaf.yml
           flatpak build-bundle artifacts/flatpak-repo artifacts/com.markleaf.MarkLeaf.flatpak com.markleaf.MarkLeaf
 
       - name: Generate SHA256SUMS
@@ -76,9 +79,21 @@ jobs:
           cd artifacts
           sha256sum MarkLeaf-*.AppImage com.markleaf.MarkLeaf.flatpak > SHA256SUMS-linux.txt
 
+      - name: Save manual builds
+        uses: actions/upload-artifact@v4
+        with:
+          name: MarkLeaf-linux
+          if-no-files-found: error
+          path: |
+            artifacts/MarkLeaf-*.AppImage
+            artifacts/com.markleaf.MarkLeaf.flatpak
+            artifacts/SHA256SUMS-linux.txt
+
       - name: Attach artifacts to release
+        if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
+          fail_on_unmatched_files: true
           files: |
             artifacts/MarkLeaf-*.AppImage
             artifacts/com.markleaf.MarkLeaf.flatpak

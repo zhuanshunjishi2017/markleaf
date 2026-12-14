@@ -128,7 +128,11 @@ internal sealed class GitHubUpdateService
     }
 
     private static bool IsSelfContainedDeployment()
-        => File.Exists(Path.Combine(AppContext.BaseDirectory, "hostfxr.dll"));
+        => HasBundledRuntime(AppContext.BaseDirectory);
+
+    internal static bool HasBundledRuntime(string directory)
+        => File.Exists(Path.Combine(directory, "MarkLeaf.self-contained"))
+            || File.Exists(Path.Combine(directory, "hostfxr.dll"));
 
     private static string GetArchitectureLabel() => RuntimeInformation.ProcessArchitecture switch
     {

@@ -76,13 +76,13 @@ The workspace, window, and built-in source-mode features below primarily describ
 
 All three hosts share the editor core and typography. The VS Code extension uses the existing VS Code runtime without adding a separate Electron dependency or desktop shell. It supports reading and visual editing, a format painter, tables, footnotes, math and Mermaid, image paste and drop, find and replace, an outline, and reading preferences. VS Code manages saving, undo/redo, tabs, and native Markdown source editing, including switching views and opening source alongside the rendered document.
 
-Extension 0.3.1 provides 38 settings and 70 configurable formatting actions. Math and diagram selection, subsequent-click expansion, and viewport positioning follow the shared kernel. Shortcut configuration affects MarkLeaf in VS Code only; native application shortcuts are independent. Project and extension READMEs are available in Simplified Chinese, English, Japanese, and Traditional Chinese. The extension UI is only partly localized; see the [extension guide](../apps/vscode/docs/README.en.md) and [feature mapping (Simplified Chinese)](../apps/vscode/docs/feature-parity.md) for details.
+Extension 0.3.2 provides 38 settings and 70 configurable formatting actions. Math and diagram selection, subsequent-click expansion, and viewport positioning follow the shared kernel. Shortcut configuration affects MarkLeaf in VS Code only; native application shortcuts are independent. Project and extension READMEs are available in Simplified Chinese, English, Japanese, and Traditional Chinese. The extension UI is only partly localized; see the [extension guide](../apps/vscode/docs/README.en.md) and [feature mapping (Simplified Chinese)](../apps/vscode/docs/feature-parity.md) for details.
 
 All three products follow the Windows copy/paste rules: Copy HTML produces source text; ordinary text paste and Paste Plain Text parse Markdown in visual editing, while source editing keeps literal text. Paste feedback distinguishes success, formatting conversion, plain-text fallback, and failure, retaining fallback reasons.
 
 Rendered documents also default to `minimal` (Web · Minimal), preserving type hierarchy, whitespace, and table detail. Existing user/workspace typography choices take precedence.
 
-The **0.3.1** extension requires **VS Code 1.120 or later**. Markdown and common aliases open visually by default. Git comparisons use the native text diff. **MarkLeaf: Open Document** opens JSON, logs, source code and extensionless text in the native editor.
+The **0.3.2** extension requires **VS Code 1.120 or later**. Markdown and common aliases open visually by default. Git comparisons use the native text diff. **MarkLeaf: Open Document** opens JSON, logs, source code and extensionless text in the native editor.
 
 ## Project Structure
 
@@ -129,7 +129,7 @@ Windows/macOS: editor-web/src/main.ts, with built-in CodeMirror 6 source mode
 VS Code: apps/vscode/webview/src/vscode.ts, using the native VS Code Markdown source editor
 ```
 
-`build:editor-web` and `build:products` build the shared renderer distribution for all Webviews. The DOM-free `document-kernel.cjs` is built and loaded only by the VS Code Node.js extension; macOS and Windows retain their native document encoding, file, and recovery implementations. See [kernel boundaries](./kernel-boundaries.md).
+`build:products` builds the shared renderer once for VS Code and native Webviews. The standalone `document-kernel.cjs` is used for contract checks. The VSIX relies on VS Code’s `TextDocument` for encoding, undo and saves. macOS and Windows retain native file I/O and recovery. See [kernel boundaries](./kernel-boundaries.md).
 
 ## Build and Run
 
@@ -142,7 +142,7 @@ corepack pnpm install:vscode
 corepack pnpm package:vscode
 ```
 
-The package is written to `artifacts/markleaf-vscode-0.3.1.vsix`.
+The package is written to `artifacts/markleaf-vscode-0.3.2.vsix`.
 
 The extension version is managed by `version` in `apps/vscode/package.json`, independently of native products. The default publisher is `markleaf`, with extension ID `markleaf.markleaf`. From the repository root, run `corepack pnpm package:vscode --publisher <publisher-id>` to override the packaged identity without rewriting the source configuration. Open settings through MarkLeaf's All Settings entry or **Extension Settings** on the extension details page. These entries use the running package's ID; avoid reusing an old local package's search filter. Configuration keys remain `markleaf.*`.
 
