@@ -22,6 +22,7 @@
 - Fixed editor scrollbars turning into wide legacy scrollers that no longer auto-hide on some macOS versions.
 - Fixed two-finger pinches on trackpads and touchscreens being mistaken for scrolling.
 - Fixed an issue that prevented Chinese IME candidates from being committed after backspacing from plain text to the end of bold text.
+- Fixed an issue where code blocks lost their language labels and syntax highlighting when exported to HTML, PDF, or images or when printed.
 
 ## 1.7.9 — 2026-11-30
 

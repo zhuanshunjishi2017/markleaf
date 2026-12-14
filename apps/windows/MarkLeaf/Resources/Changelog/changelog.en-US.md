@@ -27,6 +27,7 @@ Updated: 2026-12-05
 - Fixed some paragraphs being laid out again and again after their layout had finished.
 - Fixed the Huiwen/Zhaohua fonts used by the "印刷品(铅字排印)" style: installing them reported success, but none of the fonts were actually installed. The file names inside the font pack are GBK-encoded, and the old extraction could not read them.
 - Fixed the missing-font marks on the typography styles in "Theme Settings" not updating after installing or uninstalling fonts from that window, until "Theme Settings" was reopened.
+- Fixed an issue where code blocks lost their language labels and syntax highlighting when exported to HTML, PDF, or images.
 
 ## Version: v1.7.9
 

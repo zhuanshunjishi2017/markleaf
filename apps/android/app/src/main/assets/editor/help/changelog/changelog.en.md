@@ -27,6 +27,7 @@
 - Fixed recently typed content in a new document being impossible to recover from “Recover Unsaved Documents…” when the document was closed, or replaced by another one, before a recovery snapshot had been written.
 - Fixed the YAML front matter toggle icon showing up as an unrelated symbol.
 - Fixed some paragraphs being laid out again and again after their layout had finished.
+- Fixed an issue where code blocks lost their language labels and syntax highlighting when exported to HTML, PDF, or images or when printed.
 
 ## 1.7.9 — 2026-11-30
 
