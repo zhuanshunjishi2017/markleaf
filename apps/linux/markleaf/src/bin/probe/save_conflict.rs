@@ -396,6 +396,9 @@ fn save_as_over_existing(session: &Rc<Session>, context: Rc<Context>) {
                                 expect!(session, !title.contains("•"), "另存为之后文档应是干净的:{title}");
                                 // 没有冲突对话框:另存为到别的路径不做冲突检测。
                                 expect!(session, open_message_dialog("检测到外部修改").is_none(), "另存为到已存在的文件不该报冲突");
+                                let settings = markleaf::data::settings::load_settings(&markleaf::app::settings_path());
+                                expect!(session, settings.recent_files.first().is_some_and(|item| std::path::Path::new(&item.path) == context.existing),
+                                    "另存为成功后应将目标写入最近文件");
                                 save_as_changes_type(session, context);
                             });
                         });

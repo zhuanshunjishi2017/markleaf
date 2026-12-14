@@ -296,11 +296,32 @@ impl AppSettings {
             .join("MarkLeaf")
     }
 
-    /// 最近项目子菜单条目构造参数(文件与文件夹两组,供菜单层渲染)。
-    pub fn recent_menu_entries(&self) -> (Vec<RecentEntry>, Vec<RecentEntry>) {
+    /// 移动目录时同步子项，保留原访问顺序。同一路径仅保留最近的一次。
+    pub fn sync_recent_paths(&mut self, old: &Path, new: Option<&Path>) -> bool {
+        let mut changed = false;
+        for entries in [&mut self.recent_files, &mut self.recent_folders] {
+            if !entries.iter().any(|entry| Path::new(&entry.path).starts_with(old)) { continue; }
+            changed = true;
+            let mut seen = std::collections::HashSet::new();
+            entries.retain_mut(|entry| {
+                if let Ok(suffix) = Path::new(&entry.path).strip_prefix(old) {
+                    let Some(base) = new else { return false };
+                    let path = if suffix.as_os_str().is_empty() { base.to_owned() } else { base.join(suffix) };
+                    entry.name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                    entry.path = path.to_string_lossy().into_owned();
+                }
+                seen.insert(entry.path.clone())
+            });
+        }
+        changed
+    }
+
+    /// 关闭记录时隐藏已有历史，不删除用户数据。
+    pub fn recent_menu_entries(&self) -> (&[RecentEntry], &[RecentEntry]) {
+        let visible = |enabled: bool, count: usize| if enabled { count.min(10) } else { 0 };
         (
-            self.recent_files.clone(),
-            self.recent_folders.clone(),
+            &self.recent_files[..visible(self.record_recent_files, self.recent_files.len())],
+            &self.recent_folders[..visible(self.record_recent_folders, self.recent_folders.len())],
         )
     }
 }

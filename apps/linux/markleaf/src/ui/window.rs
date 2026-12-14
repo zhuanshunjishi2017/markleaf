@@ -3379,6 +3379,12 @@ impl AppWindow {
             self.refresh_read_only_after_move(state);
             self.sync_image_root(state);
             self.refresh_document_watcher();
+            let mut settings = self.settings.borrow_mut();
+            if settings.record_recent_files {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                settings.remember_recent_file(&path.to_string_lossy(), &name);
+                crate::app::persist_settings(&settings);
+            }
         }
         // 更新磁盘基线,回 markSaved,清恢复快照。
         if let Ok(fresh) = read_document(path) {
@@ -5546,7 +5552,8 @@ impl AppWindow {
             let pair = |entries: &[crate::data::settings::RecentEntry]| {
                 entries.iter().map(|entry| (entry.name.clone(), entry.path.clone())).collect::<Vec<_>>()
             };
-            (pair(&settings.recent_files), pair(&settings.recent_folders), self.workspace_root.borrow().is_some())
+            let (files, folders) = settings.recent_menu_entries();
+            (pair(files), pair(folders), self.workspace_root.borrow().is_some())
         };
         // 条目旁的快捷键提示取自此刻的快捷键表(默认表经用户自定义覆盖之后的):菜单每次弹出
         // 都重建,改过快捷键之后再开菜单,提示就是新的。
@@ -5958,6 +5965,12 @@ impl AppWindow {
         let mut windows = self.windows.borrow().clone();
         if !windows.iter().any(|w| Rc::ptr_eq(w, self)) {
             windows.push(self.clone());
+        }
+        {
+            let mut settings = self.settings.borrow_mut();
+            if settings.sync_recent_paths(old, new) {
+                crate::app::persist_settings(&settings);
+            }
         }
         for window in windows {
             crate::data::session::sync_closed_paths(&mut window.closed_tabs.borrow_mut(), old, new);

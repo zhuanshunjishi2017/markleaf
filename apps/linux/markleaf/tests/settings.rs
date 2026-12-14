@@ -159,3 +159,27 @@ fn workspace_view_and_sort_survive_restart() {
     assert!(loaded.workspace_list_mode && loaded.workspace_tree_descending);
     assert_eq!(loaded.workspace_sort_order, WorkspaceSortOrder::FileNameDescending);
 }
+
+#[test]
+fn recent_history_tracks_directory_changes_and_respects_each_visibility_setting() {
+    use std::path::Path;
+    let mut settings = AppSettings::default();
+    settings.remember_recent_file("/old2/a.md", "a.md");
+    settings.remember_recent_file("/new/a.md", "a.md");
+    settings.remember_recent_file("/old/a.md", "a.md");
+    settings.remember_recent_folder("/old", "old");
+    settings.record_recent_files = false;
+    assert!(settings.sync_recent_paths(Path::new("/old"), Some(Path::new("/new"))));
+    let (files, folders) = settings.recent_menu_entries();
+    assert!(files.is_empty());
+    assert_eq!(folders[0].name, "new");
+    settings.record_recent_files = true;
+    settings.record_recent_folders = false;
+    let (files, folders) = settings.recent_menu_entries();
+    assert!(folders.is_empty());
+    assert_eq!(files.iter().map(|e| e.path.as_str()).collect::<Vec<_>>(), ["/new/a.md", "/old2/a.md"]);
+    assert!(settings.sync_recent_paths(Path::new("/new"), None));
+    assert!(settings.recent_folders.is_empty());
+    assert_eq!(settings.recent_files.len(), 1);
+    assert_eq!(settings.recent_files[0].path, "/old2/a.md");
+}
