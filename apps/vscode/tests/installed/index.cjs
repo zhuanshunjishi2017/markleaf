@@ -88,11 +88,17 @@ exports.run = async () => {
       const range = document.createRange()
       range.setStart(last, last.length - 1)
       range.setEnd(last, last.length)
-      scrollTo(0, document.documentElement.scrollHeight)
+      const viewport = document.documentElement
+      scrollTo(0, viewport.scrollHeight)
       await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
       const rect = range.getBoundingClientRect()
-      return { length: root.textContent.length, visible: rect.width > 0 && rect.left >= 0 && rect.right <= innerWidth &&
-        rect.top >= 0 && rect.bottom <= innerHeight, overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth }
+      // The root's client dimensions exclude space reserved for scrollbars.
+      return {
+        length: root.textContent.length,
+        visible: rect.width > 0 && rect.left >= 0 && rect.right <= viewport.clientWidth &&
+          rect.top >= 0 && rect.bottom <= viewport.clientHeight,
+        overflow: viewport.scrollWidth - viewport.clientWidth,
+      }
     })
     assert.deepEqual(sizes, { length: text.length, visible: true, overflow: 0 })
     assert.equal(large.doc.getText(), text)
