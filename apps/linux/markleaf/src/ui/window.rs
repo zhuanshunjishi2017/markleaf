@@ -5063,6 +5063,7 @@ impl AppWindow {
 
         // 菜单分组标题占位(GIO 菜单项必须指向 action 才渲染文本)。
         let disabled_placeholder = gio::SimpleAction::new("disabled-placeholder", None);
+        disabled_placeholder.set_enabled(false);
         self.window.add_action(&disabled_placeholder);
 
         let this = self.clone();
@@ -5553,12 +5554,14 @@ impl AppWindow {
                 entries.iter().map(|entry| (entry.name.clone(), entry.path.clone())).collect::<Vec<_>>()
             };
             let (files, folders) = settings.recent_menu_entries();
-            (pair(files), pair(folders), self.workspace_root.borrow().is_some())
+            (settings.record_recent_files.then(|| pair(files)),
+             settings.record_recent_folders.then(|| pair(folders)),
+             self.workspace_root.borrow().is_some())
         };
         // 条目旁的快捷键提示取自此刻的快捷键表(默认表经用户自定义覆盖之后的):菜单每次弹出
         // 都重建,改过快捷键之后再开菜单,提示就是新的。
         let shortcuts = crate::app::shortcuts(&self.settings.borrow());
-        let model = menus::main_menu_model(&self.lang(), &recent_files, &recent_folders, workspace_open, &|command| {
+        let model = menus::main_menu_model(&self.lang(), recent_files.as_deref(), recent_folders.as_deref(), workspace_open, &|command| {
             shortcuts.accel_for(command)
         });
         for command in menus::model_commands(model.upcast_ref::<gio::MenuModel>()) {

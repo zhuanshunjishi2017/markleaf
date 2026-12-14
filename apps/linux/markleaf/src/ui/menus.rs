@@ -71,8 +71,8 @@ fn section(parent: &gio::Menu) -> gio::Menu {
 /// `accel`:命令此刻的快捷键(默认表经用户自定义覆盖之后的),只用在条目的提示上。
 pub fn main_menu_model(
     lang: &str,
-    recent_files: &[(String, String)],
-    recent_folders: &[(String, String)],
+    recent_files: Option<&[(String, String)]>,
+    recent_folders: Option<&[(String, String)]>,
     workspace_open: bool,
     accel: &dyn Fn(&str) -> Option<String>,
 ) -> gio::Menu {
@@ -92,25 +92,31 @@ pub fn main_menu_model(
 
     // 最近项目:文件组 + 文件夹组(常显;空态显示占位文本,对齐桌面)。
     let recent_menu = gio::Menu::new();
-    if recent_files.is_empty() && recent_folders.is_empty() {
-        recent_menu
-            .append(Some(&label(lang, "没有最近项目")), Some("win.disabled-placeholder"));
-    } else {
-        if !recent_files.is_empty() {
-            let files_section = gio::Menu::new();
-            files_section.append(Some(&label(lang, "最近文件")), Some("win.disabled-placeholder"));
-            for (index, (name, path)) in recent_files.iter().enumerate() {
-                recent_item(&files_section, "win.openRecent", index + 1, name, path);
-            }
-            recent_menu.append_section(None, &files_section);
+    let placeholder = Some("win.disabled-placeholder");
+    if recent_files.is_none() && recent_folders.is_none() {
+        recent_menu.append(Some(&label(lang, "(未启用记录)")), placeholder);
+    }
+    let groups = [
+        (recent_files, label(lang, "最近文件"), "win.openRecent"),
+        (recent_folders, label(lang, "最近文件夹"), "win.openRecentFolder"),
+    ];
+    for (items, heading, action) in &groups {
+        let Some(items) = items else { continue };
+        let group = section(&recent_menu);
+        group.append(Some(heading), placeholder);
+        if items.is_empty() {
+            group.append(Some(&label(lang, "(暂无)")), placeholder);
         }
-        if !recent_folders.is_empty() {
-            let folders_section = gio::Menu::new();
-            folders_section.append(Some(&label(lang, "最近文件夹")), Some("win.disabled-placeholder"));
-            for (index, (name, path)) in recent_folders.iter().enumerate() {
-                recent_item(&folders_section, "win.openRecentFolder", index + 1, name, path);
-            }
-            recent_menu.append_section(None, &folders_section);
+        for (index, (name, path)) in items.iter().enumerate() {
+            let key = name.to_lowercase();
+            let duplicate = groups.iter().filter_map(|g| g.0).flatten()
+                .filter(|(other, _)| other.to_lowercase() == key).nth(1).is_some();
+            let parent = std::path::Path::new(path).parent().and_then(|p| p.file_name());
+            let title = match parent {
+                Some(parent) if duplicate => format!("{name} — {}", parent.to_string_lossy()),
+                _ => name.clone(),
+            };
+            recent_item(&group, action, index + 1, &title, path);
         }
     }
     file.append_submenu(Some(&label(lang, "最近项目")), &recent_menu);
@@ -459,9 +465,25 @@ mod tests {
 
     fn main_entries(lang: &str) -> Vec<(String, String)> {
         let mut out = Vec::new();
-        let menu = main_menu_model(lang, &[], &[], false, &|_| None);
+        let menu = main_menu_model(lang, Some(&[]), Some(&[]), false, &|_| None);
         entries(menu.upcast_ref::<gio::MenuModel>(), "", &mut out);
         out
+    }
+
+    #[test]
+    fn recent_sections_distinguish_empty_disabled_and_duplicate_names() {
+        let files = [("Note.md".into(), "/project_a/Note.md".into())];
+        let folders = [("note.md".into(), "/project_b/note.md".into())];
+        let labels = |files: Option<&[(String, String)]>, folders: Option<&[(String, String)]>| {
+            let menu = main_menu_model("zh-Hans", files, folders, false, &|_| None);
+            let mut out = Vec::new();
+            entries(menu.upcast_ref(), "", &mut out);
+            out.into_iter().filter_map(|(path, _)| path.strip_prefix("文件 › 最近项目 › ").map(str::to_owned)).collect::<Vec<_>>()
+        };
+        assert_eq!(labels(None, None), ["(未启用记录)"]);
+        assert_eq!(labels(Some(&files), None), ["最近文件", "1  Note.md"]);
+        assert_eq!(labels(None, Some(&[])), ["最近文件夹", "(暂无)"]);
+        assert_eq!(labels(Some(&files), Some(&folders)), ["最近文件", "1  Note.md — project__a", "最近文件夹", "1  note.md — project__b"]);
     }
 
     #[test]
@@ -564,8 +586,8 @@ mod tests {
     fn all_actions() -> Vec<String> {
         let menu = main_menu_model(
             "zh-Hans",
-            &[("a.md".into(), "/tmp/a.md".into())],
-            &[("docs".into(), "/tmp/docs".into())],
+            Some(&[("a.md".into(), "/tmp/a.md".into())]),
+            Some(&[("docs".into(), "/tmp/docs".into())]),
             true,
             &|_| None,
         );
@@ -576,7 +598,7 @@ mod tests {
 
     /// 按一张快捷键表建出的菜单里,每个条目的快捷键提示。
     fn shown_accels(table: &crate::ui::shortcuts::ShortcutTable) -> Vec<(String, Option<String>)> {
-        let menu = main_menu_model("zh-Hans", &[], &[], false, &|command| table.accel_for(command));
+        let menu = main_menu_model("zh-Hans", Some(&[]), Some(&[]), false, &|command| table.accel_for(command));
         let mut found = Vec::new();
         walk_entries(menu.upcast_ref::<gio::MenuModel>(), "", &mut found);
         found.into_iter().map(|entry| (entry.path, entry.accel)).collect()
@@ -649,7 +671,7 @@ mod tests {
         // 「勾」。带 target 的画成单选点,不带 target 而动作带参数的既不可点也不勾
         // (在 GTK 4.14 与 4.22 上实测)。菜单里的条目一律不带 target。
         let mut found = Vec::new();
-        let menu = main_menu_model("zh-Hans", &[], &[], false, &|_| None);
+        let menu = main_menu_model("zh-Hans", Some(&[]), Some(&[]), false, &|_| None);
         walk_entries(menu.upcast_ref::<gio::MenuModel>(), "", &mut found);
         for entry in &found {
             assert!(!entry.action.contains('('), "{} 的条目带了 target:{}", entry.path, entry.action);
@@ -671,7 +693,7 @@ mod tests {
     /// 菜单里每个带子菜单的条目:(标题, 动作)。
     fn submenu_titles(lang: &str) -> Vec<(String, String)> {
         use gtk::gio::prelude::*;
-        let menu = main_menu_model(lang, &[], &[], false, &|_| None);
+        let menu = main_menu_model(lang, Some(&[]), Some(&[]), false, &|_| None);
         let mut out = Vec::new();
         fn walk(menu: &gio::MenuModel, out: &mut Vec<(String, String)>) {
             for index in 0..menu.n_items() {
@@ -876,7 +898,7 @@ mod tests {
     #[test]
     fn submenu_parents_are_registered_with_their_items() {
         // 父项的动作 `win.menu-<x>Parent` 与子项一起登记:条目指向的动作不存在时,GTK 不显示该条目。
-        let menu = main_menu_model("zh-Hans", &[], &[], false, &|_| None);
+        let menu = main_menu_model("zh-Hans", Some(&[]), Some(&[]), false, &|_| None);
         let commands = model_commands(menu.upcast_ref::<gio::MenuModel>());
         let parents = crate::ui::menu_model::SUBMENU_PARENTS
             .iter()
