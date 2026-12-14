@@ -23,7 +23,13 @@ impl Session {
     }
 
     pub fn finish(&self, outcome: Result<(), String>) {
-        *self.outcome.borrow_mut() = Some(outcome);
+        // 同一个 GTK 回调中，辅助函数断言失败后调用方仍可能报告成功。
+        // 保留最早的失败，避免后续 finish(Ok(())) 把它覆盖。
+        let mut result = self.outcome.borrow_mut();
+        if !matches!(*result, Some(Err(_))) {
+            *result = Some(outcome);
+        }
+        drop(result);
         self.main_loop.quit();
     }
 
