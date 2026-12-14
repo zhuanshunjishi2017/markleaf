@@ -517,6 +517,7 @@ pub struct AppWindow {
     session_archive: RefCell<Option<Rc<crate::data::session::SessionArchive>>>,
     /// 会话恢复带来「上次是最大化的」:窗口显示之后由 app 层调 restore_maximized_if_needed。
     restore_maximized: std::cell::Cell<bool>,
+    restore_origin: std::cell::Cell<Option<(i32, i32)>>,
     /// 等着下一次载入完成时说的那句(启动时「上次工作区不可用」的提示):载入完成时
     /// 状态栏会报「已加载」,不留话给它,提示就被盖掉了。只管接下来建的那个标签。
     startup_notice: RefCell<Option<String>>,
@@ -1093,6 +1094,7 @@ impl AppWindow {
             closed_tabs: RefCell::new(Vec::new()),
             session_archive: RefCell::new(None),
             restore_maximized: std::cell::Cell::new(false),
+            restore_origin: std::cell::Cell::new(None),
             startup_notice: RefCell::new(None),
             closing: std::cell::Cell::new(false),
             close_snapshots: std::cell::Cell::new(0),
@@ -1628,6 +1630,9 @@ impl AppWindow {
     /// 窗口显示之后调用:上次是最大化的,现在最大化(Xvfb 下没有窗口管理器,
     /// 请求会被忽略,真机才生效)。
     pub fn restore_maximized_if_needed(self: &Rc<Self>) {
+        if let (Some(origin), Some(surface)) = (self.restore_origin.take(), self.window.surface()) {
+            super::topmost::origin(&surface, Some(origin));
+        }
         if self.restore_maximized.replace(false) {
             self.window.maximize();
         }
@@ -1636,19 +1641,11 @@ impl AppWindow {
     /// 会话里的几何:窗口尺寸(没记或太小就用默认的,大过屏幕就收到屏幕大小)。
     /// 最大化不在这里——要等窗口显示出来,见 restore_maximized_if_needed。
     fn apply_session_geometry(&self, session: &crate::data::session::SessionWindow) {
-        // 上限取主显示器的像素尺寸:上次用的显示器可能比现在这台大,照原样恢复的话
-        // 窗口会比屏幕还大,右下角够不着。窗口这时还没显示,量它自己的尺寸没有意义。
-        let monitor = gtk::gdk::Display::default().and_then(|display| {
-            let monitors = display.monitors();
-            (monitors.n_items() > 0).then(|| monitors.item(0).and_downcast::<gtk::gdk::Monitor>()).flatten()
-        });
-        let max = monitor.map(|monitor| monitor.geometry()).map_or((i32::MAX, i32::MAX), |rect| (rect.width(), rect.height()));
-        let (width, height) = crate::data::session::window_size(
-            session.width,
-            session.height,
+        let ((width, height), origin) = super::placement::restore(
+            &gtk::prelude::WidgetExt::display(&self.window), session,
             (DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
-            max,
         );
+        self.restore_origin.set(origin);
         self.window.set_default_size(width, height);
     }
 
@@ -2048,7 +2045,10 @@ impl AppWindow {
                 || self.paned.position() > 0, |animation| animation.opening,
             ), self.status_bar.is_visible())
         };
+        let (monitor_connector, monitor_offset) = super::placement::capture(&self.window);
         crate::data::session::SessionWindow {
+            monitor_connector,
+            monitor_offset,
             width,
             height,
             maximized: self.window.is_maximized(),

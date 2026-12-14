@@ -134,6 +134,11 @@ pub struct SessionWindow {
     #[serde(default)]
     pub maximized: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub monitor_connector: Option<String>,
+    /// 相对显示器左上角的逻辑坐标。Wayland 不提供全局坐标。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub monitor_offset: Option<(i32, i32)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_path: Option<String>,
     #[serde(default = "default_true")]
     pub sidebar_visible: bool,
@@ -220,6 +225,9 @@ fn normalize_window(raw: &serde_json::Value) -> Option<SessionWindow> {
         // 0 表示「没记」(v1 与更早的版本写的就是 0):保留 0,由恢复的一方按默认尺寸处理。
         width: width.max(0),
         height: height.max(0),
+        monitor_connector: raw.get("monitorConnector").and_then(|v| v.as_str())
+            .filter(|name| !name.is_empty()).map(str::to_owned),
+        monitor_offset: raw.get("monitorOffset").and_then(|v| serde_json::from_value(v.clone()).ok()),
         maximized: raw.get("maximized").and_then(|v| v.as_bool()).unwrap_or(false),
         workspace_path: raw
             .get("workspacePath")
@@ -660,6 +668,8 @@ mod tests {
                 width: 1280,
                 height: 800,
                 maximized: true,
+                monitor_connector: Some("DP-1".into()),
+                monitor_offset: Some((120, 80)),
                 workspace_path: Some("/tmp/ws".into()),
                 sidebar_visible: false,
                 sidebar_width: Some(325),

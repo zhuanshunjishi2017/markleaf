@@ -74,7 +74,12 @@ union XEvent {
     pad: [c_long; 24],
 }
 
+type Translate = unsafe extern "C" fn(*mut XDisplay, Xid, Xid, i32, i32, *mut i32, *mut i32, *mut Xid) -> i32;
+type MoveWindow = unsafe extern "C" fn(*mut XDisplay, Xid, i32, i32) -> i32;
+
 struct Api {
+    translate: Translate,
+    move_window: MoveWindow,
     display: GetDisplay,
     screen: GetScreen,
     supports: Supports,
@@ -99,6 +104,8 @@ fn api() -> Option<&'static Api> {
             xid: lookup(gtk, "gdk_x11_surface_get_xid")?,
             intern: lookup(x, "XInternAtom")?,
             send: lookup(x, "XSendEvent")?,
+            translate: lookup(x, "XTranslateCoordinates")?,
+            move_window: lookup(x, "XMoveWindow")?,
             flush: lookup(x, "XFlush")?,
         })
     })
@@ -162,5 +169,34 @@ pub fn set(window: &impl IsA<gtk::Window>, above: bool) -> bool {
         let sent = (api.send)(d, root, 0, mask, &mut event);
         (api.flush)(d);
         sent != 0
+    }
+}
+
+// 根窗口坐标使用物理像素，GTK 会话使用逻辑像素。定位不依赖置顶协议。
+pub(super) fn origin(surface: &gtk::gdk::Surface, target: Option<(i32, i32)>) -> Option<(i32, i32)> {
+    let display = surface.display();
+    if display.type_().name() != "GdkX11Display" || surface.is_destroyed() {
+        return None;
+    }
+    let api = api()?;
+    let raw: *mut gtk::gdk::ffi::GdkDisplay = display.to_glib_none().0;
+    let raw_surface: *mut gtk::gdk::ffi::GdkSurface = surface.to_glib_none().0;
+    let scale = surface.scale_factor().max(1);
+    // SAFETY: validated live X11 surface, on the GTK thread. All output pointers are local.
+    unsafe {
+        let d = (api.display)(raw.cast());
+        let xid = (api.xid)(raw_surface.cast());
+        if d.is_null() || xid == 0 {
+            return None;
+        }
+        if let Some((x, y)) = target {
+            (api.move_window)(d, xid, x.saturating_mul(scale), y.saturating_mul(scale));
+            (api.flush)(d);
+            return target;
+        }
+        let (mut x, mut y, mut child) = (0, 0, 0);
+        let root = (api.root)(raw.cast());
+        ((api.translate)(d, xid, root, 0, 0, &mut x, &mut y, &mut child) != 0)
+            .then_some((x / scale, y / scale))
     }
 }

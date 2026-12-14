@@ -435,7 +435,12 @@ fn save_then_restore(session: &Rc<Session>, context: Rc<Context>) {
     println!("[probe] 写出来的清单:{}", serde_json::to_string_pretty(&manifest).unwrap_or_default());
     expect!(session, manifest.schema_version == session::SCHEMA_VERSION, "清单应记下格式版本:{}", manifest.schema_version);
     expect!(session, manifest.windows.len() == 1, "清单里应只有一个窗口:{}", manifest.windows.len());
-    let record = manifest.windows[0].clone();
+    let mut record = manifest.windows[0].clone();
+    if std::env::var_os("MARKLEAF_PROBE_POSITION").is_some() {
+        expect!(session, record.monitor_connector.is_some() && record.monitor_offset.is_some(),
+            "X11 未记录显示器及坐标 {:?} {:?}", record.monitor_connector, record.monitor_offset);
+        record.monitor_offset = Some((110, 75));
+    }
     expect!(session, record.tabs.len() == 3, "清单里应有三个标签:{}", record.tabs.len());
     if std::env::var_os("MARKLEAF_PROBE_WM").is_some() {
         expect!(session, record.maximized && (record.width, record.height) == (920, 660),
@@ -475,6 +480,10 @@ fn save_then_restore(session: &Rc<Session>, context: Rc<Context>) {
         let split = super::widgets::find_of_type(window.gtk_window(), gtk::Paned::static_type())
             .unwrap().downcast::<gtk::Paned>().unwrap();
         let layout = window.session_record();
+        if std::env::var_os("MARKLEAF_PROBE_POSITION").is_some() {
+            expect!(session, layout.monitor_offset == Some((110, 75)), "恢复坐标错误 {:?}", layout.monitor_offset);
+            println!("[probe] X11 restored {:?} {:?}", layout.monitor_connector, layout.monitor_offset);
+        }
         expect!(session, split.position() == 325 && layout.sidebar_tab.as_deref() == Some(if detached_probe() { "workspace" } else { "outline" })
             && layout.status_bar_visible == Some(false), "窗口布局未恢复: {} {:?} {:?}", split.position(), layout.sidebar_tab, layout.status_bar_visible);
         if detached_probe() {
