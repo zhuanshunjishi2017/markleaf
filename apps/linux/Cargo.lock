@@ -1005,6 +1005,7 @@ dependencies = [
  "gtk4",
  "jpeg-encoder",
  "libadwaita",
+ "libc",
  "log",
  "lopdf",
  "notify",

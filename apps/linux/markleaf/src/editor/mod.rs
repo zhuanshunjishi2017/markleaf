@@ -2,3 +2,5 @@
 pub mod scheme;
 pub mod resources;
 pub mod webview;
+#[cfg(target_os = "linux")]
+mod monitor_size;

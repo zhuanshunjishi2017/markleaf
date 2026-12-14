@@ -289,7 +289,14 @@ fn close_one_tab(session: &Rc<Session>, context: Rc<Context>, window: Rc<AppWind
         activate_command(&window, "toggleReadOnlyMode");
         step(session, 500, move |session| {
             expect!(session, tab_title(&window).ends_with("只读"), "关闭前应切到只读");
-            read(session, window.clone(), "document.scrollingElement.scrollTop = 600", move |session, _| {
+            // GTK 有分配尺寸并不代表 WebKit 拿到了视口。物理尺寸为 0 mm 的
+            // Wayland 虚拟显示器上，即使正文已经载入，页面也可能始终为 0×0。
+            let scroll = "[innerWidth, innerHeight, document.scrollingElement.scrollTop = 600]";
+            read(session, window.clone(), scroll, move |session, viewport| {
+                let width = viewport[0].as_f64().unwrap_or_default();
+                let height = viewport[1].as_f64().unwrap_or_default();
+                println!("[probe] 切换标签后 WebKit 视口 {width}×{height}");
+                expect!(session, width > 0.0 && height > 0.0, "编辑器视口为空: {viewport}");
                 step(session, 250, move |session| close_scrolled_tab(session, context, window));
             });
         });

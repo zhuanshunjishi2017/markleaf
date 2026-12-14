@@ -205,6 +205,8 @@ fn read_state(session: &Rc<Session>, context: Rc<Context>, next: impl FnOnce(&Rc
 /// 1. 有选区(文档刚打开,还没编辑过):拷贝、剪切可点;粘贴与撤销置灰。
 fn with_selection(session: &Rc<Session>, context: Rc<Context>) {
     println!("[probe] 主菜单状态:有选区");
+    // Wayland 合成器可能保留上一进程的剪贴板，不能假设启动时为空。
+    set_clipboard_content(None);
     select(session, context.webview.clone(), "第二段正文", 0, 4, move |session| {
         let window = context.window.clone();
         open_menu(session, context.window.clone(), move |session| {
