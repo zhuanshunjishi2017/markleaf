@@ -57,7 +57,7 @@ jobs:
           # libxtst6:拖放探针用它合成指针事件(Xvfb 自带 XTEST 扩展,这边只缺客户端库)。
           sudo apt-get install -y --no-install-recommends \
             libgtk-4-dev libadwaita-1-dev libwebkitgtk-6.0-dev \
-            build-essential pkg-config xvfb libxtst6 poppler-utils fonts-dejavu-core
+            build-essential pkg-config xvfb xauth dbus-x11 weston libpoppler-glib-dev libxtst6 poppler-utils fonts-dejavu-core
 
       - name: Build editor web bundle
         run: |
@@ -131,3 +131,9 @@ jobs:
           WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: '1'
           MARKLEAF_TEST_PDF_PREVIEW: '1'
         run: xvfb-run -a -s "-screen 0 1024x768x24" cargo run --locked --bin probe -- export_files
+
+      - name: Wayland probes under Weston
+        working-directory: apps/linux
+        run: |
+          cargo build --locked --bin probe
+          xvfb-run -a -s "-screen 0 1700x1200x24" dbus-run-session -- bash script/dev/run_wayland.sh "${CARGO_TARGET_DIR:-target}/debug/probe"
