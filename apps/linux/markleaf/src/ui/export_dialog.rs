@@ -409,7 +409,7 @@ impl Dialog {
         let window = adw::Window::builder()
             .title(tr(&lang, "导出文档"))
             .default_width(880)
-            .default_height(600)
+            .default_height(500)
             .modal(true)
             .transient_for(owner.gtk_window())
             .build();
@@ -516,6 +516,7 @@ impl Dialog {
         let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         buttons.set_margin_top(6);
         buttons.set_margin_start(12);
+        buttons.set_margin_bottom(12);
         buttons.append(&last_button);
         buttons.append(&spacer);
         buttons.append(&export_button);
@@ -538,16 +539,42 @@ impl Dialog {
         right.set_width_request(320);
         let pdf_page_number = gtk::SpinButton::with_range(1.0, 1.0, 1.0);
         pdf_page_number.set_numeric(true);
-        pdf_page_number.set_visible(false);
         let bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         bar.set_halign(gtk::Align::End);
         bar.append(&pdf_page_number);
         bar.append(&status);
+        // 页码控件在多页 PDF 就绪后才显示，预留高度避免预览向下跳动。
+        bar.set_height_request(pdf_page_number.measure(gtk::Orientation::Vertical, -1).1.max(34));
+        pdf_page_number.set_visible(false);
         right.append(&bar);
-        right.append(&preview);
+
+        // 首帧就画出预览区域。WebView 保持映射，加载层不参与尺寸测量。
+        let pane = gtk::Overlay::new();
+        pane.set_vexpand(true);
+        pane.set_child(Some(&preview));
+        let loading = gtk::Box::new(gtk::Orientation::Vertical, 10);
+        loading.add_css_class("view");
+        let spinner = gtk::Spinner::new();
+        spinner.set_valign(gtk::Align::End);
+        spinner.set_vexpand(true);
+        spinner.set_size_request(24, 24);
+        spinner.start();
+        loading.append(&spinner);
+        loading.append(&dim_label(gtk::Label::builder().label(tr(&lang, "正在生成预览…"))
+            .valign(gtk::Align::Start).vexpand(true)));
+        pane.add_overlay(&loading);
+        let weak_loading = loading.downgrade();
+        preview.connect_load_changed(move |_, event| {
+            if event != webkit::LoadEvent::Finished { return; }
+            if let Some(loading) = weak_loading.upgrade() {
+                loading.set_visible(false);
+            }
+        });
+        right.append(&pane);
 
         let content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         content.append(&left);
+        content.append(&gtk::Separator::new(gtk::Orientation::Vertical));
         content.append(&right);
         let toolbar = adw::ToolbarView::new();
         toolbar.add_top_bar(&adw::HeaderBar::new());
@@ -725,7 +752,7 @@ impl Dialog {
         if options.format == ExportFormat::Image && !options.image_is_valid() {
             return;
         }
-        if options.format != ExportFormat::Html {
+        if generation > 1 && options.format != ExportFormat::Html {
             self.status.set_text(&tr(&self.lang, "正在生成预览…"));
         }
         let weak = Rc::downgrade(self);
