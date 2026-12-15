@@ -23,6 +23,9 @@ pub fn run(session: &Rc<Session>) {
     let context = build_context(&markleaf::app::editor_resources_root());
     let html = r#"<!doctype html><html><meta charset="utf-8"><head><style>
       body { background: rgb(32, 48, 64); color: white; }
+      /* Oversized web-only spacing must not generate a fourth printed page. */
+      .markleaf-document { padding-bottom: 800px; }
+      .markleaf-document > :last-child { margin-bottom: 800px; }
       @media print { .next-page { break-before: page; } }
       h1, h2 { break-after: avoid; }
       </style></head><body><main class="markleaf-document">

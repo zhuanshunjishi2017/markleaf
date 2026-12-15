@@ -280,9 +280,11 @@ pub const HIDDEN_SCROLLBARS_CSS: &str = "::-webkit-scrollbar { width: 0 !importa
 /// 最小宽度,离屏视图再窄(渲染位的宽度分配不可靠)也按内容宽度出图。
 pub const IMAGE_DOCUMENT_WIDTH_CSS: &str = "html { min-width: calc(var(--ml-max-width) + 112px); }";
 
+/// 打印页边距由纸张设置提供，去掉网页底部留白以免生成空白尾页。
 /// 强制打印背景色与背景图(WebKit 打印默认不输出)。
 pub const PRINT_BACKGROUNDS_CSS: &str =
-    "*, *::before, *::after { -webkit-print-color-adjust: exact; print-color-adjust: exact; }";
+    "*, *::before, *::after { -webkit-print-color-adjust: exact; print-color-adjust: exact; }\n\
+     @media print { .markleaf-document { padding-bottom: 0 !important; } .markleaf-document > :last-child { margin-bottom: 0 !important; } }";
 
 /// 统计 PDF 的页数:数 `/Type /Page`(非 `/Pages`)对象。WebKitGTK 打印(Skia PDF)输出的
 /// 页对象不压缩,这样数与 pdfinfo 一致。
