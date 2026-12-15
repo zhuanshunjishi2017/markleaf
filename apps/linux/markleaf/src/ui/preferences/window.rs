@@ -32,42 +32,36 @@ fn directory_row(lang: &str, owner: &Rc<AppWindow>, path: String, changed: impl 
     row
 }
 
-/// 页面在窗口里的 index:按 PreferencesPage 的 name 找,找不到就用打开时的页。
-fn visible_page_index(window: &adw::PreferencesWindow, fallback: usize) -> usize {
-    let Some(name) = window.visible_page().and_then(|page| page.name().map(|name| name.to_string())) else {
-        return fallback;
-    };
-    ["file", "editor", "appearance", "general", "images"]
-        .iter()
-        .position(|candidate| *candidate == name)
-        .unwrap_or(fallback)
-}
-
-fn reset_row(lang: &str, owner: &Rc<AppWindow>, window: adw::PreferencesWindow, page_index: usize) -> adw::ActionRow {
+fn reset_row(lang: &str, owner: &Rc<AppWindow>, window: &adw::PreferencesWindow) -> adw::ActionRow {
     let owner = owner.clone();
+    let window = window.downgrade();
     let row = tr_action(lang, "恢复默认设置", move || {
-        let owner = owner.clone();
-        let window = window.clone();
-        let language = owner.language();
-        let owner = owner.clone();
-        tr_confirm(&language, &owner.clone(), "确定要恢复当前页面的默认设置吗？", move || {
-            let index = visible_page_index(&window, page_index);
-            let target = PreferencesPage::from_index(index);
+        let Some(window) = window.upgrade() else { return };
+        let target = owner.clone();
+        tr_confirm(&owner.language(), &owner, "确定要将所有首选项恢复为默认值吗？", move || {
+            let handle = target.settings();
             {
-                let handle = owner.settings();
                 let mut settings = handle.borrow_mut();
-                restore_page_defaults(&mut settings, target);
+                for page in PreferencesPage::ALL {
+                    restore_page_defaults(&mut settings, page);
+                }
             }
-            crate::app::persist_settings(&owner.settings().borrow());
-            owner.apply_preferences_to_all();
-            owner.set_status(&owner.tr_text("已恢复默认设置"));
-            owner.preferences_closed(&window);
-            window.close();
-            let owner = owner.clone();
-            gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(50), move || owner.show_preferences(index));
+            crate::app::persist_settings(&handle.borrow());
+            let language = target.language();
+            target.apply_preferences_to_all();
+            target.set_status(&target.tr_text("已恢复默认设置"));
+            // 切换语言时 apply_preferences 已安排重建窗口。
+            if language == target.language() {
+                target.preferences_closed(&window);
+                window.close();
+                let owner = target.clone();
+                gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(50), move || {
+                    owner.show_preferences(PreferencesPage::General.index());
+                });
+            }
         });
     });
-    row.set_subtitle(&tr(lang, "只恢复当前页面，不删除最近项目与会话。"));
+    row.set_subtitle(&tr(lang, "将所有首选项恢复为默认值，保留最近项目、会话和自定义快捷键。"));
     row
 }
 
@@ -507,12 +501,11 @@ pub fn show(owner: Rc<AppWindow>, selected: usize) -> adw::PreferencesWindow {
         general_page(&lang, &owner, &settings),
         images_page(&lang, &owner, &settings),
     ];
-    for (index, page) in pages.iter().enumerate() {
+    let reset = adw::PreferencesGroup::new();
+    reset.add(&reset_row(&lang, &owner, &window));
+    pages[PreferencesPage::General.index()].add(&reset);
+    for page in &pages {
         window.add(page);
-        // PreferencesPage 只收 PreferencesGroup;「恢复默认」单成一组放在页尾。
-        let reset = tr_group(&lang, "恢复默认");
-        reset.add(&reset_row(&lang, &owner, window.clone(), index));
-        page.add(&reset);
     }
     let index = selected.min(PreferencesPage::ALL.len() - 1);
     owner.set_preferences_page(index);

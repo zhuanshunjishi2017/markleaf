@@ -123,9 +123,9 @@ pub const ENTRIES: &[(&str, &str, &str, &str)] = &[
     ("已显示菜单栏", "已顯示選單列", "Menu bar shown", "メニューバーを表示しました"),
     ("已隐藏菜单栏", "已隱藏選單列", "Menu bar hidden", "メニューバーを隠しました"),
     // 偏好设置(五页窗口):恢复默认、快捷键入口与 Ctrl+滚轮选项。
-    ("确定要恢复当前页面的默认设置吗？", "確定要恢復目前頁面的預設設定嗎？", "Restore the default settings for this page?", "このページの設定を既定値に戻しますか？"),
+    ("确定要将所有首选项恢复为默认值吗？", "確定要將所有偏好設定還原為預設值嗎？", "Restore all preferences to their defaults?", "すべての環境設定を既定値に戻しますか？"),
     ("已恢复默认设置", "已恢復預設設定", "Default settings restored", "設定を既定値に戻しました"),
-    ("只恢复当前页面，不删除最近项目与会话。", "只會恢復目前頁面，不會刪除最近項目與工作階段。", "Only this page is reset. Recent items and the session are kept.", "このページだけを既定値に戻します。最近使った項目とセッションは保持されます。"),
+    ("将所有首选项恢复为默认值，保留最近项目、会话和自定义快捷键。", "將所有偏好設定還原為預設值，保留最近項目、工作階段和自訂快捷鍵。", "Reset all preferences to their defaults. Recent items, sessions, and custom shortcuts are kept.", "すべての環境設定を既定値に戻します。最近使った項目、セッション、カスタムショートカットは保持されます。"),
     ("跟随系统", "跟隨系統", "Follow System", "システムに従う"),
     ("繁體中文", "繁體中文", "Traditional Chinese", "繁體中文"),
     ("日本語", "日本語", "Japanese", "日本語"),

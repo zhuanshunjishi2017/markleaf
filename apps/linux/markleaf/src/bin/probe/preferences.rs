@@ -3,7 +3,7 @@
 //   开关立即生效并存盘(自动保存文件 → settings.json 的 autoSaveEnabled);
 //   外观页关掉代码高亮,活动标签的页面里代码 token 跟着消失(设置发到所有标签);
 //   图片页的默认目录用输入行写入,存盘;
-//   「恢复默认设置」先确认,确认后本页回到默认(自动保存关掉),窗口在同一页重开;
+//   「恢复默认设置」先确认,确认后所有页面回到默认(自动保存关掉),窗口在同一页重开;
 //   切标签保存:改脏第一个标签后切走,文件按设置写出去;
 //   自动保存:打开后按快照间隔把脏文档写盘;
 //   显示语言切到 English:偏好窗口按新语言重建,标题与页面名都是英文。
@@ -422,16 +422,20 @@ fn images_directory(session: &Rc<Session>, context: Rc<Context>) {
     }, move |session| reset_defaults(session, context));
 }
 
-/// 「恢复默认设置」:确认后本页回到默认,窗口在同一页重开。
+/// 「恢复默认设置」:确认后所有页面回到默认,窗口在同一页重开。
 fn reset_defaults(session: &Rc<Session>, context: Rc<Context>) {
     println!("[probe] 偏好设置:恢复默认");
     let Some(window) = preferences_window() else {
         session.fail("偏好窗口不见了");
         return;
     };
-    window.set_visible_page_name("file");
+    for name in ["file", "editor", "appearance", "images", "general"] {
+        window.set_visible_page_name(name);
+        let page = window.visible_page().unwrap();
+        expect_eq!(session, find_action(&page, "恢复默认设置").is_some(), name == "general", "仅通用页提供恢复入口");
+    }
     let Some(row) = find_action(&window, "恢复默认设置") else {
-        session.fail("文件页里找不到「恢复默认设置」");
+        session.fail("通用页里找不到「恢复默认设置」");
         return;
     };
     adw::prelude::ActionRowExt::activate(&row);
@@ -463,9 +467,12 @@ fn reset_defaults(session: &Rc<Session>, context: Rc<Context>) {
         }, move |session| {
             // 关闭旧窗口、在同一页重开。
             wait_for(session, "偏好窗口在原页重开", 60, || {
-                preferences_window().is_some_and(|window| visible_page_name(&window) == "file")
+                preferences_window().is_some_and(|window| visible_page_name(&window) == "general"
+                    && find_switch(&window, "自动保存文件").is_some_and(|row| !row.is_active()))
             }, move |session| {
                 let window = preferences_window().expect("偏好窗口");
+                expect!(session, markleaf::data::settings::load_settings(&context.settings_path).image_default_directory.is_empty(), "图片设置应一并恢复");
+                window.set_visible_page_name("file");
                 let Some(switch) = find_switch(&window, "自动保存文件") else {
                     session.fail("重开的文件页里找不到「自动保存文件」");
                     return;
@@ -634,6 +641,8 @@ fn switch_language_in_window(session: &Rc<Session>, window: adw::PreferencesWind
 }
 
 pub fn run(session: &Rc<Session>) {
+    // 恢复默认后跟随系统语言，保持探针后续的中文控件定位稳定。
+    std::env::set_var("LANGUAGE", "zh_CN");
     let _ = adw::init();
     markleaf::export::styles::init(&[markleaf::app::styles_root()]);
     markleaf::l10n::set_language("zh-Hans");
