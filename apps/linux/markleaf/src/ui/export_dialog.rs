@@ -1,6 +1,6 @@
 // 「导出文档」窗口(对齐 macOS ExportWindowController / Windows ExportDialog):左栏切换
 // PDF / HTML / 图像并设置选项,右栏实时预览,底部「按上次设置导出 / 导出… / 取消」。
-// PDF 逐页显示实际导出结果，图像与 HTML 使用连续预览。
+// PDF 连续滚动显示实际导出结果，图像与 HTML 使用连续预览。
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -322,9 +322,9 @@ pub(crate) struct Dialog {
     /// 每次预览请求递增;回包时已过期的直接丢弃。
     generation: Cell<u64>,
     pdf_dir: RefCell<Option<Rc<tempfile::TempDir>>>,
-    pdf_page_number: gtk::SpinButton,
-    raster_busy: Cell<bool>,
-
+    pdf_position: Cell<f64>,
+    pdf_pages: Cell<usize>,
+    pdf_messages: webkit::UserContentManager,
     stack: adw::ViewStack,
     paper: adw::ComboRow,
     orientation: adw::ComboRow,
@@ -423,6 +423,8 @@ impl Dialog {
         set_items(&margins, &margin_preset_labels(&lang).into_iter().map(|(_, label)| label).collect::<Vec<_>>());
         let margin_summary = dim_label(gtk::Label::builder().halign(gtk::Align::Start).margin_start(12).margin_end(12).wrap(true));
         let custom_margins = gtk::Button::builder().label(tr(&lang, "自定义边距…")).halign(gtk::Align::Start).margin_start(12).build();
+        margin_summary.set_margin_top(8);
+        margin_summary.set_margin_bottom(8);
         let page_group = adw::PreferencesGroup::new();
         page_group.add(&paper);
         page_group.add(&orientation);
@@ -430,6 +432,8 @@ impl Dialog {
         let keep_tables = adw::SwitchRow::builder().title(tr(&lang, "尽量保持表格不跨页")).use_markup(false).build();
         let keep_headings = adw::SwitchRow::builder().title(tr(&lang, "尽量避免标题孤悬页尾")).use_markup(false).build();
         let behavior_group = adw::PreferencesGroup::builder().title(tr(&lang, "页面行为")).build();
+        behavior_group.set_margin_top(12);
+        behavior_group.set_margin_bottom(12);
         behavior_group.add(&keep_tables);
         behavior_group.add(&keep_headings);
         let pdf_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -495,6 +499,7 @@ impl Dialog {
         options_box.set_margin_start(12);
         options_box.set_margin_end(12);
         options_box.set_margin_top(6);
+        options_box.set_margin_bottom(6);
         options_box.append(&stack);
         options_box.append(&shared_group);
         let scrolled = gtk::ScrolledWindow::builder()
@@ -533,20 +538,14 @@ impl Dialog {
 
         // ---- 右栏:预览 + 页数 / 图片尺寸标签 ----
         let status = dim_label(gtk::Label::builder().halign(gtk::Align::End).margin_end(12).ellipsize(gtk::pango::EllipsizeMode::End));
-        let preview = webkit::WebView::builder().web_context(&source.context).hexpand(true).vexpand(true).build();
+        let pdf_messages = webkit::UserContentManager::new();
+        pdf_messages.register_script_message_handler("pdfPreview", None::<&str>);
+        let preview = webkit::WebView::builder().user_content_manager(&pdf_messages).web_context(&source.context).hexpand(true).vexpand(true).build();
         let right = gtk::Box::new(gtk::Orientation::Vertical, 0);
         right.set_hexpand(true);
         right.set_width_request(320);
-        let pdf_page_number = gtk::SpinButton::with_range(1.0, 1.0, 1.0);
-        pdf_page_number.set_numeric(true);
-        let bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        bar.set_halign(gtk::Align::End);
-        bar.append(&pdf_page_number);
-        bar.append(&status);
-        // 页码控件在多页 PDF 就绪后才显示，预留高度避免预览向下跳动。
-        bar.set_height_request(pdf_page_number.measure(gtk::Orientation::Vertical, -1).1.max(34));
-        pdf_page_number.set_visible(false);
-        right.append(&bar);
+        status.set_height_request(34);
+        right.append(&status);
 
         // 首帧就画出预览区域。WebView 保持映射，加载层不参与尺寸测量。
         let pane = gtk::Overlay::new();
@@ -598,8 +597,9 @@ impl Dialog {
             debounce: RefCell::new(None),
             generation: Cell::new(0),
             pdf_dir: RefCell::new(None),
-            pdf_page_number,
-            raster_busy: Cell::new(false),
+            pdf_position: Cell::new(0.0),
+            pdf_pages: Cell::new(0),
+            pdf_messages,
             stack,
             paper,
             orientation,
@@ -727,7 +727,7 @@ impl Dialog {
     fn schedule_preview(self: &Rc<Self>) {
         self.generation.set(self.generation.get() + 1);
         self.pdf_dir.borrow_mut().take();
-        self.pdf_page_number.set_sensitive(false);
+        self.pdf_pages.set(0);
         // 已触发过的定时器不能再次 remove(glib 会 panic):触发时先把槽位清空。
         if let Some(previous) = self.debounce.borrow_mut().take() {
             previous.remove();
@@ -745,7 +745,6 @@ impl Dialog {
 
     /// 请求导出 HTML 并载入预览;选项又变了之后才到的回包直接丢弃。
     fn refresh_preview(self: &Rc<Self>) {
-        self.pdf_page_number.set_visible(false);
         let generation = self.generation.get() + 1;
         self.generation.set(generation);
         let options = self.options.borrow().clone();
@@ -838,6 +837,8 @@ impl Dialog {
             decoration: Some(PdfDecoration::from_options(options, &self.source.display_name)),
         };
         let weak = Rc::downgrade(self);
+        let (w, h) = (request.paper.width_mm, request.paper.height_mm);
+        let (width, height) = if request.landscape { (h, w) } else { (w, h) };
         render_pdf(&self.source.context, &self.bay, request, Box::new(move |outcome| {
             let Some(dialog) = weak.upgrade() else { return };
             if generation != dialog.generation.get() {
@@ -850,11 +851,16 @@ impl Dialog {
                         dialog.status.set_text(&format!("HTML · {}", page_count_label(&dialog.lang, output.pages)));
                         return;
                     }
-                    dialog.pdf_page_number.set_range(1.0, output.pages as f64);
-                    dialog.pdf_page_number.set_visible(output.pages > 1);
-                    dialog.pdf_page_number.set_sensitive(true);
+                    let pages = output.pages.max(1);
+                    dialog.pdf_pages.set(pages);
                     *dialog.pdf_dir.borrow_mut() = Some(Rc::new(dir));
-                    dialog.show_pdf_page();
+                    let html = include_str!("pdf_preview.html")
+                        .replace("GENERATION", &generation.to_string())
+                        .replace("COUNT", &pages.to_string())
+                        .replace("WIDTH", &width.to_string())
+                        .replace("HEIGHT", &height.to_string())
+                        .replace("POSITION", &dialog.pdf_position.get().min((pages - 1) as f64).to_string());
+                    dialog.preview.load_html(&html, None);
                 }
                 Err(reason) => {
                     log::warn!("[export] PDF preview: {reason}");
@@ -869,28 +875,29 @@ impl Dialog {
         self.preview.load_html("<html></html>", None);
     }
 
-    // 连续翻页只保留最后一个请求，临时目录保留至后台读取完成。
-    fn show_pdf_page(self: &Rc<Self>) {
-        let Some(dir) = self.pdf_dir.borrow().clone() else { return };
-        if self.raster_busy.replace(true) {
+    // 预览页按可见范围串行请求，临时目录保留至后台读取完成。
+    fn show_pdf_page(self: &Rc<Self>, generation: u64, page: i32, position: f64) {
+        if generation != self.generation.get() || self.pdf_pages.get() == 0 {
             return;
         }
-        let page = self.pdf_page_number.value_as_int();
-        let generation = self.generation.get();
+        self.pdf_position.set(position.max(0.0));
+        if page <= 0 || page as usize > self.pdf_pages.get() {
+            return;
+        }
+        let Some(dir) = self.pdf_dir.borrow().clone() else { return };
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let file = dir.path().join("preview.pdf");
             let result = gio::spawn_blocking(move || crate::export::pdf::preview_page(&file, page)).await;
             drop(dir);
             let Some(dialog) = weak.upgrade() else { return };
-            dialog.raster_busy.set(false);
-            if generation != dialog.generation.get() || page != dialog.pdf_page_number.value_as_int() {
-                return dialog.show_pdf_page();
+            if generation != dialog.generation.get() {
+                return;
             }
             match result {
-                Ok(Ok(html)) => {
-                    dialog.preview.load_html(&html, None);
-                    dialog.status.set_text(&page_count_label(&dialog.lang, dialog.pdf_page_number.adjustment().upper() as usize));
+                Ok(Ok(src)) => {
+                    let script = format!("window.receivePage?.({generation},{page},'{src}')");
+                    dialog.preview.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
                 }
                 _ => dialog.preview_failed(),
             }
@@ -992,9 +999,11 @@ impl Dialog {
     /// 接线:闭包只持有 Dialog 的弱引用,窗口关闭、槽位清空后闭包自然失效。
     fn wire(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
-        self.pdf_page_number.connect_value_changed(move |_| {
-            if let Some(dialog) = weak.upgrade() {
-                dialog.show_pdf_page();
+        self.pdf_messages.connect_script_message_received(Some("pdfPreview"), move |_, value| {
+            let Some(dialog) = weak.upgrade() else { return };
+            let Some(json) = value.to_json(0) else { return };
+            if let Ok((generation, page, position)) = serde_json::from_str::<(u64, i32, f64)>(&json) {
+                dialog.show_pdf_page(generation, page, position);
             }
         });
         macro_rules! on_change {

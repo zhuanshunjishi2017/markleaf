@@ -1,0 +1,46 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+body { margin: 12px; background: #8884 }
+img { display: block; width: 100%; aspect-ratio: WIDTH / HEIGHT; background: white; box-shadow: 0 1px 6px #0003 }
+img + img { margin-top: 12px }
+</style>
+<body>
+<script>
+const generation = GENERATION, count = COUNT;
+const pages = Array.from({length: count}, () => document.body.appendChild(new Image()));
+const send = (page, position) => window.webkit.messageHandlers.pdfPreview.postMessage([generation, page, position]);
+let pending = 0, retained = new Set();
+function update() {
+    const stride = pages[0].getBoundingClientRect().height + 12;
+    const position = scrollY / stride;
+    const first = Math.floor(position);
+    const end = Math.min(count, Math.ceil((scrollY + innerHeight) / stride));
+    const wanted = new Set();
+    for (let i = first; i < end; i++) wanted.add(i);
+    if (end < count) wanted.add(end);
+    if (first > 0) wanted.add(first - 1);
+    for (const i of retained) if (!wanted.has(i)) pages[i].removeAttribute('src');
+    retained = wanted;
+    if (!pending) {
+        for (const i of wanted) {
+            if (!pages[i].hasAttribute('src')) {
+                pending = i + 1;
+                send(pending, position);
+                return;
+            }
+        }
+    }
+    send(0, position);
+}
+window.receivePage = (id, page, src) => {
+    if (id !== generation || page !== pending) return;
+    if (retained.has(page - 1)) pages[page - 1].src = src;
+    pending = 0;
+    update();
+};
+addEventListener('scroll', update);
+addEventListener('resize', update);
+scrollTo(0, POSITION * (pages[0].getBoundingClientRect().height + 12));
+update();
+</script>

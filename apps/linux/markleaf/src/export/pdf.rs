@@ -364,7 +364,7 @@ pub fn preview_page(file: &Path, page: i32) -> std::io::Result<String> {
         preview_using_command(file, page)?
     };
     let data = super::html::base64_encode(&png);
-    Ok(format!(r#"<!doctype html><style>body{{margin:12px;background:#8884}}img{{display:block;width:100%;box-shadow:0 1px 6px #0003}}</style><img src="data:image/png;base64,{data}">"#))
+    Ok(format!("data:image/png;base64,{data}"))
 }
 
 fn preview_using_command(file: &Path, page: i32) -> std::io::Result<Vec<u8>> {
