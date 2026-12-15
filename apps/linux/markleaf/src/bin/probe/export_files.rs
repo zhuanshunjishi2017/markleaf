@@ -81,6 +81,20 @@ fn verify_pdf(path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> 
     let pages = pdf.get_pages();
     assert_eq!(pages.len(), 3);
     if std::env::var_os("MARKLEAF_TEST_PDF_PREVIEW").is_some() {
+        // Check the final stamped pages, including the middle page and total count.
+        let text = std::process::Command::new("pdftotext")
+            .arg(path)
+            .arg("-")
+            .output()?;
+        assert!(text.status.success(), "{}", String::from_utf8_lossy(&text.stderr));
+        let text = String::from_utf8(text.stdout)?;
+        let sheets: Vec<_> = text.split_terminator('\x0c').collect();
+        assert_eq!(sheets.len(), pages.len());
+        for (index, sheet) in sheets.iter().enumerate() {
+            let footer = format!("{}/{}", index + 1, pages.len());
+            assert!(sheet.lines().any(|line| line.trim() == "Header MarkLeaf"), "{sheet:?}");
+            assert!(sheet.lines().any(|line| line.trim() == footer), "{sheet:?}");
+        }
         let first = markleaf::export::pdf::preview_page(path, 1)?;
         let last = markleaf::export::pdf::preview_page(path, 3)?;
         assert!(first.contains("data:image/png;base64,"));
