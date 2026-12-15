@@ -102,7 +102,6 @@ pub const TAB_COMMANDS: &[&str] = &[
     "switchToTab9",
     "copyActiveTabPath",
     "revealActiveTabInFinder",
-    "shareActiveTab",
     "copyActiveFileContents",
     "revealActiveTabInWorkspace",
 ];
@@ -135,7 +134,7 @@ pub fn is_tab_command_enabled(command: &str, state: &MenuState) -> bool {
         "switchToTab7" => numbered_tab_enabled(7, state),
         "switchToTab8" => numbered_tab_enabled(8, state),
         "switchToTab9" => numbered_tab_enabled(9, state),
-        "copyActiveTabPath" | "revealActiveTabInFinder" | "shareActiveTab" => state.active_path.is_some(),
+        "copyActiveTabPath" | "revealActiveTabInFinder" => state.active_path.is_some(),
         // 复制的是编辑器当前内容(含未保存的修改):有活动标签且文档非空即可用。
         "copyActiveFileContents" => state.has_document && state.has_content,
         "revealActiveTabInWorkspace" => match (&state.active_path, &state.workspace_root) {
@@ -405,7 +404,6 @@ mod tests {
         state.active_path = None;
         state.has_content = true;
         assert!(!is_tab_command_enabled("copyActiveTabPath", &state));
-        assert!(!is_tab_command_enabled("shareActiveTab", &state));
         assert!(!is_tab_command_enabled("revealActiveTabInFinder", &state));
         // 复制文件内容:未命名文档也可以,只要有内容。
         assert!(is_tab_command_enabled("copyActiveFileContents", &state));

@@ -351,17 +351,20 @@ fn appearance_page(lang: &str, owner: &Rc<AppWindow>, settings: &AppSettings) ->
         owner_for_menu.settings().borrow_mut().menu_bar_visible = on;
         commit(&owner_for_menu);
     }));
-    let owner_for_top = owner.clone();
-    let available = crate::ui::topmost::supported(&gtk::prelude::WidgetExt::display(owner.gtk_window()));
-    let above = tr_switch(lang, "将窗口置于顶层", available && settings.top_most_window, move |on| {
-        owner_for_top.settings().borrow_mut().top_most_window = on;
-        commit(&owner_for_top);
-    });
-    if !available {
-        above.set_sensitive(false);
-        above.set_subtitle(&tr(lang, "当前桌面不支持应用直接置顶，请查看系统窗口菜单。"));
+    if crate::ui::topmost::supported(&gtk::prelude::WidgetExt::display(owner.gtk_window())) {
+        let owner_for_top = owner.clone();
+        window.add(&tr_switch(lang, "将窗口置于顶层", settings.top_most_window, move |on| {
+            owner_for_top.settings().borrow_mut().top_most_window = on;
+            commit(&owner_for_top);
+        }));
+    } else {
+        // The compositor owns this state. A disabled switch would imply it is off.
+        let row = adw::ActionRow::builder()
+            .title(tr(lang, "将窗口置于顶层"))
+            .subtitle(tr(lang, "右键单击主窗口标题栏，在系统窗口菜单中查找置顶选项。是否可用取决于桌面环境。"))
+            .build();
+        window.add(&row);
     }
-    window.add(&above);
     page.add(&window);
 
     let status = tr_group(lang, "状态栏");

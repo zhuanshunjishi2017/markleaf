@@ -127,6 +127,19 @@ pub fn submenu_parent(command: &str) -> Option<&'static str> {
     SUBMENU_PARENTS.iter().find(|(parent, _)| *parent == command).map(|(_, representative)| *representative)
 }
 
+pub fn parent_checked(command: &str, kernel: Option<&crate::bridge::command_state::CommandState>) -> bool {
+    let Some(kernel) = kernel else { return false };
+    let checked = |id: &str| kernel.action(id).checked;
+    match command {
+        "paragraphStyleParent" | "headingParent" => {
+            (command == "paragraphStyleParent" && checked("setParagraph"))
+                || (1..=6).any(|level| checked(&format!("setHeading{level}")))
+        }
+        "listParent" => ["toggleBulletList", "toggleOrderedList", "toggleTaskList"].into_iter().any(checked),
+        _ => false,
+    }
+}
+
 /// 勾选态:宿主开关取各自的现状,其余取内核报的 checked。
 pub fn checked(command: &str, context: &MenuContext<'_>) -> bool {
     match command {
@@ -481,6 +494,25 @@ mod tests {
         assert!(!availability("renameActiveTab", &context));
         assert!(availability("saveAs", &context));
         assert!(availability("toggleReadOnlyMode", &context));
+    }
+
+    #[test]
+    fn parent_marks_follow_the_active_block() {
+        assert!(!parent_checked("paragraphStyleParent", None));
+        for (name, expected) in [
+            ("setParagraph", [true, false, false]),
+            ("setHeading2", [true, true, false]),
+            ("setHeading6", [true, true, false]),
+            ("toggleBulletList", [false, false, true]),
+            ("toggleOrderedList", [false, false, true]),
+            ("toggleTaskList", [false, false, true]),
+        ] {
+            let state = CommandState::new(Some(&serde_json::json!({
+                "actions": { (name): { "enabled": false, "checked": true } }
+            })));
+            assert_eq!(["paragraphStyleParent", "headingParent", "listParent"]
+                .map(|id| parent_checked(id, Some(&state))), expected, "{name}");
+        }
     }
 
     #[test]

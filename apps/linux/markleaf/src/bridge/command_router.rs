@@ -56,7 +56,7 @@ const HOST_COMMANDS: &[&str] = &[
     "showPreferences", "showAbout", "showThemeSettings", "showShortcuts",
     "checkForUpdates", "installOptionalFonts", "codeFormatterManager", "importTheme", "revealThemeFolder",
     "openWelcome", "openHelp", "openChangelog", "learnMarkdown",
-    "recoverUnsavedFiles", "restartEditor", "shareActiveTab",
+    "recoverUnsavedFiles", "restartEditor",
     "goToFootnoteDefinition", "deleteFootnoteReference", "openLink", "editLink",
 ];
 

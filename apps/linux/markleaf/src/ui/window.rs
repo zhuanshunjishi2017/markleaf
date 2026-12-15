@@ -3173,15 +3173,7 @@ impl AppWindow {
         let request_id = message.request_id.as_deref().unwrap_or("");
         // 每一次快照回包都带着此刻的阅读位置:记下来,会话恢复时回到这里。
         state.viewport.borrow_mut().note_position(message.payload.as_ref());
-        // 分享:requestId="share" → 全文写系统剪贴板(见 share_active_document)。
         if request_id == "copy-contents" {
-            if let Some(display) = gtk::gdk::Display::default() {
-                display.clipboard().set_text(&markdown);
-            }
-            self.set_status(&self.tr_text("已复制"));
-            return;
-        }
-        if request_id == "share" {
             if let Some(display) = gtk::gdk::Display::default() {
                 display.clipboard().set_text(&markdown);
             }
@@ -4694,7 +4686,6 @@ impl AppWindow {
         ("saveAs", "saveAs"),
         ("export", "export"),
         ("print", "print"),
-        ("share", "shareActiveTab"),
         ("find", "find"),
         ("showPreferences", "showPreferences"),
         ("showAbout", "showAbout"),
@@ -5137,12 +5128,6 @@ impl AppWindow {
         });
         self.window.add_action(&open_recent_folder);
 
-        // 分享:当前文档内容走 xdg-open 无意义;复制内容到剪贴板(桌面 shareActiveTab 等价物)。
-        let this = self.clone();
-        let share_action = gio::SimpleAction::new("share", None);
-        share_action.connect_activate(move |_, _| this.share_active_document());
-        self.window.add_action(&share_action);
-
         let this = self.clone();
         let save_action = self.save_action.clone();
         save_action.connect_activate(move |_, _| this.save_active_tab());
@@ -5305,19 +5290,6 @@ impl AppWindow {
             .iter()
             .find(|state| state.page == selected)
             .cloned()
-    }
-
-    /// 分享当前文档:requestSnapshot(requestId="share")回包取全文写入 GDK
-    /// 系统剪贴板(Linux 桌面 shareActiveTab 等价物:无系统分享面板,复制即分享)。
-    fn share_active_document(self: &Rc<Self>) {
-        let Some(state) = self.active_tab() else { return };
-        let document_id = state.document.borrow().document_id.clone();
-        state.webview.post_to_editor(&HostMessage::command_with_request(
-            &document_id,
-            0,
-            serde_json::json!({ "command": "requestSnapshot" }),
-            Some("share"),
-        ));
     }
 
     /// 打开文件夹作为工作区:文件夹对话框 → 侧栏扫描 + inotify 监视 + 记录最近文件夹。
@@ -5620,9 +5592,12 @@ impl AppWindow {
         // 条目旁的快捷键提示取自此刻的快捷键表(默认表经用户自定义覆盖之后的):菜单每次弹出
         // 都重建,改过快捷键之后再开菜单,提示就是新的。
         let shortcuts = crate::app::shortcuts(&self.settings.borrow());
-        let model = menus::main_menu_model(&self.lang(), recent_files.as_deref(), recent_folders.as_deref(), workspace_open, &|command| {
+        let active = self.active_tab();
+        let kernel = active.as_ref().map(|tab| tab.command_state.borrow());
+        let model = menus::main_menu_model_with_state(kernel.as_deref(), &self.lang(), recent_files.as_deref(), recent_folders.as_deref(), workspace_open, &|command| {
             shortcuts.accel_for(command)
         });
+        drop(kernel);
         for command in menus::model_commands(model.upcast_ref::<gio::MenuModel>()) {
             self.menu_action(&command);
         }

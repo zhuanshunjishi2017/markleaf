@@ -361,12 +361,12 @@ fn submenu_parents(session: &Rc<Session>, context: Rc<Context>) {
             step(session, 400, move |session| {
                 let table = look(window.gtk_window(), "表格");
                 let image = look(window.gtk_window(), "图片");
-                let paragraph_style = look(window.gtk_window(), "段落样式");
+                let paragraph_style = look(window.gtk_window(), "✓  段落样式");
                 println!("[probe] 正文里的格式菜单:表格 {table:?} 图片 {image:?} 段落样式 {paragraph_style:?}");
                 expect!(session, table.is_some_and(|look| !look.sensitive), "光标在正文里时「表格」应置灰:{table:?}");
                 expect!(session, image.is_some_and(|look| !look.sensitive), "光标在正文里时「图片」应置灰:{image:?}");
                 expect!(session, paragraph_style.is_some_and(|look| look.sensitive), "「段落样式」应可点:{paragraph_style:?}");
-                expect!(session, click_menu_item(window.gtk_window(), "段落样式"), "点不到「段落样式」");
+                expect!(session, click_menu_item(window.gtk_window(), "✓  段落样式"), "点不到「段落样式」");
                 step(session, 400, move |session| {
                     let paragraph = look(window.gtk_window(), "正文");
                     let promote = look(window.gtk_window(), "提升标题级别");
@@ -382,7 +382,7 @@ fn submenu_parents(session: &Rc<Session>, context: Rc<Context>) {
                         expect!(session, sixth.is_some_and(|look| look.sensitive), "标题子菜单里「六级标题」应可点:{sixth:?}");
                         // 逐层弹出:进了两层之后,上面两层(段落样式、格式)的条目还显示着。
                         let stacked = menu_item_is_shown(window.gtk_window(), "正文")
-                            && menu_item_is_shown(window.gtk_window(), "段落样式")
+                            && menu_item_is_shown(window.gtk_window(), "✓  段落样式")
                             && menu_item_is_shown(window.gtk_window(), "加粗");
                         expect!(session, stacked, "逐层弹出时上面两层的条目应还显示着");
                         println!("[probe] 子菜单逐层展开,三层同时可见");
@@ -434,7 +434,7 @@ fn deep_submenu_command(session: &Rc<Session>, context: Rc<Context>) {
         open_menu(session, context.window.clone(), move |session| {
             expect!(session, click_menu_item(window.gtk_window(), "格式"), "主菜单里没有「格式」");
             step(session, 400, move |session| {
-                expect!(session, click_menu_item(window.gtk_window(), "段落样式"), "点不到「段落样式」");
+                expect!(session, click_menu_item(window.gtk_window(), "✓  段落样式"), "点不到「段落样式」");
                 step(session, 400, move |session| {
                     expect!(session, click_menu_item(window.gtk_window(), "标题"), "点不到「标题」");
                     step(session, 400, move |session| {

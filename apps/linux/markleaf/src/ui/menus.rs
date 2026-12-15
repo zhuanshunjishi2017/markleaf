@@ -27,7 +27,11 @@ fn command_entry(text: &str, command: &str, accel: &dyn Fn(&str) -> Option<Strin
 /// 可不可点只看它所指的动作,父项没有动作时恒可点,所以父项指向一个只管可点的动作
 /// `win.menu-<parent>`(规则见 ui::menu_model::SUBMENU_PARENTS)。点它只是展开子菜单。
 fn submenu(parent: &gio::Menu, lang: &str, title: &str, parent_command: &str, content: &gio::Menu) {
-    let item = gio::MenuItem::new(Some(&label(lang, title)), Some(&format!("win.menu-{parent_command}")));
+    append_submenu(parent, &label(lang, title), parent_command, content);
+}
+
+fn append_submenu(parent: &gio::Menu, title: &str, parent_command: &str, content: &gio::Menu) {
+    let item = gio::MenuItem::new(Some(title), Some(&format!("win.menu-{parent_command}")));
     item.set_submenu(Some(content));
     parent.append_item(&item);
 }
@@ -76,6 +80,27 @@ pub fn main_menu_model(
     workspace_open: bool,
     accel: &dyn Fn(&str) -> Option<String>,
 ) -> gio::Menu {
+    main_menu_model_with_state(None, lang, recent_files, recent_folders, workspace_open, accel)
+}
+
+pub fn main_menu_model_with_state(
+    kernel: Option<&crate::bridge::command_state::CommandState>,
+    lang: &str,
+    recent_files: Option<&[(String, String)]>,
+    recent_folders: Option<&[(String, String)]>,
+    workspace_open: bool,
+    accel: &dyn Fn(&str) -> Option<String>,
+) -> gio::Menu {
+    // GTK does not draw toggle indicators on submenu rows. Keep the native
+    // submenu action and arrow, and mark only the three style groups.
+    let style_group = |parent: &gio::Menu, title: String, command: &str, children: &gio::Menu| {
+        let text = if super::menu_model::parent_checked(command, kernel) {
+            format!("✓  {title}")
+        } else {
+            title
+        };
+        append_submenu(parent, &text, command, children);
+    };
     let menu = gio::Menu::new();
 
     // ---- 文件(对齐 macOS fileMenu / Windows BuildFileMenu) ----
@@ -140,7 +165,6 @@ pub fn main_menu_model(
     // 「在 Finder 中显示」在 Linux 上是文件管理器;命令 id 沿用 macOS 的。
     command_item(&file_workspace, lang, "在文件管理器中显示", "revealActiveTabInFinder", accel);
     command_item(&file_workspace, lang, "重命名", "renameActiveTab", accel);
-    file_workspace.append(Some(&label(lang, "分享")), Some("win.share"));
 
     let file_close = section(&file);
     command_item(&file_close, lang, "关闭当前标签页", "closeCurrentTab", accel);
@@ -214,11 +238,11 @@ pub fn main_menu_model(
     for level in 1..=6u8 {
         headings.append_item(&command_entry(&crate::l10n::heading_label(lang, level), &format!("setHeading{level}"), accel));
     }
-    submenu(&paragraph_style, lang, "标题", "headingParent", &headings);
+    style_group(&paragraph_style, label(lang, "标题"), "headingParent", &headings);
     let heading_level = section(&paragraph_style);
     command_item(&heading_level, lang, "提升标题级别", "promoteHeading", accel);
     command_item(&heading_level, lang, "降低标题级别", "demoteHeading", accel);
-    submenu(&format_paragraph, lang, "段落样式", "paragraphStyleParent", &paragraph_style);
+    style_group(&format_paragraph, label(lang, "段落样式"), "paragraphStyleParent", &paragraph_style);
     let lists = gio::Menu::new();
     command_item(&lists, lang, "无序列表", "toggleBulletList", accel);
     command_item(&lists, lang, "有序列表", "toggleOrderedList", accel);
@@ -226,7 +250,7 @@ pub fn main_menu_model(
     let list_indent = section(&lists);
     command_item(&list_indent, lang, "增加列表缩进", "indentListItem", accel);
     command_item(&list_indent, lang, "减少列表缩进", "outdentListItem", accel);
-    submenu(&format_paragraph, lang, "列表", "listParent", &lists);
+    style_group(&format_paragraph, label(lang, "列表"), "listParent", &lists);
     command_item(&format_paragraph, lang, "引用", "toggleBlockquote", accel);
     command_item(&format_paragraph, lang, "代码块", "toggleCodeBlock", accel);
     let alerts = gio::Menu::new();
@@ -570,6 +594,7 @@ mod tests {
         let position = |title: &str| {
             english.iter().position(|(path, _)| path == title).unwrap_or_else(|| panic!("文件菜单里应有 {title}:{english:?}"))
         };
+        assert!(!english.iter().any(|(_, action)| action == "win.share"));
         let reveal = position("File › Reveal in File Manager");
         assert!(position("File › Copy File Contents") < reveal && reveal < position("File › Rename"), "{english:?}");
         assert!(english[reveal].1.ends_with("revealActiveTabInFinder"), "{:?}", english[reveal]);
@@ -652,7 +677,6 @@ mod tests {
         }
         // 没有绑定快捷键的命令不带提示。
         assert_eq!(accel_of(&table, "编辑 › 复制为 › HTML"), None);
-        assert_eq!(accel_of(&table, "文件 › 分享"), None);
         // 自定义过的快捷键:提示跟着变(菜单每次弹出都重建)。清除之后不再显示。
         let mut settings = crate::data::settings::AppSettings::default();
         settings.shortcuts.insert("copy".to_string(), "<Control><Alt>c".to_string());
@@ -926,7 +950,6 @@ mod tests {
             "win.saveAs",
             "win.export",
             "win.print",
-            "win.share",
             "win.find",
             "win.showPreferences",
             "win.showAbout",
