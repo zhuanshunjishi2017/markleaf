@@ -10,5 +10,5 @@ mod table_size;
 pub use alert::{alert, guard_popover, ConfirmDialog, SelectionGuard};
 pub use code_language::{pick_code_language, COMMON_LANGUAGES};
 pub use footnote::{prompt_footnote, Footnote};
-pub use prompt::{prompt_text, Prompt};
+pub use prompt::{prompt_name, prompt_text, Prompt};
 pub use table_size::prompt_table_size;

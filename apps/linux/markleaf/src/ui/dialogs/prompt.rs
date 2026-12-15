@@ -113,3 +113,29 @@ pub fn prompt_text(
     }
     present(&dialog, parent, guard);
 }
+
+/// 文件名没有浮动标签，使用单行输入框避免 EntryRow 在文字上方预留标题空间。
+pub fn prompt_name(
+    parent: &impl IsA<gtk::Widget>,
+    title: &str,
+    initial: &str,
+    lang: &str,
+    guard: &SelectionGuard,
+    on_confirm: impl FnOnce(String) + 'static,
+) {
+    let entry = gtk::Entry::builder().text(initial).height_request(44).build();
+    let field = entry.clone();
+    let ConfirmDialog { dialog, confirm } = ConfirmDialog::new(
+        title, None, lang, &entry, Some(&entry), move || on_confirm(field.text().trim().to_string()),
+    );
+    dialog.set_response_enabled(CONFIRM, !initial.trim().is_empty());
+    let weak = dialog.downgrade();
+    entry.connect_changed(move |field| {
+        if let Some(dialog) = weak.upgrade() {
+            dialog.set_response_enabled(CONFIRM, !field.text().trim().is_empty());
+        }
+    });
+    entry.connect_activate(move |_| confirm());
+    present(&dialog, parent, guard);
+    entry.select_region(0, -1);
+}

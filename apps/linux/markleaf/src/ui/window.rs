@@ -5945,7 +5945,7 @@ impl AppWindow {
     ) {
         let lang = self.lang();
         let guard = self.selection_guard();
-        crate::ui::dialogs::prompt_text(&self.window, Prompt::new(title, initial, &lang), &guard, on_confirm);
+        crate::ui::dialogs::prompt_name(&self.window, title, initial, &lang, &guard, on_confirm);
     }
 
     /// 代码块的语言按钮报来某个位置的代码块与它当前的语言:弹出选择器,选定后给那个
