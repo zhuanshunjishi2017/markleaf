@@ -7,12 +7,19 @@ use std::{
     sync::OnceLock,
 };
 type Ptr = *mut c_void;
+type OpenFn =
+    unsafe extern "C" fn(*const c_char, *const c_char, *mut *mut glib::ffi::GError) -> Ptr;
+type PageFn = unsafe extern "C" fn(Ptr, i32) -> Ptr;
+type CountFn = unsafe extern "C" fn(Ptr) -> i32;
+type SizeFn = unsafe extern "C" fn(Ptr, *mut f64, *mut f64);
+type RenderFn = unsafe extern "C" fn(Ptr, *mut cairo::ffi::cairo_t);
+
 struct Api {
-    open: unsafe extern "C" fn(*const c_char, *const c_char, *mut *mut glib::ffi::GError) -> Ptr,
-    page: unsafe extern "C" fn(Ptr, i32) -> Ptr,
-    count: unsafe extern "C" fn(Ptr) -> i32,
-    size: unsafe extern "C" fn(Ptr, *mut f64, *mut f64),
-    render: unsafe extern "C" fn(Ptr, *mut cairo::ffi::cairo_t),
+    open: OpenFn,
+    page: PageFn,
+    count: CountFn,
+    size: SizeFn,
+    render: RenderFn,
 }
 
 fn api() -> Option<&'static Api> {
@@ -24,20 +31,20 @@ fn api() -> Option<&'static Api> {
             return None;
         }
         macro_rules! symbol {
-            ($name:expr) => {{
+            ($signature:ty, $name:expr) => {{
                 let p = libc::dlsym(lib, $name.as_ptr());
                 if p.is_null() {
                     return None;
                 }
-                std::mem::transmute::<Ptr, _>(p)
+                std::mem::transmute::<Ptr, $signature>(p)
             }};
         }
         Some(Api {
-            open: symbol!(c"poppler_document_new_from_file"),
-            page: symbol!(c"poppler_document_get_page"),
-            count: symbol!(c"poppler_document_get_n_pages"),
-            size: symbol!(c"poppler_page_get_size"),
-            render: symbol!(c"poppler_page_render"),
+            open: symbol!(OpenFn, c"poppler_document_new_from_file"),
+            page: symbol!(PageFn, c"poppler_document_get_page"),
+            count: symbol!(CountFn, c"poppler_document_get_n_pages"),
+            size: symbol!(SizeFn, c"poppler_page_get_size"),
+            render: symbol!(RenderFn, c"poppler_page_render"),
         })
     })
     .as_ref()
