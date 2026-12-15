@@ -1,6 +1,7 @@
 // AppWindow:GTK 壳——HeaderBar、每标签一个常驻 EditorWebView(spec D3)、
 // 文档生命周期(打开/保存/恢复)、上下文菜单、状态栏、深色跟随、动作与加速键。
 // 侧栏(工作区树/大纲)见 sidebar.rs;菜单构建见 menus.rs。
+mod application_menu;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -460,6 +461,7 @@ pub struct AppWindow {
     /// 那一层换成按此刻的现状新建的模型。第一次用到时才建(见 menu_bar_loaded)。
     menu_bar: gtk::PopoverMenuBar,
     menu_bar_loaded: std::cell::Cell<bool>,
+    application_menu: application_menu::MenuSync,
     /// 菜单栏里正开着的那个顶层菜单的选区看护。浮层是长命的,上一次的看护对着当时的活动标签,
     /// 所以每次弹出都重新挂;记下它是哪个浮层的,别的浮层收起时不收走新的。
     menu_bar_guard: RefCell<Option<(glib::WeakRef<gtk::PopoverMenu>, SelectionGuard)>>,
@@ -1058,6 +1060,7 @@ impl AppWindow {
             hamburger: menu_button.clone(),
             menu_bar: gtk::PopoverMenuBar::from_model(None::<&gio::MenuModel>),
             menu_bar_loaded: std::cell::Cell::new(false),
+            application_menu: Default::default(),
             menu_bar_guard: RefCell::new(None),
             menu_bar_hover_guard: RefCell::new(None),
             tab_states: RefCell::new(Vec::new()),
@@ -1238,6 +1241,7 @@ impl AppWindow {
         this.install_command_action();
         this.guard_main_menu(menu_button);
         this.install_tab_menu();
+        this.install_application_menu(app);
         // 按设置决定主菜单的形态:汉堡按钮,还是菜单栏。
         this.apply_menu_bar_form();
         this.apply_shortcuts(app);
@@ -2934,6 +2938,9 @@ impl AppWindow {
                 let command_state = crate::bridge::command_state::CommandState::new(message.payload.as_ref());
                 let source_mode = command_state.source_mode();
                 *state.command_state.borrow_mut() = command_state;
+                if state.page.is_selected() {
+                    self.queue_application_menu(false);
+                }
                 if state.source_mode.replace(source_mode) != source_mode {
                     self.refresh_status_bar_content(state);
                     if state.page.is_selected() && self.find_bar.is_search_mode() && !self.find_entry.text().is_empty() {
@@ -4178,6 +4185,7 @@ impl AppWindow {
     /// 启动工作区 inotify 监视:防抖变更置位标志,主循环 500ms 轮询消费后重扫侧栏
     /// (watcher 回调在 notify 线程,而 Rc<AppWindow> 非 Send,故用原子标志桥接)。
     fn start_workspace_watcher(self: &Rc<Self>, root: &Path) {
+        self.queue_application_menu(true);
         *self.workspace_root.borrow_mut() = Some(root.to_path_buf());
         self.watcher.borrow_mut().take();
         let needs_rescan = self.needs_rescan.clone();
@@ -4246,6 +4254,9 @@ impl AppWindow {
         // 只读的文档标题后面带「只读」(macOS 是标签上的状态标记)。
         let read_only = if document.read_only.read_only { self.tr_text("只读") } else { String::new() };
         let title = if read_only.is_empty() { format!("{name}{marker}") } else { format!("{name}{marker} · {read_only}") };
+        if state.page.title() != title {
+            self.queue_application_menu(true);
+        }
         state.page.set_title(&title);
         if state.page.is_selected() { self.refresh_tab_mode(); }
     }
@@ -4935,6 +4946,7 @@ impl AppWindow {
     /// 设置指定标签的缩放并刷新状态栏。捏合过程中逐帧调用,只在手势结束时落盘,
     /// 所以落盘与否由调用方决定。
     fn set_tab_zoom(self: &Rc<Self>, state: &Rc<TabState>, percent: i32, persist: bool) {
+        self.queue_application_menu(false);
         let level = percent as f64 / 100.0;
         state.zoom.set(level);
         state.webview.set_zoom_level(level);
@@ -4988,6 +5000,7 @@ impl AppWindow {
     }
 
     fn refresh_selected_tab_ui(self: &Rc<Self>) {
+        self.queue_application_menu(true);
         self.refresh_tab_mode();
         self.refresh_status_bar_visibility();
         if let Some(state) = self.active_tab() {
@@ -5642,13 +5655,22 @@ impl AppWindow {
         // 看护与对话框、标签右键菜单是同一个(selection_guard):对着弹出那一刻的活动标签,
         // 关闭时把焦点真正交还给编辑器(只把 GTK 焦点给 WebView 是不够的,见 native-shim.js)。
         guard_popover(popover.upcast_ref::<gtk::Popover>(), &self.selection_guard());
+        let weak = Rc::downgrade(self);
+        popover.connect_closed(move |_| {
+            if let Some(owner) = weak.upgrade() {
+                owner.queue_application_menu(false);
+            }
+        });
     }
 
     /// 主菜单的形态(视图菜单里「显示菜单栏」的勾选,设置键 menuBarVisible):菜单栏占着标题栏的
     /// 中间,汉堡按钮收起;关掉时回到汉堡按钮,标题栏显示窗口标题。
     fn apply_menu_bar_form(self: &Rc<Self>) {
-        let shown = self.settings.borrow().menu_bar_visible;
-        self.hamburger.set_visible(!shown);
+        self.queue_application_menu(true);
+        let external = self.window.settings().is_gtk_shell_shows_menubar()
+            && self.window.application().and_then(|app| app.menubar()).is_some();
+        let shown = !external && self.settings.borrow().menu_bar_visible;
+        self.hamburger.set_visible(!external && !shown);
         if shown {
             // 顶层菜单只在第一次用到时建:默认的汉堡形态下不花这份启动时间。
             if !self.menu_bar_loaded.get() {
@@ -5720,6 +5742,7 @@ impl AppWindow {
     /// 菜单栏的一个顶层菜单收起了:收防,之后把焦点交还编辑器。关着的若不是看护所属的那个浮层
     /// (用户从一个顶层菜单直接移到了另一个,新的看护已经接手),不动新的。
     fn menu_bar_submenu_closes(self: &Rc<Self>, popover: &gtk::PopoverMenu) {
+        self.queue_application_menu(false);
         let armed = self.menu_bar_guard.borrow_mut().take();
         let Some((owner, guard)) = armed else { return };
         if owner.upgrade().is_some_and(|owner| owner == *popover) {
@@ -5742,6 +5765,7 @@ impl AppWindow {
 
     /// 指针离开了菜单栏:收防;没有顶层菜单开着就把焦点还给编辑器。
     fn menu_bar_left(self: &Rc<Self>) {
+        self.queue_application_menu(false);
         let Some(guard) = self.menu_bar_hover_guard.borrow_mut().take() else { return };
         (guard.release)();
         self.settle_menu_bar(guard.refocus.clone());
@@ -7486,6 +7510,7 @@ impl AppWindow {
     }
 
     fn show_sidebar_page(self: &Rc<Self>, page: super::sidebar::SidebarPage) {
+        self.queue_application_menu(false);
         if self.paned.position() == 0 {
             self.animate_sidebar_toggle();
         }
@@ -7561,6 +7586,7 @@ impl AppWindow {
 
     /// 最简模式(对齐 macOS toggleFocusMode):隐藏侧栏与状态栏,退出时恢复进入前的状态。
     fn toggle_minimal_mode(self: &Rc<Self>) {
+        self.queue_application_menu(false);
         if self.minimal_mode.get() {
             let (sidebar, status) = self.minimal_restore.get();
             self.minimal_mode.set(false);
@@ -7589,6 +7615,7 @@ impl AppWindow {
 
     /// 关闭工作区(文件菜单入口):清侧栏/监视器与根记录。
     fn close_workspace(self: &Rc<Self>) {
+        self.queue_application_menu(true);
         self.sidebar.set_workspace_root(None);
         *self.workspace_root.borrow_mut() = None;
         *self.watcher.borrow_mut() = None;
@@ -7645,6 +7672,7 @@ impl AppWindow {
     }
 
     fn dispatch_host_command(self: &Rc<Self>, id: &str) {
+        self.queue_application_menu(false);
         match id {
             "open" => self.run_open_dialog(),
             "openReadOnly" => self.run_open_read_only_dialog(),

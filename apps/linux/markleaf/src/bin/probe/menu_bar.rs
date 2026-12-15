@@ -391,6 +391,16 @@ fn leave_bar(session: &Rc<Session>, context: Rc<Context>, next: impl FnOnce(&Rc<
 fn menu_bar_on(session: &Rc<Session>, context: Rc<Context>) {
     expect_menu_bar_form(session, &context);
     expect_switched(session, &context, true);
+    let settings = context.window.gtk_window().settings();
+    let model = context.app.menubar().expect("缺少应用级菜单");
+    expect!(session, model.n_items() == 7, "应用级菜单应包含七组");
+    settings.set_gtk_shell_shows_menubar(true);
+    let hidden = !menu_bar_shown(&context.window)
+        && hamburger(&context.window).is_some_and(|button| !button.is_visible());
+    settings.set_gtk_shell_shows_menubar(false);
+    expect!(session, hidden, "桌面接管菜单时窗口内菜单应收起");
+    expect_menu_bar_form(session, &context);
+    println!("[probe] 桌面接管和恢复菜单栏通过");
     println!("[probe] 菜单栏:勾上之后占着标题栏中间,汉堡按钮收起,设置已存盘");
     // 3. 指针扫过菜单栏(没点):GTK 把焦点交给了指针下的顶层菜单;离开之后焦点与选区都回来。
     let Some(webview) = active_webview(session, &context) else { return };
