@@ -41,13 +41,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libgtk-4-dev libadwaita-1-dev libwebkitgtk-6.0-dev \
-            build-essential pkg-config xvfb xauth flatpak flatpak-builder \
+            build-essential pkg-config xvfb xauth flatpak dbus-x11 xdg-desktop-portal poppler-utils \
             appstream appstream-compose desktop-file-utils elfutils imagemagick squashfs-tools
 
       - name: Prepare the Flatpak runtime
         run: |
           flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-          flatpak --user install --noninteractive -y flathub org.gnome.Platform//50 org.gnome.Sdk//50
+          flatpak --user install --noninteractive -y flathub org.gnome.Platform//50
 
       - name: Build and assemble editor resources
         run: |
@@ -82,6 +82,9 @@ jobs:
           timeout 90 xvfb-run -a "$unpack/squashfs-root/usr/bin/smoke"
           flatpak --user install --noninteractive -y --bundle artifacts/com.markleaf.MarkLeaf.flatpak
           test "$(flatpak run com.markleaf.MarkLeaf --version)" = "$(apps/linux/target/release/markleaf --version)"
+
+      - name: Verify Flatpak PDF export with WebKit sandboxing
+        run: bash apps/linux/script/flatpak/check-export.sh
 
       - name: Generate SHA256SUMS
         working-directory: artifacts

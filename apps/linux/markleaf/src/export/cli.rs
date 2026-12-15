@@ -426,6 +426,13 @@ fn execute(job: Job, settings: AppSettings) -> Result<()> {
     };
     let markdown = detect(&read_document(&job.input).map_err(|e| e.to_string())?.bytes).decoded;
     adw::init().map_err(|e| e.to_string())?;
+    // WebKit derives its accessibility bus name from the default application.
+    // Flatpak checks this prefix even for an invisible export window.
+    let application = gtk::gio::Application::new(
+        Some(app::APP_ID),
+        gtk::gio::ApplicationFlags::NON_UNIQUE,
+    );
+    application.set_default();
     let root = app::editor_resources_root();
     if !root.join("index.html").is_file() {
         return Err(format!("missing editor resources: {}", root.display()));

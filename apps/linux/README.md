@@ -123,7 +123,7 @@ apps/linux/script/flatpak/build.sh apps/linux/target/release/markleaf artifacts
 
 中文界面和文档渲染使用系统字体。Ubuntu 可安装 `fonts-noto-cjk` 为两种包提供中文、日文和韩文字形。
 
-打包工具依赖见 `.github/workflows/release-linux.yml`。Flatpak 构建前需从 Flathub 安装 `org.gnome.Platform//50` 和 `org.gnome.Sdk//50`。
+打包工具依赖见 `.github/workflows/release-linux.yml`。Flatpak 直接打包已编译的安装树，无需下载 SDK。运行时需要 `org.gnome.Platform//50`。安装后可执行 `bash apps/linux/script/flatpak/check-export.sh` 验证沙箱内的 PDF 导出。
 
 ## 真机验收清单(发布前人工执行)
 
