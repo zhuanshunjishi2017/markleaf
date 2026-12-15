@@ -350,8 +350,24 @@ pub fn print_html(
     });
 }
 
+mod native;
+
+pub fn preview_available() -> bool {
+    native::available() || glib::find_program_in_path("pdftoppm").is_some()
+}
+
 /// Rasterize just the selected page. Run outside the GTK main loop.
 pub fn preview_page(file: &Path, page: i32) -> std::io::Result<String> {
+    let png = if native::available() {
+        native::png(file, page)?
+    } else {
+        preview_using_command(file, page)?
+    };
+    let data = super::html::base64_encode(&png);
+    Ok(format!(r#"<!doctype html><style>body{{margin:12px;background:#8884}}img{{display:block;width:100%;box-shadow:0 1px 6px #0003}}</style><img src="data:image/png;base64,{data}">"#))
+}
+
+fn preview_using_command(file: &Path, page: i32) -> std::io::Result<Vec<u8>> {
     let number = page.to_string();
     let output = std::process::Command::new("pdftoppm")
         .args(["-png", "-singlefile", "-scale-to", "1600", "-f", &number, "-l", &number])
@@ -360,6 +376,5 @@ pub fn preview_page(file: &Path, page: i32) -> std::io::Result<String> {
     if !output.status.success() || !output.stdout.starts_with(b"\x89PNG\r\n\x1a\n") {
         return Err(std::io::Error::other("Invalid PDF page"));
     }
-    let data = super::html::base64_encode(&output.stdout);
-    Ok(format!(r#"<!doctype html><style>body{{margin:12px;background:#8884}}img{{display:block;width:100%;box-shadow:0 1px 6px #0003}}</style><img src="data:image/png;base64,{data}">"#))
+    Ok(output.stdout)
 }

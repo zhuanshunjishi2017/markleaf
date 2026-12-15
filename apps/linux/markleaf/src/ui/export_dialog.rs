@@ -520,7 +520,6 @@ impl Dialog {
         buttons.append(&spacer);
         buttons.append(&export_button);
         buttons.append(&cancel_button);
-        buttons.append(bay.widget());
         let left = gtk::Box::new(gtk::Orientation::Vertical, 0);
         // 不继承滚动区和按钮间隔的横向扩展，剩余空间始终交给预览。
         left.set_hexpand(false);
@@ -550,10 +549,15 @@ impl Dialog {
         let content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         content.append(&left);
         content.append(&right);
-        content.set_height_request(440);
         let toolbar = adw::ToolbarView::new();
         toolbar.add_top_bar(&adw::HeaderBar::new());
-        toolbar.set_content(Some(&content));
+        // 离屏打印的 WebView 会请求纸张宽度。保持映射，但不参与窗口尺寸测量。
+        let overlay = gtk::Overlay::new();
+        overlay.set_child(Some(&content));
+        bay.widget().set_can_target(false);
+        bay.widget().set_opacity(0.0);
+        overlay.add_overlay(bay.widget());
+        toolbar.set_content(Some(&overlay));
         window.set_content(Some(&toolbar));
 
         let dialog = Dialog {
@@ -793,7 +797,7 @@ impl Dialog {
             return self.preview_failed();
         };
         // 精简系统可能未安装 Poppler。保留连续预览和真实页数。
-        let continuous = glib::find_program_in_path("pdftoppm").is_none();
+        let continuous = !crate::export::pdf::preview_available();
         if continuous {
             self.preview.load_html(&inject_style(&html, PREVIEW_SCROLLBAR_CSS), Some(EDITOR_BASE_URI));
         }

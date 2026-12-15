@@ -47,7 +47,7 @@ graphene = { workspace = true }
 jpeg-encoder = { workspace = true }
 
 lopdf = { version = "0.48", default-features = false }
-cairo-rs = { version = "0.22", features = ["pdf"] }
+cairo-rs = { version = "0.22", features = ["pdf", "png"] }
 pangocairo = "0.22"
 tempfile = "3"
 

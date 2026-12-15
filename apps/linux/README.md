@@ -40,7 +40,7 @@ GTK4 + libadwaita + WebKitGTK 6.0 原生壳,与 Windows/macOS/Android/VS Code �
 
 **已知降级**(显式声明,不静默):
 
-- PDF 预览逐页显示真实导出结果，使用页码框翻页。缺少 `pdftoppm`（Ubuntu 的 `poppler-utils` 包）时显示连续 HTML 预览和实际页数，不影响导出。
+- PDF 预览逐页显示真实导出结果，使用页码框翻页。优先使用 Poppler GLib 运行库，缺少时使用 `pdftoppm`。两者都不可用时显示连续 HTML 预览和实际页数，不影响导出。
 - PDF 预览与导出会用文档的不透明纯色背景铺满纸张。系统打印使用浅色样式，实际可打印范围由打印机决定。
 - Unity 全局菜单。
 - 子菜单的父项只置灰、不打勾:GTK 的子菜单条目不画勾(macOS 的「段落样式 / 标题 / 列表」父项自己带勾),勾显示在下一层的条目上。
