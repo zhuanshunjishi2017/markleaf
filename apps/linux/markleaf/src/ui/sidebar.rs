@@ -158,7 +158,7 @@ impl Sidebar {
         outline_view.add_css_class("markleaf-tree");
         install_sidebar_css();
         let outline_filter_entry = SearchEntry::new();
-        outline_filter_entry.set_placeholder_text(Some(&tr(lang, "过滤标题")));
+        outline_filter_entry.set_placeholder_text(Some(&tr(lang, "搜索大纲")));
         let outline_scroll = ScrolledWindow::new();
         outline_scroll.set_vexpand(true);
         outline_scroll.set_child(Some(&outline_view));
@@ -969,7 +969,7 @@ impl Sidebar {
         }
         self.right_title.set_label(&tr(language, "大纲"));
         self.search_entry.set_placeholder_text(Some(&tr(language, "搜索")));
-        self.outline_filter_entry.set_placeholder_text(Some(&tr(language, "过滤标题")));
+        self.outline_filter_entry.set_placeholder_text(Some(&tr(language, "搜索大纲")));
         self.empty_text.set_text(&tr(language, "暂未打开工作区"));
         self.open_folder.set_label(&tr(language, "打开文件夹"));
         let new_label = tr(language, "新建 Markdown 文件");

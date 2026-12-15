@@ -380,7 +380,7 @@ impl Default for AppSettings {
             recent_files: Vec::new(),
             recent_folders: Vec::new(),
             status_bar: StatusBarSettings::all_on(),
-            sidebar_width: 280,
+            sidebar_width: 240,
             workspace_list_mode: false,
             workspace_sort_order: Default::default(),
             workspace_tree_descending: false,

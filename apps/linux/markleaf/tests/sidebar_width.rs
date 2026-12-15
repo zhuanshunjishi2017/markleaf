@@ -38,7 +38,10 @@ fn restore_clamps_saved_width_to_the_range() {
     // 比下限小的值(老代码允许的 0、或损坏的文件)抬到下限。
     assert_eq!(sidebar_width_for_window(0, 220, 1268), SIDEBAR_MIN_WIDTH);
     assert_eq!(sidebar_width_for_window(-5, 220, 1268), SIDEBAR_MIN_WIDTH);
-    // 默认值 280 原样保留。
+    // 新默认宽度与用户保存的旧宽度都原样保留。
+    let width = markleaf::data::settings::AppSettings::default().sidebar_width;
+    assert_eq!(width, 240);
+    assert_eq!(sidebar_width_for_window(width, 232, 1100), width);
     assert_eq!(sidebar_width_for_window(280, 220, 1268), 280);
 }
 
