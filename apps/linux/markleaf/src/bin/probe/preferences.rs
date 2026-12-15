@@ -1,5 +1,5 @@
 // 场景 preferences:五页偏好设置窗口(文件 / 编辑器 / 外观 / 通用 / 图片)。
-//   窗口从「视图 › 偏好设置…」打开,五页齐全、停在「文件」;
+//   窗口从「文件 › 首选项…」打开,五页齐全、停在「文件」;
 //   开关立即生效并存盘(自动保存文件 → settings.json 的 autoSaveEnabled);
 //   外观页关掉代码高亮,活动标签的页面里代码 token 跟着消失(设置发到所有标签);
 //   图片页的默认目录用输入行写入,存盘;
@@ -214,7 +214,7 @@ fn open_preferences(session: &Rc<Session>, context: Rc<Context>) {
     activate_command(&context.window, "showPreferences");
     wait_for(session, "偏好设置窗口", 60, || preferences_window().is_some(), move |session| {
         let window = preferences_window().expect("偏好窗口已出现");
-        expect_eq!(session, window.title().map(|title| title.to_string()).unwrap_or_default(), "偏好设置…", "偏好窗口标题");
+        expect_eq!(session, window.title().map(|title| title.to_string()).unwrap_or_default(), "首选项", "偏好窗口标题");
         expect_eq!(session, visible_page_name(&window), "file", "默认停在文件页");
         expect_eq!(session, page_names(&window), ["file", "editor", "appearance", "general", "images"], "五页齐全");
         toggle_autosave(session, context);
@@ -618,7 +618,7 @@ fn switch_language_in_window(session: &Rc<Session>, window: adw::PreferencesWind
         std::fs::read_to_string(&settings_path).is_ok_and(|text| text.contains("\"displayLanguage\": \"en-US\""))
     }, move |session| {
         wait_for(session, "偏好窗口按英文重建", 80, || {
-            preferences_window().is_some_and(|window| window.title().is_some_and(|title| title == "Preferences…"))
+            preferences_window().is_some_and(|window| window.title().is_some_and(|title| title == "Preferences"))
         }, move |session| {
             let window = preferences_window().expect("偏好窗口");
             expect_eq!(session, visible_page_name(&window), "general", "重建后仍停在通用页");

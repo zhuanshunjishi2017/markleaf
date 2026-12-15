@@ -4697,9 +4697,6 @@ impl AppWindow {
         ("saveAs", "saveAs"),
         ("export", "export"),
         ("print", "print"),
-        ("find", "find"),
-        ("showPreferences", "showPreferences"),
-        ("showAbout", "showAbout"),
     ];
 
     /// 按此刻的现状刷新主菜单每个动作的可点与勾选(菜单模型重建之前调用)。
@@ -5074,21 +5071,6 @@ impl AppWindow {
     }
 
     fn install_actions(self: &Rc<Self>, app: &adw::Application) {
-        // 用 GTK 窗口 ID 作目标，菜单打开期间关闭别的窗口也不会选错。
-        let activate = gio::SimpleAction::new_stateful(
-            "activateWindow", Some(glib::VariantTy::UINT32), &self.window.id().to_variant(),
-        );
-        let windows = self.windows.clone();
-        activate.connect_activate(move |_, value| {
-            let Some(id) = value.and_then(|v| v.get::<u32>()) else { return };
-            let target = windows.borrow().iter()
-                .find(|w| w.can_accept_tabs() && w.window.id() == id).cloned();
-            if let Some(target) = target {
-                target.window.unminimize();
-                target.present();
-            }
-        });
-        self.window.add_action(&activate);
         // 专用 action(导出、打印、打开文件夹、侧栏)自己挂加速键,其余命令走 win.command::<id>。
         // 键位取自默认表(叠加用户自定义);表里没有这条命令表示用户清掉了它,不挂键。
         let table_for_actions = crate::app::shortcuts(&self.settings.borrow());
@@ -5592,44 +5574,27 @@ impl AppWindow {
     /// 共用这一份:条目(最近项目、快捷键提示)、条目所指的动作、动作的可点与勾选都是新的。
     fn fresh_main_menu(self: &Rc<Self>) -> gio::Menu {
         // 模型里用到的每个命令都要先有动作:条目指向的动作不存在时,GTK 不显示该条目。
-        let (recent_files, recent_folders, workspace_open) = {
+        let (recent_files, recent_folders) = {
             let settings = self.settings.borrow();
             let pair = |entries: &[crate::data::settings::RecentEntry]| {
                 entries.iter().map(|entry| (entry.name.clone(), entry.path.clone())).collect::<Vec<_>>()
             };
             let (files, folders) = settings.recent_menu_entries();
             (settings.record_recent_files.then(|| pair(files)),
-             settings.record_recent_folders.then(|| pair(folders)),
-             self.workspace_root.borrow().is_some())
+             settings.record_recent_folders.then(|| pair(folders)))
         };
         // 条目旁的快捷键提示取自此刻的快捷键表(默认表经用户自定义覆盖之后的):菜单每次弹出
         // 都重建,改过快捷键之后再开菜单,提示就是新的。
         let shortcuts = crate::app::shortcuts(&self.settings.borrow());
         let active = self.active_tab();
         let kernel = active.as_ref().map(|tab| tab.command_state.borrow());
-        let model = menus::main_menu_model_with_state(kernel.as_deref(), &self.lang(), recent_files.as_deref(), recent_folders.as_deref(), workspace_open, &|command| {
+        let model = menus::main_menu_model_with_state(kernel.as_deref(), &self.lang(), recent_files.as_deref(), recent_folders.as_deref(), &|command| {
             shortcuts.accel_for(command)
         });
         drop(kernel);
         for command in menus::model_commands(model.upcast_ref::<gio::MenuModel>()) {
             self.menu_action(&command);
         }
-        let list = gio::Menu::new();
-        let label = self.tr_text("窗口");
-        let mut windows: Vec<_> = self.windows.borrow().iter()
-            .filter(|w| w.can_accept_tabs()).cloned().collect();
-        // 新窗口首次构造菜单时还没有登记到共享列表。
-        if !windows.iter().any(|w| Rc::ptr_eq(w, self)) {
-            windows.push(self.clone());
-        }
-        for (index, w) in windows.iter().enumerate() {
-            let title = w.active_tab().map(|t| t.page.title().replace('_', "__"))
-                .unwrap_or_else(|| label.clone());
-            let item = gio::MenuItem::new(Some(&format!("{}  {title}", index + 1)), None);
-            item.set_action_and_target_value(Some("win.activateWindow"), Some(&w.window.id().to_variant()));
-            list.append_item(&item);
-        }
-        model.insert_submenu(model.n_items() - 1, Some(&label), &list);
         self.refresh_menu_actions();
         model
     }

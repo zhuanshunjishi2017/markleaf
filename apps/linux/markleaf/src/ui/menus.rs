@@ -70,17 +70,16 @@ fn section(parent: &gio::Menu) -> gio::Menu {
     section
 }
 
-/// 主菜单:文件/编辑/插入/格式/视图/帮助(对齐桌面七组结构)。
+/// 主菜单:文件/编辑/插入/格式/视图/帮助。
 /// recent:最近文件与文件夹条目(按 settings 顺序;菜单层分「最近文件」「最近文件夹」两组渲染)。
 /// `accel`:命令此刻的快捷键(默认表经用户自定义覆盖之后的),只用在条目的提示上。
 pub fn main_menu_model(
     lang: &str,
     recent_files: Option<&[(String, String)]>,
     recent_folders: Option<&[(String, String)]>,
-    workspace_open: bool,
     accel: &dyn Fn(&str) -> Option<String>,
 ) -> gio::Menu {
-    main_menu_model_with_state(None, lang, recent_files, recent_folders, workspace_open, accel)
+    main_menu_model_with_state(None, lang, recent_files, recent_folders, accel)
 }
 
 pub fn main_menu_model_with_state(
@@ -88,7 +87,6 @@ pub fn main_menu_model_with_state(
     lang: &str,
     recent_files: Option<&[(String, String)]>,
     recent_folders: Option<&[(String, String)]>,
-    workspace_open: bool,
     accel: &dyn Fn(&str) -> Option<String>,
 ) -> gio::Menu {
     // GTK does not draw toggle indicators on submenu rows. Keep the native
@@ -144,8 +142,9 @@ pub fn main_menu_model_with_state(
             recent_item(&group, action, index + 1, &title, path);
         }
     }
-    file.append_submenu(Some(&label(lang, "最近项目")), &recent_menu);
-    command_item(&file, lang, "恢复未保存的文件…", "recoverUnsavedFiles", accel);
+    let file_recent = section(&file);
+    file_recent.append_submenu(Some(&label(lang, "最近项目")), &recent_menu);
+    command_item(&file_recent, lang, "恢复未保存的文件", "recoverUnsavedFiles", accel);
 
     let file_save = section(&file);
     dedicated_item(&file_save, lang, "保存", "save", "save", accel);
@@ -158,28 +157,20 @@ pub fn main_menu_model_with_state(
     dedicated_item(&file_export, lang, "打印…", "print", "print", accel);
 
     let file_workspace = section(&file);
-    let has_workspace = workspace_open;
     command_item(&file_workspace, lang, "在工作区定位", "revealActiveTabInWorkspace", accel);
     command_item(&file_workspace, lang, "复制文件路径", "copyActiveTabPath", accel);
     command_item(&file_workspace, lang, "复制文件内容", "copyActiveFileContents", accel);
     // 「在 Finder 中显示」在 Linux 上是文件管理器;命令 id 沿用 macOS 的。
     command_item(&file_workspace, lang, "在文件管理器中显示", "revealActiveTabInFinder", accel);
-    command_item(&file_workspace, lang, "重命名", "renameActiveTab", accel);
+    command_item(&file_workspace, lang, "重命名…", "renameActiveTab", accel);
+
+    command_item(&section(&file), lang, "首选项…", "showPreferences", accel);
 
     let file_close = section(&file);
     command_item(&file_close, lang, "关闭当前标签页", "closeCurrentTab", accel);
-    if has_workspace {
-        command_item(&file_close, lang, "关闭文件夹", "closeFolder", accel);
-    }
-    // 「关闭窗口」原先只有快捷键、没有菜单条目(两端的文件菜单里也没有这一项);Linux 按
-    // GNOME 的惯例列出来,快捷键从表里取。
-    dedicated_item(&file_close, lang, "关闭窗口", "close-window", "closeWindow", accel);
-
-    // 退出:应用级的动作(菜单栏形态下也留着——它关的是整个应用,不是哪一扇窗口)。
-    let file_quit = section(&file);
-    // 与专用动作的条目同一个做法(见 dedicated_item):条目指向 app.quit,提示写在条目上。
-    let quit = with_shortcut(gio::MenuItem::new(Some(&label(lang, "退出 MarkLeaf")), Some("app.quit")), accel("quit"));
-    file_quit.append_item(&quit);
+    command_item(&file_close, lang, "关闭文件夹", "closeFolder", accel);
+    let quit = with_shortcut(gio::MenuItem::new(Some(&label(lang, "退出")), Some("app.quit")), accel("quit"));
+    file_close.append_item(&quit);
     menu.append_submenu(Some(&label(lang, "文件")), &file);
 
     // ---- 编辑 ----
@@ -199,7 +190,7 @@ pub fn main_menu_model_with_state(
     command_item(&edit_clip, lang, "粘贴", "paste", accel);
     command_item(&edit_clip, lang, "粘贴为纯文本", "pastePlainText", accel);
     let edit_find = section(&edit);
-    dedicated_item(&edit_find, lang, "查找与替换", "find", "find", accel);
+    command_item(&edit_find, lang, "查找与替换", "find", accel);
     command_item(&edit_find, lang, "全选", "selectAll", accel);
     menu.append_submenu(Some(&label(lang, "编辑")), &edit);
 
@@ -360,9 +351,6 @@ pub fn main_menu_model_with_state(
     // 重启编辑器:重新载入页面并把当前内容放回去,未保存的修改不丢(与 macOS 同一分组)。
     command_item(&view_tools, lang, "重启编辑器", "restartEditor", accel);
 
-    // 偏好设置…:macOS 在应用菜单里,Linux 按 GNOME 惯例放在视图菜单末尾。
-    let view_prefs = section(&view);
-    view_prefs.append(Some(&label(lang, "偏好设置…")), Some("win.showPreferences"));
     menu.append_submenu(Some(&label(lang, "视图")), &view);
 
     // ---- 帮助 ----
@@ -381,7 +369,7 @@ pub fn main_menu_model_with_state(
     command_item(&help_links, lang, "安装可选字体…", "installOptionalFonts", accel);
     command_item(&help_links, lang, "代码格式化器…", "codeFormatterManager", accel);
     command_item(&help_links, lang, "检查更新…", "checkForUpdates", accel);
-    section(&help).append(Some(&label(lang, "关于 MarkLeaf")), Some("win.showAbout"));
+    command_item(&section(&help), lang, "关于 MarkLeaf", "showAbout", accel);
     menu.append_submenu(Some(&label(lang, "帮助")), &help);
 
     menu
@@ -490,7 +478,7 @@ mod tests {
 
     fn main_entries(lang: &str) -> Vec<(String, String)> {
         let mut out = Vec::new();
-        let menu = main_menu_model(lang, Some(&[]), Some(&[]), false, &|_| None);
+        let menu = main_menu_model(lang, Some(&[]), Some(&[]), &|_| None);
         entries(menu.upcast_ref::<gio::MenuModel>(), "", &mut out);
         out
     }
@@ -500,7 +488,7 @@ mod tests {
         let files = [("Note.md".into(), "/project_a/Note.md".into())];
         let folders = [("note.md".into(), "/project_b/note.md".into())];
         let labels = |files: Option<&[(String, String)]>, folders: Option<&[(String, String)]>| {
-            let menu = main_menu_model("zh-Hans", files, folders, false, &|_| None);
+            let menu = main_menu_model("zh-Hans", files, folders, &|_| None);
             let mut out = Vec::new();
             entries(menu.upcast_ref(), "", &mut out);
             out.into_iter().filter_map(|(path, _)| path.strip_prefix("文件 › 最近项目 › ").map(str::to_owned)).collect::<Vec<_>>()
@@ -596,7 +584,7 @@ mod tests {
         };
         assert!(!english.iter().any(|(_, action)| action == "win.share"));
         let reveal = position("File › Reveal in File Manager");
-        assert!(position("File › Copy File Contents") < reveal && reveal < position("File › Rename"), "{english:?}");
+        assert!(position("File › Copy File Contents") < reveal && reveal < position("File › Rename…"), "{english:?}");
         assert!(english[reveal].1.ends_with("revealActiveTabInFinder"), "{:?}", english[reveal]);
     }
 
@@ -614,7 +602,6 @@ mod tests {
             "zh-Hans",
             Some(&[("a.md".into(), "/tmp/a.md".into())]),
             Some(&[("docs".into(), "/tmp/docs".into())]),
-            true,
             &|_| None,
         );
         let mut found = Vec::new();
@@ -624,7 +611,7 @@ mod tests {
 
     /// 按一张快捷键表建出的菜单里,每个条目的快捷键提示。
     fn shown_accels(table: &crate::ui::shortcuts::ShortcutTable) -> Vec<(String, Option<String>)> {
-        let menu = main_menu_model("zh-Hans", Some(&[]), Some(&[]), false, &|command| table.accel_for(command));
+        let menu = main_menu_model("zh-Hans", Some(&[]), Some(&[]), &|command| table.accel_for(command));
         let mut found = Vec::new();
         walk_entries(menu.upcast_ref::<gio::MenuModel>(), "", &mut found);
         found.into_iter().map(|entry| (entry.path, entry.accel)).collect()
@@ -669,8 +656,8 @@ mod tests {
             ("文件 › 另存为…", "<Control><Shift>S"),
             ("文件 › 导出…", "<Control><Shift>e"),
             ("文件 › 打印…", "<Control>p"),
-            ("文件 › 关闭窗口", "<Control><Shift>w"),
-            ("文件 › 退出 MarkLeaf", "<Control>q"),
+            ("文件 › 关闭文件夹", "<Control><Alt>q"),
+            ("文件 › 退出", "<Control>q"),
             ("编辑 › 查找与替换", "<Control>f"),
         ] {
             assert_eq!(accel_of(&table, path).as_deref(), Some(expected), "{path} 旁应显示 {expected}");
@@ -696,7 +683,7 @@ mod tests {
         // 「勾」。带 target 的画成单选点,不带 target 而动作带参数的既不可点也不勾
         // (在 GTK 4.14 与 4.22 上实测)。菜单里的条目一律不带 target。
         let mut found = Vec::new();
-        let menu = main_menu_model("zh-Hans", Some(&[]), Some(&[]), false, &|_| None);
+        let menu = main_menu_model("zh-Hans", Some(&[]), Some(&[]), &|_| None);
         walk_entries(menu.upcast_ref::<gio::MenuModel>(), "", &mut found);
         for entry in &found {
             assert!(!entry.action.contains('('), "{} 的条目带了 target:{}", entry.path, entry.action);
@@ -718,7 +705,7 @@ mod tests {
     /// 菜单里每个带子菜单的条目:(标题, 动作)。
     fn submenu_titles(lang: &str) -> Vec<(String, String)> {
         use gtk::gio::prelude::*;
-        let menu = main_menu_model(lang, Some(&[]), Some(&[]), false, &|_| None);
+        let menu = main_menu_model(lang, Some(&[]), Some(&[]), &|_| None);
         let mut out = Vec::new();
         fn walk(menu: &gio::MenuModel, out: &mut Vec<(String, String)>) {
             for index in 0..menu.n_items() {
@@ -762,6 +749,42 @@ mod tests {
     /// 菜单里某个子菜单下的条目,按出现顺序:(完整路径, 动作)。
     fn listed_under(prefix: &str) -> Vec<(String, String)> {
         main_entries("zh-Hans").into_iter().filter(|(path, _)| path.starts_with(&format!("{prefix} › "))).collect()
+    }
+
+    #[test]
+    fn file_menu_groups_match_windows() {
+        let menu = main_menu_model("zh-Hans", None, None, &|_| None);
+        let file = menu.item_link(0, "submenu").unwrap();
+        let mut groups = vec![Vec::new()];
+        let title = |m: &gio::MenuModel, i| m.item_attribute_value(i, "label", None).unwrap().get::<String>().unwrap();
+        for i in 0..file.n_items() {
+            if let Some(group) = file.item_link(i, "section") {
+                groups.push((0..group.n_items()).map(|j| title(&group, j)).collect());
+            } else {
+                groups[0].push(title(&file, i));
+            }
+        }
+        assert_eq!(groups, [
+            vec!["新建", "新建窗口", "打开…", "以只读方式打开…", "在新窗口中打开…", "打开文件夹…"],
+            vec!["最近项目", "恢复未保存的文件"],
+            vec!["保存", "保存全部", "另存为…"],
+            vec!["导出…", "打印…"],
+            vec!["在工作区定位", "复制文件路径", "复制文件内容", "在文件管理器中显示", "重命名…"],
+            vec!["首选项…"],
+            vec!["关闭当前标签页", "关闭文件夹", "退出"],
+        ]);
+    }
+
+    #[test]
+    fn desktop_dialog_entries_use_registered_menu_commands() {
+        let entries = main_entries("zh-Hans");
+        for (path, command) in [
+            ("文件 › 首选项…", "showPreferences"),
+            ("编辑 › 查找与替换", "find"),
+            ("帮助 › 关于 MarkLeaf", "showAbout"),
+        ] {
+            assert!(entries.contains(&(path.to_string(), format!("win.menu-{command}"))), "{path}");
+        }
     }
 
     #[test]
@@ -859,8 +882,6 @@ mod tests {
     fn view_menu_matches_the_desktop_tree() {
         // 对齐 macOS viewMenu 的分组与次序。没做的两项不在此列:「显示代码高亮」「与操作系统同步」
         // 要等设置下发给内核。
-        // 「显示菜单栏」与末尾的「偏好设置…」不来自 macOS 的视图菜单:前者是 Linux 专有的
-        // (主菜单的两种形态),后者 macOS 放在应用菜单里,Linux 按 GNOME 惯例放在视图菜单末尾。
         let found = listed_under("视图");
         let listed: Vec<(&str, &str)> = found.iter().map(|(path, action)| (path.as_str(), action.as_str())).collect();
         assert_eq!(
@@ -900,7 +921,6 @@ mod tests {
                 ("视图 › 主题设置…", "win.menu-showThemeSettings"),
                 ("视图 › 重新渲染所有 Mermaid 图表", "win.menu-rerenderAllMermaid"),
                 ("视图 › 重启编辑器", "win.menu-restartEditor"),
-                ("视图 › 偏好设置…", "win.showPreferences"),
             ]
         );
     }
@@ -926,7 +946,7 @@ mod tests {
     #[test]
     fn submenu_parents_are_registered_with_their_items() {
         // 父项的动作 `win.menu-<x>Parent` 与子项一起登记:条目指向的动作不存在时,GTK 不显示该条目。
-        let menu = main_menu_model("zh-Hans", Some(&[]), Some(&[]), false, &|_| None);
+        let menu = main_menu_model("zh-Hans", Some(&[]), Some(&[]), &|_| None);
         let commands = model_commands(menu.upcast_ref::<gio::MenuModel>());
         let parents = crate::ui::menu_model::SUBMENU_PARENTS
             .iter()
@@ -950,11 +970,6 @@ mod tests {
             "win.saveAs",
             "win.export",
             "win.print",
-            "win.find",
-            "win.showPreferences",
-            "win.showAbout",
-            // 「关闭窗口」与「退出 MarkLeaf」:恒可点,不需要刷新。
-            "win.close-window",
             "app.quit",
             // 「最近文件」「最近文件夹」分组标题的占位:GIO 菜单项必须指向动作才显示文本。
             "win.disabled-placeholder",

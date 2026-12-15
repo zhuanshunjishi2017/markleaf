@@ -493,7 +493,7 @@ pub fn show(owner: Rc<AppWindow>, selected: usize) -> adw::PreferencesWindow {
     let lang = owner.language().to_string();
     let settings = owner.settings().borrow().clone();
     let window = adw::PreferencesWindow::builder()
-        .title(tr(&lang, "偏好设置…"))
+        .title(tr(&lang, "首选项"))
         .transient_for(owner.gtk_window())
         .modal(true)
         .default_width(620)

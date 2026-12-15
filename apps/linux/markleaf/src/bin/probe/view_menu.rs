@@ -62,7 +62,6 @@ const VIEW_TREE: &[&str] = &[
     "主题设置…",
     "重新渲染所有 Mermaid 图表",
     "重启编辑器",
-    "偏好设置…",
 ];
 
 struct Context {

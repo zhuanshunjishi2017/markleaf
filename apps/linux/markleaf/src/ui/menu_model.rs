@@ -215,6 +215,7 @@ pub fn availability(command: &str, context: &MenuContext<'_>) -> bool {
         return menu_policy::is_tab_command_enabled(command, context.state);
     }
     match command {
+        "closeFolder" => context.state.has_workspace,
         "save" => menu_policy::is_save_enabled(context.state),
         "saveAs" => menu_policy::is_save_as_enabled(context.state),
         "saveAll" => menu_policy::is_save_all_enabled(context.state),
@@ -435,6 +436,14 @@ mod tests {
         context.host.clipboard_has_content = true;
         assert!(availability("paste", &context));
         assert!(availability("pastePlainText", &context));
+    }
+
+    #[test]
+    fn close_folder_depends_on_workspace_even_with_a_document() {
+        for has_workspace in [false, true] {
+            let state = MenuState { has_document: true, has_workspace, ..MenuState::default() };
+            assert_eq!(availability("closeFolder", &menu_context(&state, None)), has_workspace);
+        }
     }
 
     #[test]
