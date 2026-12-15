@@ -481,6 +481,8 @@ impl Dialog {
         image_page.append(&image_group);
 
         let stack = adw::ViewStack::new();
+        // 按当前格式测量高度，避免 HTML 和图像选项下方预留 PDF 页的空间。
+        stack.set_vhomogeneous(false);
         stack.add_titled_with_icon(&pdf_page, Some("pdf"), "PDF", "document-export-pdf-symbolic");
         stack.add_titled_with_icon(&html_group, Some("html"), "HTML", "text-html-symbolic");
         stack.add_titled_with_icon(&image_page, Some("image"), &tr(&lang, "图像"), "image-x-generic-symbolic");
@@ -496,6 +498,7 @@ impl Dialog {
         shared_group.add(&theme);
 
         let options_box = gtk::Box::new(gtk::Orientation::Vertical, 12);
+        options_box.set_valign(gtk::Align::Start);
         options_box.set_margin_start(12);
         options_box.set_margin_end(12);
         options_box.set_margin_top(6);
@@ -534,6 +537,8 @@ impl Dialog {
         left.set_margin_end(12);
         left.append(&switcher);
         left.append(&scrolled);
+        let scroll = scrolled.vadjustment();
+        stack.connect_visible_child_name_notify(move |_| scroll.set_value(scroll.lower()));
         left.append(&buttons);
 
         // ---- 右栏:预览 + 页数 / 图片尺寸标签 ----
