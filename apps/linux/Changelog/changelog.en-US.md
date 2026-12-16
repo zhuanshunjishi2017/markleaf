@@ -7,3 +7,6 @@
 - Added five pages of preferences and settings for themes and keyboard shortcuts. Find supports case and whole-word matching, Replace, and Replace All.
 - Added a welcome page, this changelog, and 12 editable Markdown samples to the Help menu, along with shortcuts, a Markdown guide, and online help.
 - Fixed an issue where code blocks lost their language labels and syntax highlighting when exported to HTML, PDF, or images or when printed.
+- You can now customize the page title when exporting HTML. By default, MarkLeaf uses the YAML `title`, the first level-one heading, or the filename, in that order. You can restore the automatic title with one click.
+- PDF exports now include the document title in the PDF properties.
+- Documents that exceed the maximum image height are now split into sequentially numbered images. MarkLeaf tries to keep paragraphs, code blocks, tables, images, and equations intact and adds space on both sides of each break.

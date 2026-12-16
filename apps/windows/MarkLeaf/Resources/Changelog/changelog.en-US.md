@@ -10,6 +10,7 @@ Updated: 2026-12-05
 - Added three shortcuts: New Plain Text File (Ctrl+Alt+N), Export Document (Ctrl+Shift+E), and Apply Format Painter (Ctrl+Alt+V).
 - The "Install Optional Fonts" window adds "Uninstall Selected" and "View License". Before anything is downloaded, MarkLeaf lists the license of each selected font pack and asks you to confirm. Uninstalling removes only the fonts MarkLeaf installed; fonts that were already on the system are left alone.
 - When the current typography style is missing a font pack, the "Install Optional Fonts" window now points out which one.
+- You can now customize the page title when exporting HTML. By default, MarkLeaf uses the YAML `title`, the first level-one heading, or the filename, in that order. You can restore the automatic title with one click.
 
 ### Changed
 
@@ -21,6 +22,7 @@ Updated: 2026-12-05
 - The tables in the "Code Formatters", "MarkLeaf Keyboard Shortcuts" and "Install Optional Fonts" windows now share one style.
 - Font files that are still in use at uninstall time and cannot be removed right away are deleted the next time MarkLeaf starts.
 - The Welcome document now opens read-only.
+- When splitting long images, MarkLeaf tries to keep paragraphs, code blocks, tables, images, and equations intact and avoid leaving headings alone at the bottom. It adds space on both sides of each break.
 
 ### Fixed
 

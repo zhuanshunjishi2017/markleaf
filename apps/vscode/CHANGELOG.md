@@ -8,6 +8,8 @@ All notable changes to the MarkLeaf VS Code extension are documented here.
 - Preserve source text around paragraph edits, synchronize pending changes on save and recover edits when the underlying document changes.
 - Verify shared renderer assets during packaging and test the installed VSIX on the minimum and current VS Code versions.
 - Preserve code block language labels and syntax highlighting in HTML, PDF, and image exports and when printing.
+- Customize the HTML page title or generate it automatically from YAML metadata, the first level-one heading, or the filename.
+- Split long images at block boundaries where possible to avoid cutting through text, code blocks, and tables. Add space on both sides of each break.
 
 ## [0.3.1] - 2026-11-30
 

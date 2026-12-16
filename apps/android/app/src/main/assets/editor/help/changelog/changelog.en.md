@@ -10,6 +10,8 @@
 - Added the “LaTeX” and “Print (Letterpress)” typography styles. Computer Modern, used by “LaTeX”, and LXGW WenKai, used by “Notebook”, can be downloaded and uninstalled with “Install Optional Fonts…”. These fonts work only inside MarkLeaf and are not installed system-wide. Until they are installed, the matching typography styles in Preferences are marked “Missing fonts”. The Huiwen/Zhaohua fonts required by “Print (Letterpress)” can be downloaded and uninstalled there as well.
 - Read-only documents now show a “Read-Only” marker to the right of the file name.
 - Switching documents now has a short transition animation: the old document fades out, the new one fades in once it has loaded, and the file name in the top bar changes with it.
+- You can now customize the page title when exporting HTML. By default, MarkLeaf uses the YAML `title`, the first level-one heading, or the filename, in that order. You can restore the automatic title with one click.
+- Documents that exceed the maximum image height are now split into sequentially numbered images. MarkLeaf tries to keep paragraphs, code blocks, tables, images, and equations intact and adds space on both sides of each break.
 
 ### Changed
 
