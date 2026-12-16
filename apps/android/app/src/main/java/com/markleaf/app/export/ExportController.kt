@@ -35,6 +35,7 @@ data class ExportOptions(
     val imageScale: Int = 2,
     val styleId: String = "serif",
     val colorThemeId: String = "",
+    val webTitle: String = "",
 )
 
 /** 导出控制器：文件名清洗、job 名、导出编排的纯逻辑部分。 */
@@ -45,7 +46,10 @@ object ExportController {
         put("format", JsonPrimitive(options.format.name.lowercase()))
         put("style", JsonPrimitive(options.styleId))
         put("colorSchemeCss", JsonPrimitive(colorSchemeCss))
-        put("title", JsonPrimitive(title))
+        val stem = if (title.substringAfterLast('.').lowercase() in setOf("md", "markdown", "mdown", "mkd", "txt"))
+            title.substringBeforeLast('.').ifBlank { title } else title
+        put("title", JsonPrimitive(stem))
+        if (options.format == ExportFormat.HTML) put("webTitle", JsonPrimitive(options.webTitle))
         put("keepTablesTogether", JsonPrimitive(options.keepTablesTogether))
         put("keepHeadingsWithNextBlock", JsonPrimitive(options.keepHeadingsWithNextBlock))
         // HTML 与 PDF 使用同一份导出文档。PDF 由固定页眉/页脚元素重复到

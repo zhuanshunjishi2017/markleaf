@@ -1,3 +1,5 @@
+import imagePagination from "./image-pagination.js?raw"
+import { parseDocument } from 'yaml'
 import { normalizeCodeLanguage, renderHighlightedCode } from './code-highlight'
 import codeHighlightCss from './code-highlight.css?raw'
 import { applyTableLayoutDOM } from './table-layout-extension'
@@ -8,6 +10,23 @@ import { resolveMermaidTheme } from './typography'
 import { renderEscapedCaptionHtml } from './editor'
 import { applyExportPagination, exportPaginationCss, type ExportPaginationOptions } from './export-pagination'
 import { renderMermaidInHtml, type MermaidThemeName } from './mermaid'
+
+/** Use the parsed document so code samples and nested quotations cannot supply a title. */
+export function automaticExportTitle(html: string, fallback: string): string {
+  const body = new DOMParser().parseFromString(html, 'text/html').body
+  const yaml = body.querySelector(':scope > [data-markleaf-front-matter]')?.textContent
+  if (yaml) {
+    const doc = parseDocument(yaml, { logLevel: 'silent' })
+    const title = doc.get('title')
+    if (!doc.errors.length && typeof title === 'string' && title.trim()) return title.trim().replace(/[\r\n]+/g, ' ')
+  }
+  for (const heading of body.querySelectorAll('body > h1')) {
+    for (const br of heading.querySelectorAll('br')) br.replaceWith(' ')
+    const text = heading.textContent?.trim().replace(/[\r\n]+/g, ' ')
+    if (text) return text
+  }
+  return fallback.trim()
+}
 
 export function escapeHtml(text: string): string {
   return text
@@ -179,6 +198,8 @@ export type ExportHtmlInput = {
   colorSchemeCss?: string
   baseCss: string
   title?: string
+  webTitle?: string
+  titleSourceHtml?: string
   language?: string
   /** Full-surface capture expands the viewport before taking the screenshot. */
   imageCaptureMode?: 'scroll' | 'fullSurface'
@@ -191,12 +212,16 @@ export type ExportHtmlInput = {
 export async function generateExportHtml({
   signal, rawBodyHtml, resolved, format, mermaidTheme, strictRendering = false, header = '', footer = '', fontSize = 16,
   lineHeight = 1.6, maxWidth = 820, visualCjkAutoSpacing = true, allowTableColumnResize = true,
-  colorSchemeCss = '', baseCss, title = '', language = 'zh-CN',
+  colorSchemeCss = '', baseCss, title = '', webTitle = '', titleSourceHtml = rawBodyHtml, language = 'zh-CN',
   imageCaptureMode = 'scroll', fontFamily,
   keepTablesTogether = false, keepHeadingsWithNextBlock = false, editorLoc,
 }: ExportHtmlInput): Promise<string> {
   const [{ renderMathInHtml }, { katexCss }] = await Promise.all([import('./export-math'), import('./export-katex-css')])
   signal?.throwIfAborted()
+  if (format === 'html' || format === 'pdf') {
+    title = (format === 'html' && webTitle.trim()) || automaticExportTitle(titleSourceHtml, title)
+      || (language.startsWith('zh') ? '未命名' : language.startsWith('ja') ? '名称未設定' : 'Untitled')
+  }
   const isPdf = format === 'pdf'
   const isImage = format === 'image'
   const bodyHtml = await renderMermaidInHtml(renderEditorHtmlForExport(
@@ -427,7 +452,8 @@ ${header ? `<div class="export-header">${header}</div>` : ''}
 ${footer ? `<div class="export-footer">${footer}</div>` : ''}
 </div>
 <script>
-(function () {
+${isImage ? imagePagination : ""}
+;(function () {
   function fitMath() {
     var doc = document.querySelector('.markleaf-document');
     if (!doc) return;

@@ -28,6 +28,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import android.content.Context
@@ -76,7 +78,10 @@ fun ExportScreen(
     var imageFormat by remember { mutableStateOf("png") }
     var imageJpegQuality by remember { mutableStateOf(90) }
     var imageScale by remember { mutableStateOf(2) }
+    var automaticTitle by remember { mutableStateOf("") }
+    var webTitle by remember { mutableStateOf<String?>(null) }
     val options = ExportOptions(
+        webTitle = if (format == ExportFormat.HTML) webTitle.orEmpty().trim() else "",
         format = format, landscape = landscape, printFriendly = printFriendly,
         marginPresetId = marginPresetId,
         marginTop = customMargins[0], marginBottom = customMargins[1],
@@ -114,6 +119,10 @@ fun ExportScreen(
             } else null
             pdf?.let { ownedFiles.add(it) }
             val old = previewPdf
+            if (format == ExportFormat.HTML && options.webTitle.isEmpty()) {
+                val encoded = html.substringAfter("<title>", "").substringBefore("</title>")
+                automaticTitle = android.text.Html.fromHtml(encoded, android.text.Html.FROM_HTML_MODE_LEGACY).toString()
+            }
             previewHtml = html
             previewPdf = pdf
             preparedKey = name to options
@@ -185,6 +194,23 @@ fun ExportScreen(
                     label = { Text("文件名") },
                     modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                 )
+
+                if (format == ExportFormat.HTML) {
+                    val resetTitle = L10n.t("恢复自动标题")
+                    OutlinedTextField(
+                        value = webTitle ?: automaticTitle,
+                        onValueChange = { webTitle = it },
+                        singleLine = true,
+                        label = { Text(L10n.t("网页标题")) },
+                        placeholder = { Text(automaticTitle) },
+                        trailingIcon = {
+                            TextButton(onClick = { webTitle = null }, modifier = Modifier.semantics { contentDescription = resetTitle }) {
+                                Text("↺")
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    )
+                }
 
                 // 页面行为（对齐桌面文案）
                 if (format != ExportFormat.HTML) {

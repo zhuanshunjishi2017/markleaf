@@ -11,7 +11,7 @@ use gtk::glib;
 use webkit::prelude::*;
 
 use crate::export::html::{embed_local_images, inject_style};
-use crate::export::image::render_image;
+use crate::export::image::{render_image, DEFAULT_MAX_HEIGHT};
 use crate::export::options::{
     ExportFormat, ExportMargins, ExportOptions, HEADER_FOOTER_PRESET_IDS, IMAGE_CONTENT_WIDTH_RANGE, IMAGE_DEFAULT_CONTENT_WIDTH,
     IMAGE_DEFAULT_JPEG_QUALITY, IMAGE_JPEG_QUALITY_RANGE,
@@ -157,7 +157,9 @@ fn prompt_and_export(window: &Rc<AppWindow>, options: ExportOptions, done: Done<
 fn request_html(window: &Rc<AppWindow>, options: &ExportOptions, source: ExportSource, done: Done<String>) {
     let typography = default_typography(window.settings().borrow().visual_cjk_auto_spacing);
     let theme_css = styles::global().theme(&options.color_theme).map(|theme| theme.css.clone()).unwrap_or_default();
-    let payload = export_request_payload(options, &typography, &theme_css, &source.display_name);
+    let fallback = source.path.as_deref().and_then(|path| path.file_stem())
+        .and_then(|stem| stem.to_str()).unwrap_or(&source.display_name);
+    let payload = export_request_payload(options, &typography, &theme_css, fallback);
     let this = window.clone();
     let lang = window.language().to_string();
     window.request_export_html(&payload, Box::new(move |result| {
@@ -333,6 +335,7 @@ pub(crate) struct Dialog {
     custom_margins: gtk::Button,
     keep_tables: adw::SwitchRow,
     keep_headings: adw::SwitchRow,
+    web_title: adw::EntryRow,
     header: adw::EntryRow,
     footer: adw::EntryRow,
     pdf_header: adw::ComboRow,
@@ -460,6 +463,18 @@ impl Dialog {
         let header = adw::EntryRow::builder().title(tr(&lang, "页眉")).build();
         let footer = adw::EntryRow::builder().title(tr(&lang, "页脚")).build();
         let html_group = adw::PreferencesGroup::new();
+        let web_title = adw::EntryRow::builder().title(tr(&lang, "网页标题")).build();
+        let reset = gtk::Button::builder().icon_name("edit-undo-symbolic")
+            .tooltip_text(tr(&lang, "恢复自动标题")).valign(gtk::Align::Center).build();
+        reset.add_css_class("flat");
+        let entry = web_title.downgrade();
+        reset.connect_clicked(move |_| {
+            if let Some(entry) = entry.upgrade() {
+                entry.set_text("");
+            }
+        });
+        web_title.add_suffix(&reset);
+        html_group.add(&web_title);
         html_group.add(&header);
         html_group.add(&footer);
 
@@ -613,6 +628,7 @@ impl Dialog {
             custom_margins,
             keep_tables,
             keep_headings,
+            web_title,
             header,
             footer,
             pdf_header,
@@ -688,6 +704,7 @@ impl Dialog {
             .unwrap_or(options.margins);
         options.keep_tables_together = self.keep_tables.is_active();
         options.keep_headings_with_next_block = self.keep_headings.is_active();
+        options.web_title = self.web_title.text().trim().to_string();
         options.html_header = self.header.text().to_string();
         options.html_footer = self.footer.text().to_string();
         options.header_preset = selected_preset(&self.pdf_header).into();
@@ -796,7 +813,14 @@ impl Dialog {
                 return;
             }
             match options.format {
-                ExportFormat::Html => dialog.status.set_text(""),
+                ExportFormat::Html => {
+                    dialog.status.set_text("");
+                    if dialog.web_title.text().is_empty() && !dialog.web_title.has_focus() {
+                        dialog.populating.set(true);
+                        dialog.web_title.set_text(dialog.preview.title().as_deref().unwrap_or_default());
+                        dialog.populating.set(false);
+                    }
+                }
                 ExportFormat::Image => dialog.measure_image_preview(generation, &options),
                 ExportFormat::Pdf => unreachable!(),
             }
@@ -808,7 +832,10 @@ impl Dialog {
         let weak = Rc::downgrade(self);
         let options = options.clone();
         self.preview.evaluate_javascript(
-            "Math.max(document.documentElement.scrollHeight, document.body.scrollHeight)",
+            &format!("(() => {{
+                const h = Math.ceil(document.getElementById('export-root').getBoundingClientRect().height);
+                return [h, window.__markleafImagePages(h * {0}, {0}, {DEFAULT_MAX_HEIGHT}).length];
+            }})()", options.image_scale),
             None,
             None,
             None::<&gio::Cancellable>,
@@ -817,8 +844,16 @@ impl Dialog {
                 if generation != dialog.generation.get() {
                     return;
                 }
-                let height = result.ok().map(|value| value.to_double()).unwrap_or(0.0);
-                dialog.status.set_text(&image_size_label(&options, height));
+                let Some((height, count)) = result.ok().and_then(|value| value.to_json(0))
+                    .and_then(|json| serde_json::from_str::<(f64, usize)>(&json).ok()) else {
+                    return dialog.preview_failed();
+                };
+                let label = if count > 1 {
+                    format_tr(&dialog.lang, "共 %d 张 · 宽 %d px", &[&count.to_string(), &options.image_output_width().to_string()])
+                } else {
+                    image_size_label(&options, height)
+                };
+                dialog.status.set_text(&label);
             },
         );
     }
@@ -1027,6 +1062,7 @@ impl Dialog {
         on_change!(self.margins, connect_selected_notify);
         on_change!(self.keep_tables, connect_active_notify);
         on_change!(self.keep_headings, connect_active_notify);
+        on_change!(self.web_title, connect_changed);
         on_change!(self.header, connect_changed);
         on_change!(self.footer, connect_changed);
         on_change!(self.pdf_header, connect_selected_notify);

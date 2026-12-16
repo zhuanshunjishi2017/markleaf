@@ -12,6 +12,27 @@ import { generateExportHtml } from '@markleaf/editor-core/export'
 afterEach(() => { document.body.innerHTML = ''; setImageResourceResolver(); vi.restoreAllMocks() })
 
 describe('VS Code complete-document exports', () => {
+  it.each([
+    ['---\ntitle: "YAML & <title>"\n---\n\n# Heading', 'YAML & <title>'],
+    ['---\ntitle: [bad\n---\n\n# **Hello** [world](https://example.org)', 'Hello world'],
+    ['~~~md\n# Code\n~~~\n\n> # Quote\n\nSetext\n===', 'Setext'],
+    ['## Section', 'notes.v2'],
+    ['# First\n\n# Second', 'First'],
+  ])('uses the document title for %s', async (markdown, expected) => {
+    const result = await renderExportSnapshot(markdown, 'notes.v2', { ...exportDefaults, format: 'html' }, defaultSettings, 'en')
+    expect(new DOMParser().parseFromString(result.html, 'text/html').title).toBe(expected)
+  })
+
+  it('escapes HTML overrides and ignores them in PDF', async () => {
+    const webTitle = '</title><script>test</script> & "'
+    for (const format of ['html', 'pdf'] as const) {
+      const result = await renderExportSnapshot('# Heading', 'file', { ...exportDefaults, format, webTitle: ' ' + webTitle + ' ' }, defaultSettings, 'en')
+      const doc = new DOMParser().parseFromString(result.html, 'text/html')
+      expect(doc.title).toBe(format === 'html' ? webTitle : 'Heading')
+      expect(doc.head.querySelector('script')).toBeNull()
+    }
+  })
+
   it('renders a full snapshot with local image references, KaTeX and minimal typography without editing the visible document', async () => {
     const markdown = '# 标题 Title\n\nHello **world** $x^2$.\n\n![Picture](assets/my%20image.png)\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\nNote[^n]\n\n[^n]: Footnote body'
     const visible = createEditor(document.createElement('div'), markdown)
@@ -21,7 +42,7 @@ describe('VS Code complete-document exports', () => {
     try {
       const result = await renderExportSnapshot(markdown, 'Title <1>', exportDefaults, defaultSettings, 'en')
       const html = new DOMParser().parseFromString(result.html, 'text/html')
-      expect(html.title).toBe('Title <1>')
+      expect(html.title).toBe('标题 Title')
       expect(html.body.classList.contains('markleaf-style-minimal')).toBe(true)
       expect(html.querySelector('strong')?.textContent).toBe('world')
       expect(html.querySelector('.katex')).not.toBeNull()
@@ -77,7 +98,12 @@ describe('VS Code complete-document exports', () => {
     Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value: function (this: HTMLDialogElement) { this.open = false } })
     const post = vi.fn()
     const dialog = createExportDialog(post, vi.fn())
-    dialog.open(exportDefaults, 'zh-TW')
+    dialog.open(exportDefaults, 'zh-TW', '預設標題')
+    const title = document.querySelector<HTMLInputElement>('[name=webTitle]')!
+    expect(title.value).toBe('預設標題')
+    title.value = '編輯'
+    document.querySelector<HTMLButtonElement>('[data-reset-title]')!.click()
+    expect(title.value).toBe('預設標題')
     expect(document.querySelector('#export-title')?.textContent).toBe('匯出文件')
     const format = document.querySelector<HTMLSelectElement>('#markleaf-export [name=format]')!
     format.value = 'jpg'; format.dispatchEvent(new Event('change'))

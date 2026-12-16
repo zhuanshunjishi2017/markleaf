@@ -697,7 +697,14 @@ function receive(message: ExtensionMessage) {
   if (!message || typeof message.type !== 'string') return
   try {
     switch (message.type) {
-      case 'exportOptions': closeToolbarMenus(); exportDialog.open(message.options, language); updateFocus(); break
+      case 'exportOptions': {
+        closeToolbarMenus()
+        void import('@markleaf/editor-core/export').then(({ automaticExportTitle }) => {
+          exportDialog.open(message.options, language, automaticExportTitle(editor?.getHTML() ?? '', message.filename ?? ''))
+          updateFocus()
+        })
+        break
+      }
       case 'exportFinished': exportDialog.finished(message.message, message.error); break
       case 'stopExport':
         if (activeExport?.id === message.requestId) activeExport.controller.abort()

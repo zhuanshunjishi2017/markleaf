@@ -150,6 +150,7 @@ pub struct ExportOptions {
     pub style: String,
     /// 配色主题 id;空表示沿用编辑器当前主题。
     pub color_theme: String,
+    pub web_title: String,
     pub html_header: String,
     pub html_footer: String,
     pub header_preset: String,
@@ -173,6 +174,7 @@ impl Default for ExportOptions {
             margins: margin_preset("standard").expect("standard preset"),
             style: "serif".into(),
             color_theme: String::new(),
+            web_title: String::new(),
             html_header: String::new(),
             html_footer: String::new(),
             header_preset: "none".into(),
@@ -249,6 +251,7 @@ pub fn export_request_payload(
         "visualCjkAutoSpacing": typography.visual_cjk_auto_spacing,
         "colorSchemeCss": color_scheme_css,
         "title": title,
+        "webTitle": options.web_title,
         "keepTablesTogether": is_pdf && options.keep_tables_together,
         "keepHeadingsWithNextBlock": is_pdf && options.keep_headings_with_next_block,
     })

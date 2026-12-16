@@ -47,7 +47,22 @@ final class ImageHTMLExporter: NSObject, WKNavigationDelegate {
                                 configuration: configuration)
         webView.navigationDelegate = self
         self.webView = webView
-        webView.loadHTMLString(html, baseURL: nil)
+        // The macOS width setting is the entire bitmap, including the document
+        // gutters. Fit before fonts, math and scrollHeight are measured.
+        var page = html
+        if let end = page.range(of: "</head>") {
+            page.insert(contentsOf: """
+                <style>
+                body.markleaf-export-image,
+                body.markleaf-export-image #export-root,
+                body.markleaf-export-image .markleaf-document {
+                    box-sizing: border-box;
+                    width: 100%;
+                }
+                </style>
+                """, at: end.lowerBound)
+        }
+        webView.loadHTMLString(page, baseURL: nil)
         let watchdog = DispatchWorkItem { [weak self] in self?.finish(.failure(ImageExportError.timeout)) }
         self.watchdog = watchdog
         DispatchQueue.main.asyncAfter(deadline: .now() + 60, execute: watchdog)
@@ -81,21 +96,28 @@ final class ImageHTMLExporter: NSObject, WKNavigationDelegate {
         webView.callAsyncJavaScript("""
             await document.fonts.ready;
             await Promise.all(Array.from(document.images, image => image.decode().catch(() => {})));
-            return Math.max(document.documentElement.scrollHeight, document.body.scrollHeight);
-            """, arguments: [:], in: nil, in: .page) { [weak self] result in
+            const height = Math.max(document.documentElement.scrollHeight, document.body.scrollHeight);
+            const pages = window.__markleafImagePages?.(Math.ceil(height * scale), scale, limit) ?? [];
+            const paint = document.createElement('canvas').getContext('2d');
+            paint.fillStyle = getComputedStyle(document.body).backgroundColor;
+            paint.fillRect(0, 0, 1, 1);
+            return {height, pages, background: Array.from(paint.getImageData(0, 0, 1, 1).data)};
+            """, arguments: ["scale": options?.imageScale ?? 1, "limit": options?.imageMaxHeight ?? 12000], in: nil, in: .page) { [weak self] result in
             guard let self, self.webView === webView, let options = self.options else { return }
-            guard case .success(let value) = result, let height = value as? Double,
+            guard case .success(let value) = result, let metrics = value as? [String: Any],
+                  let height = metrics["height"] as? Double, let pages = metrics["pages"] as? [[Int]],
+                  let rgba = metrics["background"] as? [Double], rgba.count == 4,
                   height.isFinite, height > 0, height * options.imageScale < Double(Int.max) else {
                 self.finish(.failure(ImageExportError.snapshotFailed))
                 return
             }
             let pixelHeight = Int(ceil(height * options.imageScale))
             webView.setFrameSize(NSSize(width: options.imageContentWidth, height: height))
-            self.captureFullPage(webView, totalPixelHeight: pixelHeight)
+            self.captureFullPage(webView, totalPixelHeight: pixelHeight, pages: pages, rgba: rgba)
         }
     }
 
-    private func captureFullPage(_ webView: WKWebView, totalPixelHeight: Int) {
+    private func captureFullPage(_ webView: WKWebView, totalPixelHeight: Int, pages: [[Int]], rgba: [Double]) {
         guard self.webView === webView, let options, let baseURL = saveBaseURL else { return }
         let pixelWidth = Int(options.imageContentWidth * options.imageScale)
         let configuration = WKSnapshotConfiguration()
@@ -115,26 +137,46 @@ final class ImageHTMLExporter: NSObject, WKNavigationDelegate {
                     let outputWidth = cgImage.width
                     let outputHeight = cgImage.height
                     let maxHeight = Int(options.imageMaxHeight)
-                    let sliceCount = (outputHeight - 1) / maxHeight + 1
-                    for index in 0..<sliceCount {
-                        let pixelY = index * maxHeight
-                        let sliceHeight = min(maxHeight, outputHeight - pixelY)
+                    // Legacy HTML supplied by external callers has no page planner.
+                    let slices = pages.isEmpty ? stride(from: 0, to: outputHeight, by: maxHeight).map {
+                        [$0, min(maxHeight, outputHeight - $0), 0, 0]
+                    } : pages
+                    let sliceCount = slices.count
+                    var offset = 0
+                    for (index, page) in slices.enumerated() {
+                        guard page.count == 4, page[0] == offset, page[1] > 0,
+                              page.dropFirst().allSatisfy({ (0...maxHeight).contains($0) }),
+                              page[1] + page[2] + page[3] <= maxHeight, page[1] <= outputHeight - offset else {
+                            throw ImageExportError.snapshotFailed
+                        }
+                        let pixelY = offset
+                        let sliceHeight = page[1]
+                        let canvasHeight = sliceHeight + page[2] + page[3]
+                        offset += sliceHeight
+                        guard index != sliceCount - 1 || offset == outputHeight else { throw ImageExportError.snapshotFailed }
                         let target = sliceCount == 1 ? baseURL : baseURL.deletingLastPathComponent()
                             .appendingPathComponent(String(format: "%@-%02d.%@",
                                 baseURL.deletingPathExtension().lastPathComponent, index + 1, baseURL.pathExtension))
-                        let cropY = outputHeight - pixelY - sliceHeight
-                        guard let slice = cgImage.cropping(to: CGRect(x: 0, y: cropY, width: outputWidth, height: sliceHeight)),
-                              let context = CGContext(data: nil, width: outputWidth, height: sliceHeight,
+                        // CGImage cropping uses pixel coordinates from the top edge.
+                        guard let slice = cgImage.cropping(to: CGRect(x: 0, y: pixelY, width: outputWidth, height: sliceHeight)),
+                              let context = CGContext(data: nil, width: outputWidth, height: canvasHeight,
                                   bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
                             throw ImageExportError.snapshotFailed
                         }
-                        let rect = CGRect(x: 0, y: 0, width: outputWidth, height: sliceHeight)
+                        let rect = CGRect(x: 0, y: page[3], width: outputWidth, height: sliceHeight)
                         if options.imageFormat == "jpg" {
                             context.setFillColor(NSColor.white.cgColor)
                             context.fill(rect)
                         }
                         context.interpolationQuality = .high
+                        if canvasHeight != sliceHeight {
+                            let canvas = CGRect(x: 0, y: 0, width: outputWidth, height: canvasHeight)
+                            if options.imageFormat == "jpg" { context.fill(canvas) }
+                            context.setFillColor(red: rgba[0] / 255, green: rgba[1] / 255,
+                                                 blue: rgba[2] / 255, alpha: rgba[3] / 255)
+                            context.fill(canvas)
+                        }
                         context.draw(slice, in: rect)
                         guard let bitmap = context.makeImage(),
                               let data = NSBitmapImageRep(cgImage: bitmap).representation(

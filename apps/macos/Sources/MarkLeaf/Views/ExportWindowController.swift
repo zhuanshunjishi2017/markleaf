@@ -21,6 +21,9 @@ final class ExportWindowController: NSWindowController, NSWindowDelegate, NSText
     private let colorThemePopup = NSPopUpButton()
     private let headerPresetPopup = NSPopUpButton()
     private let footerPresetPopup = NSPopUpButton()
+    private let webTitle = NSTextField(string: "")
+    private var webTitleRow: NSView?
+    private var automaticTitle: String?
     private let headerField = NSTextField(string: "")
     private let footerField = NSTextField(string: "")
     private let headerFieldLabel = NSTextField(labelWithString: "")
@@ -214,10 +217,11 @@ final class ExportWindowController: NSWindowController, NSWindowDelegate, NSText
         footerField.action = #selector(optionChanged)
         headerField.bezelStyle = .roundedBezel
         footerField.bezelStyle = .roundedBezel
-        headerField.widthAnchor.constraint(equalToConstant: 180).isActive = true
-        footerField.widthAnchor.constraint(equalToConstant: 180).isActive = true
-        stylePopup.widthAnchor.constraint(equalToConstant: 180).isActive = true
-        colorThemePopup.widthAnchor.constraint(equalToConstant: 180).isActive = true
+        let optionWidth: CGFloat = 180
+        headerField.widthAnchor.constraint(equalToConstant: optionWidth).isActive = true
+        footerField.widthAnchor.constraint(equalToConstant: optionWidth).isActive = true
+        stylePopup.widthAnchor.constraint(equalToConstant: optionWidth).isActive = true
+        colorThemePopup.widthAnchor.constraint(equalToConstant: optionWidth).isActive = true
         headerPresetPopup.widthAnchor.constraint(equalToConstant: 112).isActive = true
         footerPresetPopup.widthAnchor.constraint(equalToConstant: 112).isActive = true
         headerField.placeholderString = L10n.t("支持 {title}、{page}、{pages}")
@@ -338,8 +342,22 @@ final class ExportWindowController: NSWindowController, NSWindowDelegate, NSText
             formatHost.heightAnchor.constraint(equalToConstant: 44),
         ])
 
+        webTitle.bezelStyle = .roundedBezel
+        webTitle.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        webTitle.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        webTitle.target = self
+        webTitle.action = #selector(optionChanged)
+        let resetTitle = NSButton(title: "↺", target: self, action: #selector(restoreTitle))
+        resetTitle.setContentHuggingPriority(.required, for: .horizontal)
+        resetTitle.toolTip = L10n.t("恢复自动标题")
+        resetTitle.setAccessibilityLabel(resetTitle.toolTip)
+        let titleControls = NSStackView(views: [webTitle, resetTitle])
+        titleControls.spacing = 4
+        titleControls.widthAnchor.constraint(equalToConstant: optionWidth).isActive = true
+        webTitleRow = labeled(L10n.t("网页标题"), titleControls)
         let optionsStack = NSStackView(views: [
             formatHost,
+            webTitleRow!,
             paperSettingsRow!,
             directionRow!,
             marginRow!,
@@ -622,6 +640,7 @@ final class ExportWindowController: NSWindowController, NSWindowDelegate, NSText
         options.landscape = directionPopup.indexOfSelectedItem == 1
         options.margins = margins
         if selectedFormat == "html" {
+            options.webTitle = webTitle.stringValue
             options.header = headerField.stringValue
             options.footer = footerField.stringValue
         } else {
@@ -686,6 +705,7 @@ final class ExportWindowController: NSWindowController, NSWindowDelegate, NSText
     private func updatePDFVisibility() {
         let isPDF = selectedFormat == "pdf"
         let isImage = selectedFormat == "image"
+        webTitleRow?.isHidden = selectedFormat != "html"
         paperSettingsRow?.isHidden = !isPDF
         directionRow?.isHidden = !isPDF
         marginRow?.isHidden = !isPDF
@@ -771,6 +791,11 @@ final class ExportWindowController: NSWindowController, NSWindowDelegate, NSText
 
     // MARK: - 预览
 
+    @objc private func restoreTitle() {
+        webTitle.stringValue = automaticTitle ?? ""
+        optionChanged()
+    }
+
     @objc private func optionChanged() {
         updateImageControls()
         schedulePreview()
@@ -817,6 +842,14 @@ final class ExportWindowController: NSWindowController, NSWindowDelegate, NSText
                 self.pdfPreviewView.isHidden = true
                 self.htmlPreviewView.isHidden = false
                 self.pageCountLabel.stringValue = ""
+                if options.webTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                   let title = PDFOutlineBuilder.pageTitle(in: html) {
+                    self.automaticTitle = title
+                    self.webTitle.placeholderString = title
+                    if self.webTitle.stringValue.isEmpty && self.webTitle.currentEditor() == nil {
+                        self.webTitle.stringValue = title
+                    }
+                }
                 self.htmlPreviewView.loadHTMLString(html, baseURL: nil)
             }
         }

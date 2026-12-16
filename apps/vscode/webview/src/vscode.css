@@ -215,6 +215,8 @@ footer span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #markleaf-export p { margin: 0; color: var(--vscode-descriptionForeground); }
 #markleaf-export .export-intro { padding: 16px 24px 0; }
 #markleaf-export .export-fields { min-width: 0; border: 0; margin: 0; padding: 16px 24px; }
+#markleaf-export [data-html] { display: flex; align-items: end; gap: 8px; margin-bottom: 20px; }
+#markleaf-export [data-html] label { flex: 1; min-width: 0; }
 #markleaf-export .export-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 20px; margin-bottom: 20px; }
 #markleaf-export .export-grid:last-child { margin-bottom: 0; }
 #markleaf-export label { display: flex; flex-direction: column; gap: 6px; min-width: 0; overflow-wrap: anywhere; }

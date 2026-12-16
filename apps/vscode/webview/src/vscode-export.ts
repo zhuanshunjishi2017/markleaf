@@ -19,7 +19,7 @@ export async function renderExportSnapshot(markdown: string, title: string, opti
     signal, rawBodyHtml, resolved: { rootClass: typography.classes.join(' '), css: typography.css },
     format: paged ? 'pdf' : options.format === 'html' ? 'html' : 'image',
     baseCss: styles[`${stylesGlobPrefix}base.css`]!, colorSchemeCss: palette,
-    mermaidTheme: dark ? 'dark' : 'default', strictRendering: true, title, language,
+    mermaidTheme: dark ? 'dark' : 'default', strictRendering: true, title, language, webTitle: options.webTitle,
     fontFamily: settings.fontFamily, fontSize: options.fontSize, lineHeight: options.lineHeight, maxWidth: options.contentWidth,
     visualCjkAutoSpacing: settings.cjkAutoSpacing,
     header: paged ? '' : escapeHtml(options.header), footer: paged ? '' : escapeHtml(options.footer),

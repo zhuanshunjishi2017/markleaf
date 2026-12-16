@@ -1,7 +1,7 @@
 const en = {
   alertNote: 'Note', alertTip: 'Tip', alertImportant: 'Important', alertWarning: 'Warning', alertCaution: 'Caution',
   export: 'Export…', exportPdf: 'Export PDF…', exportHtml: 'Export HTML…', exportImage: 'Export Image…',
-  print: 'Print…', last: 'Export with Last Settings', title: 'Export document',
+  print: 'Print…', last: 'Export with Last Settings', title: 'Export document', webTitle: 'Page title', resetTitle: 'Restore automatic title',
   intro: 'Minimal typography, complete document. Export settings do not change the editor.',
   format: 'Format', typography: 'Typography', colorTheme: 'Colors', minimal: 'Web · Minimal',
   fontSize: 'Font size (px)', lineHeight: 'Line height', contentWidth: 'Content width (px)',
@@ -36,7 +36,7 @@ type Strings = { [K in keyof typeof en]: string }
 const zh: Strings = {
   alertNote: '备注', alertTip: '提示', alertImportant: '重要', alertWarning: '警告', alertCaution: '注意',
   export: '导出…', exportPdf: '导出 PDF…', exportHtml: '导出 HTML…', exportImage: '导出图片…',
-  print: '打印…', last: '按上次设置导出', title: '导出文档',
+  print: '打印…', last: '按上次设置导出', title: '导出文档', webTitle: '网页标题', resetTitle: '恢复自动标题',
   intro: '极简排版，完整文档。导出设置不改变编辑器中的显示。',
   format: '格式', typography: '排版', colorTheme: '配色', minimal: '网页 · 极简',
   fontSize: '字号（px）', lineHeight: '行高', contentWidth: '内容宽度（px）',
@@ -63,7 +63,7 @@ const zh: Strings = {
 }
 const tw: Strings = {
   alertNote: '備註', alertTip: '提示', alertImportant: '重要', alertWarning: '警告', alertCaution: '注意',
-  export: '匯出…', exportPdf: '匯出 PDF…', exportHtml: '匯出 HTML…', exportImage: '匯出圖片…', print: '列印…', last: '依上次設定匯出', title: '匯出文件',
+  export: '匯出…', exportPdf: '匯出 PDF…', exportHtml: '匯出 HTML…', exportImage: '匯出圖片…', print: '列印…', last: '依上次設定匯出', title: '匯出文件', webTitle: '網頁標題', resetTitle: '恢復自動標題',
   intro: '極簡排版，完整文件。匯出設定不改變編輯器中的顯示。', format: '格式', typography: '排版', colorTheme: '配色', minimal: '網頁 · 極簡',
   fontSize: '字級（px）', lineHeight: '行高', contentWidth: '內容寬度（px）', paperSize: '紙張', landscape: '橫向',
   marginTop: '上邊界（mm）', marginRight: '右邊界（mm）', marginBottom: '下邊界（mm）', marginLeft: '左邊界（mm）', header: '頁首文字', footer: '頁尾文字',
@@ -81,7 +81,7 @@ const tw: Strings = {
 }
 const ja: Strings = {
   alertNote: '注記', alertTip: 'ヒント', alertImportant: '重要', alertWarning: '警告', alertCaution: '注意',
-  export: 'エクスポート…', exportPdf: 'PDF をエクスポート…', exportHtml: 'HTML をエクスポート…', exportImage: '画像をエクスポート…', print: '印刷…', last: '前回の設定でエクスポート', title: '文書をエクスポート',
+  export: 'エクスポート…', exportPdf: 'PDF をエクスポート…', exportHtml: 'HTML をエクスポート…', exportImage: '画像をエクスポート…', print: '印刷…', last: '前回の設定でエクスポート', title: '文書をエクスポート', webTitle: 'ページタイトル', resetTitle: '自動タイトルに戻す',
   intro: '極簡の組版で文書全体を出力します。エディターの表示設定は変わりません。', format: '形式', typography: '組版', colorTheme: '配色', minimal: 'Web · 極簡',
   fontSize: '文字サイズ（px）', lineHeight: '行の高さ', contentWidth: '本文の幅（px）', paperSize: '用紙', landscape: '横向き', marginTop: '上余白（mm）', marginRight: '右余白（mm）', marginBottom: '下余白（mm）', marginLeft: '左余白（mm）', header: 'ヘッダーの文字', footer: 'フッターの文字',
   pageNumbers: 'ページ番号', keepTablesTogether: '収まる表を同じページに保持', keepHeadingsWithNext: '見出しと次のブロックを同じページに保持', imageScale: '画像の倍率', imageMaxHeight: '画像の最大高さ（px）', jpegQuality: 'JPEG 品質（1–100）',

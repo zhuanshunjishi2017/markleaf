@@ -380,7 +380,7 @@ internal sealed partial class MainForm
                 colorThemeCss,
                 defaultName,
                 options.KeepTablesTogether,
-                options.KeepHeadingsWithNextBlock);
+                options.KeepHeadingsWithNextBlock, options.WebTitle);
 
             if (string.IsNullOrEmpty(html))
             {
@@ -522,7 +522,7 @@ internal sealed partial class MainForm
             var title = string.IsNullOrWhiteSpace(config?.Html.Title)
                 ? Path.GetFileNameWithoutExtension(_document?.FilePath ?? output)
                 : config.Html.Title;
-            var success = await RunExportCoreAsync(export, title);
+            var success = await RunExportCoreAsync(export with { WebTitle = config?.Html.Title ?? "" }, title);
             var report = new { success, input, output, format, warnings = Array.Empty<string>() };
             if (!string.IsNullOrWhiteSpace(config?.Report))
             {
@@ -594,7 +594,7 @@ internal sealed partial class MainForm
         var exportWidth = options.Format == "image" ? options.ImageContentWidth : editor.VisualMaxContentWidth;
         var html = await _editorHost!.RequestExportAsync(options.Format, options.Style, options.HtmlHeader, options.HtmlFooter,
             editor.VisualFontSize, editor.VisualLineHeight, exportWidth, editor.VisualCjkAutoSpacing,
-            ColorThemeService.GetThemeCss(options.ColorScheme), defaultName, options.KeepTablesTogether, options.KeepHeadingsWithNextBlock);
+            ColorThemeService.GetThemeCss(options.ColorScheme), defaultName, options.KeepTablesTogether, options.KeepHeadingsWithNextBlock, options.WebTitle);
         if (string.IsNullOrEmpty(html)) return false;
         html = EmbedExportImages(html, _document?.FilePath);
         var output = options.OutputPath;
@@ -909,7 +909,7 @@ internal sealed partial class MainForm
             colorThemeCss,
             options.KeepTablesTogether,
             options.KeepHeadingsWithNextBlock,
-            options.Format == "image" ? options.ImageContentWidth : null);
+            options.Format == "image" ? options.ImageContentWidth : null, options.WebTitle);
     }
 
     private async Task<string> GeneratePrintHtmlAsync(
@@ -920,7 +920,7 @@ internal sealed partial class MainForm
         string colorSchemeCss,
         bool keepTablesTogether,
         bool keepHeadingsWithNextBlock,
-        int? maxWidth = null)
+        int? maxWidth = null, string? webTitle = null)
     {
         if (_editorHost is null || _document is null)
         {
@@ -944,7 +944,7 @@ internal sealed partial class MainForm
             colorSchemeCss,
             title,
             keepTablesTogether,
-            keepHeadingsWithNextBlock);
+            keepHeadingsWithNextBlock, webTitle);
         if (string.IsNullOrEmpty(html))
         {
             SetStatus(Loc.Get("export.noContent"));

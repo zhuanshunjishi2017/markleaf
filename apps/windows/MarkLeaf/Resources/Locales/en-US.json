@@ -526,6 +526,8 @@
   "export.headerFooterPageTotalCenter": "Page ? of ? (center)",
   "export.headerFooterCustom": "Custom",
   "export.headerFooterPageTotalTemplate": "Page {page} of {total}",
+  "export.webTitle": "Page title",
+  "export.resetTitle": "Restore automatic title",
   "export.htmlHeader": "&Header",
   "export.htmlFooter": "&Footer",
   "export.headerPlaceholder": "e.g. {document-title} — {author}",

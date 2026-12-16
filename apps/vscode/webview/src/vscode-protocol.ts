@@ -60,7 +60,7 @@ export type SourceChanges = { type: 'documentChanges'; baseVersion: number; vers
 
 export type ExtensionMessage = DocumentSnapshot
   | SourceChanges
-  | { type: 'exportOptions'; options: ExportOptions }
+  | { type: 'exportOptions'; filename?: string; options: ExportOptions }
   | { type: 'stopExport'; requestId: number }
   | { type: 'renderExport'; requestId: number; markdown: string; title: string; options: ExportOptions; settings: MarkLeafSettings; language: string }
   | { type: 'exportFinished'; message: string; error?: boolean }

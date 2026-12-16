@@ -526,6 +526,8 @@
   "export.headerFooterPageTotalCenter": "第 ？ 頁，共 ？ 頁（置中）",
   "export.headerFooterCustom": "自訂",
   "export.headerFooterPageTotalTemplate": "第 {page} 頁，共 {total} 頁",
+  "export.webTitle": "網頁標題",
+  "export.resetTitle": "恢復自動標題",
   "export.htmlHeader": "頁首(&H)",
   "export.htmlFooter": "頁尾(&F)",
   "export.headerPlaceholder": "例如：{document-title} - {author}",

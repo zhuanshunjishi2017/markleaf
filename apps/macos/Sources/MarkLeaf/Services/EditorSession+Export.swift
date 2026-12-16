@@ -63,13 +63,12 @@ extension EditorSession {
         return options
     }
 
-    /// 请求导出 HTML（供导出对话框实时预览）；结果经 handleExportedContent 回调。
-    func requestExportHTML(options: ExportOptions, completion: @escaping (String) -> Void) {
+    private func exportPayload(_ options: ExportOptions, forPrint: Bool) -> [String: Any] {
         let settings = SettingsService.shared.settings
         let colorSchemeCss = options.colorScheme.flatMap { id in
             colorThemes.first(where: { $0.id == id })?.css
         } ?? ""
-        let payload: [String: Any] = [
+        return [
             "format": options.format,
             "style": options.style,
             "header": options.format == "html" ? options.header : "",
@@ -80,9 +79,15 @@ extension EditorSession {
             "visualCjkAutoSpacing": settings.visualCjkAutoSpacing,
             "colorSchemeCss": colorSchemeCss,
             "title": exportTitle,
-            "keepTablesTogether": options.format == "pdf" ? options.keepTablesTogether : false,
-            "keepHeadingsWithNextBlock": options.format == "pdf" ? options.keepHeadingsWithNextBlock : false,
+            "webTitle": options.webTitle,
+            "keepTablesTogether": forPrint || options.format == "pdf" ? options.keepTablesTogether : false,
+            "keepHeadingsWithNextBlock": forPrint || options.format == "pdf" ? options.keepHeadingsWithNextBlock : false,
         ]
+    }
+
+    /// 请求导出 HTML（供导出对话框实时预览）；结果经 handleExportedContent 回调。
+    func requestExportHTML(options: ExportOptions, completion: @escaping (String) -> Void) {
+        let payload = exportPayload(options, forPrint: false)
         guard let data = try? JSONSerialization.data(withJSONObject: payload),
               let text = String(data: data, encoding: .utf8) else { return }
         pendingExportHTMLRequest = PendingExportHTMLRequest(
@@ -128,24 +133,7 @@ extension EditorSession {
             return
         }
         isExportingOrPrinting = true
-        let settings = SettingsService.shared.settings
-        // 导出配色：按所选颜色主题注入主题 CSS（对应 Windows ExportDialog 的配色方案）
-        let colorSchemeCss = options.colorScheme.flatMap { id in
-            colorThemes.first(where: { $0.id == id })?.css
-        } ?? ""
-        let payload: [String: Any] = [
-            "format": options.format,
-            "style": options.style,
-            "header": options.format == "html" ? options.header : "",
-            "footer": options.format == "html" ? options.footer : "",
-            "fontSize": settings.visualFontSize,
-            "lineHeight": settings.visualLineHeight,
-            "maxWidth": options.format == "image" ? options.imageContentWidth : Double(settings.visualMaxContentWidth),
-            "visualCjkAutoSpacing": settings.visualCjkAutoSpacing,
-            "colorSchemeCss": colorSchemeCss,
-            "keepTablesTogether": forPrint || options.format == "pdf" ? options.keepTablesTogether : false,
-            "keepHeadingsWithNextBlock": forPrint || options.format == "pdf" ? options.keepHeadingsWithNextBlock : false,
-        ]
+        let payload = exportPayload(options, forPrint: forPrint)
         guard let data = try? JSONSerialization.data(withJSONObject: payload),
               let text = String(data: data, encoding: .utf8) else { return }
         let route: ExportHTMLRoute

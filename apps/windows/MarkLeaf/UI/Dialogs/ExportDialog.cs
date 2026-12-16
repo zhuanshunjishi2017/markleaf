@@ -64,6 +64,7 @@ internal sealed class ExportDialog : Form
 
     private string _pdfFooterCustom = "";
 
+    private readonly TextBox _webTitle = new();
     private readonly TextBox _htmlHeader = new()
     { Multiline = true, AcceptsReturn = true };
 
@@ -589,7 +590,8 @@ internal sealed class ExportDialog : Form
             ImageScale: ParseImageScale(),
             ImageFormat: _imageFormatJpeg.Checked ? "jpg" : "png",
             ImageJpegQuality: _imageJpegQuality.Value,
-            OutputPath: _outputPath ?? "");
+            OutputPath: _outputPath ?? "",
+            WebTitle: isPdf || isImage ? "" : _webTitle.Text.Trim());
     }
 
     private static string GetSelectedColorThemeId(ComboBox combo)
@@ -817,6 +819,15 @@ internal sealed class ExportDialog : Form
             var html = await _generateHtmlAsync(options);
             if (IsDisposed || _previewDir is null || string.IsNullOrEmpty(html)) return;
 
+            if (options.Format == "html" && options.WebTitle.Length == 0)
+            {
+                var match = System.Text.RegularExpressions.Regex.Match(html, "<title>([^<]*)</title>");
+                if (match.Success)
+                {
+                    _webTitle.PlaceholderText = System.Net.WebUtility.HtmlDecode(match.Groups[1].Value);
+                    if (!_webTitle.Focused && _webTitle.Text.Length == 0) _webTitle.Text = _webTitle.PlaceholderText;
+                }
+            }
             html = html.Replace(
                 "</style>",
                 "html, body { scrollbar-width: none !important; -ms-overflow-style: none !important; } html::-webkit-scrollbar, body::-webkit-scrollbar, *::-webkit-scrollbar { display: none !important; width: 0 !important; height: 0 !important; }\n</style>",
@@ -1075,29 +1086,39 @@ internal sealed class ExportDialog : Form
         panel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, this.ScaleForDpi(86)));
         panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
-        panel.Controls.Add(CategoryLabel(Loc.Get("export.htmlHeader")), 0, 0);
-        panel.Controls.Add(_htmlHeader, 1, 0);
-
+        var titleRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
+        var reset = new Button { Text = "↺", AccessibleName = Loc.Get("export.resetTitle"), Width = this.ScaleForDpi(28) };
+        reset.Click += (_, _) => _webTitle.Text = _webTitle.PlaceholderText;
+        titleRow.Controls.Add(_webTitle);
+        titleRow.Controls.Add(reset);
+        panel.Controls.Add(CategoryLabel(Loc.Get("export.webTitle")), 0, 0);
+        panel.Controls.Add(titleRow, 1, 0);
         panel.Controls.Add(CategoryGap(), 0, 1);
         panel.Controls.Add(CategoryGap(), 1, 1);
 
-        panel.Controls.Add(CategoryLabel(Loc.Get("export.htmlFooter")), 0, 2);
-        panel.Controls.Add(_htmlFooter, 1, 2);
+        panel.Controls.Add(CategoryLabel(Loc.Get("export.htmlHeader")), 0, 2);
+        panel.Controls.Add(_htmlHeader, 1, 2);
 
         panel.Controls.Add(CategoryGap(), 0, 3);
         panel.Controls.Add(CategoryGap(), 1, 3);
 
-        panel.Controls.Add(CategoryLabel(Loc.Get("export.style.label")), 0, 4);
-        panel.Controls.Add(_htmlStyle, 1, 4);
+        panel.Controls.Add(CategoryLabel(Loc.Get("export.htmlFooter")), 0, 4);
+        panel.Controls.Add(_htmlFooter, 1, 4);
 
         panel.Controls.Add(CategoryGap(), 0, 5);
         panel.Controls.Add(CategoryGap(), 1, 5);
 
-        panel.Controls.Add(CategoryLabel(Loc.Get("export.colorScheme.label")), 0, 6);
-        panel.Controls.Add(_htmlColorScheme, 1, 6);
+        panel.Controls.Add(CategoryLabel(Loc.Get("export.style.label")), 0, 6);
+        panel.Controls.Add(_htmlStyle, 1, 6);
 
-        panel.Controls.Add(new Panel { Dock = DockStyle.Fill }, 0, 7);
-        panel.Controls.Add(new Panel { Dock = DockStyle.Fill }, 1, 7);
+        panel.Controls.Add(CategoryGap(), 0, 7);
+        panel.Controls.Add(CategoryGap(), 1, 7);
+
+        panel.Controls.Add(CategoryLabel(Loc.Get("export.colorScheme.label")), 0, 8);
+        panel.Controls.Add(_htmlColorScheme, 1, 8);
+
+        panel.Controls.Add(new Panel { Dock = DockStyle.Fill }, 0, 9);
+        panel.Controls.Add(new Panel { Dock = DockStyle.Fill }, 1, 9);
 
         return panel;
     }
@@ -1259,6 +1280,7 @@ internal sealed class ExportDialog : Form
 
         var htmlW = this.ScaleForDpi(150);
         var htmlH = this.ScaleForDpi(60);
+        _webTitle.Width = htmlW - this.ScaleForDpi(34);
         _htmlHeader.Width = htmlW;
         _htmlHeader.Height = htmlH;
         _htmlFooter.Width = htmlW;
@@ -1444,4 +1466,5 @@ internal sealed record ExportOptions(
     float ImageScale,
     string ImageFormat,
     int ImageJpegQuality,
-    string OutputPath);
+    string OutputPath,
+    string WebTitle = "");

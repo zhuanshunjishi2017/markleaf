@@ -808,6 +808,7 @@ internal sealed class EditorHostController : IDisposable
         string? title = null,
         bool keepTablesTogether = false,
         bool keepHeadingsWithNextBlock = false,
+        string? webTitle = null,
         TimeSpan? timeout = null,
         CancellationToken cancellationToken = default)
     {
@@ -826,6 +827,7 @@ internal sealed class EditorHostController : IDisposable
             visualCjkAutoSpacing,
             colorSchemeCss,
             title,
+            webTitle,
             keepTablesTogether,
             keepHeadingsWithNextBlock,
         });
@@ -1032,7 +1034,7 @@ internal sealed class EditorHostController : IDisposable
             await Task.Delay(100, cancellationToken);
 
             var metricsJson = await core.ExecuteScriptAsync(
-                "(function () { var root = document.getElementById('export-root'); var doc = document.querySelector('.markleaf-document'); var width = root ? Math.ceil(root.getBoundingClientRect().width) : Math.ceil(document.documentElement.clientWidth); var height = Math.ceil(Math.max(root ? root.scrollHeight : 0, doc ? doc.scrollHeight : 0, document.documentElement.scrollHeight, document.body.scrollHeight, document.documentElement.offsetHeight, document.body.offsetHeight)); return JSON.stringify({ width: width, height: height }); })()");
+                "(function () { var root = document.getElementById('export-root'); var doc = document.querySelector('.markleaf-document'); var width = root ? Math.ceil(root.getBoundingClientRect().width) : Math.ceil(document.documentElement.clientWidth); var height = Math.ceil(root ? Math.max(root.scrollHeight, root.getBoundingClientRect().height, doc ? doc.scrollHeight : 0) : document.documentElement.scrollHeight); return JSON.stringify({ width: width, height: height }); })()");
             var metricsText = JsonSerializer.Deserialize<string>(metricsJson) ?? "{}";
             using var metrics = JsonDocument.Parse(metricsText);
             var pageWidth = Math.Max(1, Math.Min(contentWidth + 112, metrics.RootElement.GetProperty("width").GetInt32()));
@@ -1056,6 +1058,9 @@ internal sealed class EditorHostController : IDisposable
                 "Emulation.setDeviceMetricsOverride",
                 metricsParameters);
             await Task.Delay(50, cancellationToken);
+            var planJson = await core.ExecuteScriptAsync(
+                $"window.__markleafImagePages(Math.round({pageHeight} * {JsonSerializer.Serialize(scale)}), {JsonSerializer.Serialize(scale)}, {maximumImageHeight})");
+            var pages = JsonSerializer.Deserialize<int[][]>(planJson) ?? throw new InvalidDataException("Invalid image pages");
             var parameters = JsonSerializer.Serialize(new
             {
                 format = "png",
@@ -1079,8 +1084,16 @@ internal sealed class EditorHostController : IDisposable
             using var fullStream = new MemoryStream(fullBytes);
             using var fullBitmap = new Bitmap(fullStream);
             var outputWidth = fullBitmap.Width;
-            var maxOutputHeight = Math.Max(1, maximumImageHeight);
-            var chunkCount = (int)Math.Ceiling(fullBitmap.Height / (double)maxOutputHeight);
+            var chunkCount = pages.Length;
+            var cursor = 0;
+            foreach (var page in pages)
+            {
+                if (page.Length != 4 || page[0] != cursor || page[1] <= 0 || page[2] < 0 || page[3] < 0 ||
+                    (long)page[1] + page[2] + page[3] > maximumImageHeight)
+                    throw new InvalidDataException("Invalid image slice");
+                cursor = checked(cursor + page[1]);
+            }
+            if (cursor != fullBitmap.Height) throw new InvalidDataException("Image height mismatch");
             var directory = Path.GetDirectoryName(outputPath) ?? "";
             var baseName = Path.GetFileNameWithoutExtension(outputPath);
             var extension = format == "jpeg" ? ".jpg" : ".png";
@@ -1089,12 +1102,14 @@ internal sealed class EditorHostController : IDisposable
             for (var index = 0; index < chunkCount; index++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var y = index * maxOutputHeight;
-                var height = Math.Min(maxOutputHeight, fullBitmap.Height - y);
-                using var chunk = new Bitmap(outputWidth, height, PixelFormat.Format32bppPArgb);
+                var y = pages[index][0];
+                var height = pages[index][1];
+                var top = pages[index][2];
+                using var chunk = new Bitmap(outputWidth, height + top + pages[index][3], PixelFormat.Format32bppPArgb);
                 using (var graphics = Graphics.FromImage(chunk))
                 {
-                    graphics.DrawImage(fullBitmap, new Rectangle(0, 0, outputWidth, height), new Rectangle(0, y, outputWidth, height), GraphicsUnit.Pixel);
+                    graphics.Clear(fullBitmap.GetPixel(0, 0));
+                    graphics.DrawImage(fullBitmap, new Rectangle(0, top, outputWidth, height), new Rectangle(0, y, outputWidth, height), GraphicsUnit.Pixel);
                 }
                 var path = chunkCount == 1
                     ? Path.ChangeExtension(outputPath, extension)

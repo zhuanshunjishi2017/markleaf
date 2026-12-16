@@ -67,7 +67,7 @@ object PdfExporter {
             )
             web.layout(0, 0, pixelWidth, 1)
             web.loadExportDocument(html)
-            val adapter = web.createPrintDocumentAdapter("MarkLeaf")
+            val adapter = web.createPrintDocumentAdapter(web.title?.takeIf { it.isNotBlank() } ?: "MarkLeaf")
             // Let an in-flight native write settle before releasing its WebView or descriptor.
             // New option changes cancel the result; they cannot destroy resources under Chromium.
             withContext(NonCancellable) {

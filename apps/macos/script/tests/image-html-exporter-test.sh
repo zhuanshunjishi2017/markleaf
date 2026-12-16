@@ -20,4 +20,4 @@ if [[ -f "$ROOT_DIR/Sources/MarkLeaf/Services/ImageExportPolicy.swift" ]]; then
 fi
 swiftc -module-cache-path "$BUILD_DIR/module-cache" "${SOURCES[@]}" \
   "$BUILD_DIR/Options.swift" "$BUILD_DIR/L10n.swift" "$BUILD_DIR/main.swift" -o "$BUILD_DIR/test"
-"$BUILD_DIR/test" "$BUILD_DIR"
+"$BUILD_DIR/test" "$BUILD_DIR" "$ROOT_DIR/../../packages/editor-core/src/image-pagination.js"

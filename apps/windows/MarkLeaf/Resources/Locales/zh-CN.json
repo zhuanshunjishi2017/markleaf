@@ -526,6 +526,8 @@
   "export.headerFooterPageTotalCenter": "第?页，共?页(居中)",
   "export.headerFooterCustom": "自定义",
   "export.headerFooterPageTotalTemplate": "第 {page} 页，共 {total} 页",
+  "export.webTitle": "网页标题",
+  "export.resetTitle": "恢复自动标题",
   "export.htmlHeader": "页头(&H)",
   "export.htmlFooter": "页脚(&F)",
   "export.headerPlaceholder": "例如：{document-title} - {author}",

@@ -8,6 +8,7 @@ struct ExportOptions {
     var paperSize = PaperSize.a4
     var landscape = false
     var margins = ExportMargins()
+    var webTitle = ""
     var header = ""
     var footer = ""
     var pdfHeader = ""

@@ -233,6 +233,7 @@ fn parse(args: &[String], settings: &AppSettings) -> Result<Job> {
         opts.html_header = c.html.header;
         opts.html_footer = c.html.footer;
         title = c.html.title;
+        opts.web_title = title.clone().unwrap_or_default();
         opts.keep_tables_together = c.layout.keeptablestogether;
         opts.keep_headings_with_next_block = c.layout.keepheadingswithnextblock;
         opts.image_content_width = c.image.contentwidth.unwrap_or(1200).clamp(320, 4000);
@@ -329,7 +330,7 @@ fn prepare(path: &Path, input: &Path, overwrite: bool) -> Result<tempfile::TempP
         .map(|f| f.into_temp_path())
         .map_err(|e| e.to_string())
 }
-fn publish(tmp: tempfile::TempPath, path: &Path, overwrite: bool) -> Result<()> {
+pub(super) fn publish(tmp: tempfile::TempPath, path: &Path, overwrite: bool) -> Result<()> {
     if overwrite {
         tmp.persist(path)
     } else {
@@ -357,60 +358,7 @@ impl Job {
         Ok(tmp)
     }
 
-    fn write_chunks(&self, texture: gdk::Texture) -> Result<Vec<PathBuf>> {
-        use gdk::prelude::*;
-        let width = texture.width();
-        let height = texture.height() as u32;
-        let stride = width as usize * 4;
-        let mut pixels = Vec::new();
-        let size = stride
-            .checked_mul(height as usize)
-            .ok_or("image too large")?;
-        pixels.try_reserve_exact(size).map_err(|e| e.to_string())?;
-        pixels.resize(size, 0u8);
-        texture.download(&mut pixels, stride);
-        drop(texture);
-        let stem = self
-            .output
-            .file_stem()
-            .ok_or("missing filename")?
-            .to_string_lossy();
-        let mut staged = Vec::new();
-        for (i, chunk) in pixels.chunks(stride * self.max_height as usize).enumerate() {
-            let path = self.output.with_file_name(format!(
-                "{stem}-{:02}.{}",
-                i + 1,
-                self.options.image_format.id()
-            ));
-            let tmp = self.stage(&path)?;
-            if let Some(report) = &self.report {
-                if key(report)? == key(&path)? {
-                    return Err("report conflicts with image".into());
-                }
-            }
-            let part = gdk::MemoryTexture::new(
-                width,
-                (chunk.len() / stride) as i32,
-                gdk::MemoryFormat::B8g8r8a8Premultiplied,
-                &glib::Bytes::from(chunk),
-                stride,
-            );
-            write_image(
-                part.upcast_ref(),
-                self.options.image_format,
-                self.options.image_jpeg_quality as u8,
-                &tmp,
-            )?;
-            staged.push((path, tmp));
-        }
-        staged
-            .into_iter()
-            .map(|(path, tmp)| {
-                publish(tmp, &path, self.overwrite)?;
-                Ok(path)
-            })
-            .collect()
-    }
+
 }
 
 fn execute(job: Job, settings: AppSettings) -> Result<()> {
@@ -499,6 +447,7 @@ fn execute(job: Job, settings: AppSettings) -> Result<()> {
     let image = Rc::new(RefCell::new(None));
     let captured = image.clone();
     let scale = job.scale;
+    let max_height = job.max_height;
     let phase = Cell::new(0);
     let handle = move |msg: crate::bridge::messages::EditorMessage| match (
         phase.get(),
@@ -562,7 +511,7 @@ fn execute(job: Job, settings: AppSettings) -> Result<()> {
                         &bay,
                         html,
                         &opts,
-                        scale,
+                        (scale, max_height),
                         Box::new(move |result| {
                             done(result.map(|texture| *captured.borrow_mut() = Some(texture)));
                         }),
@@ -588,9 +537,19 @@ fn execute(job: Job, settings: AppSettings) -> Result<()> {
     deadline.remove();
     status?;
     let outputs = match image.take() {
-        Some(texture) if texture.height() as u32 > job.max_height => job.write_chunks(texture)?,
+        Some((texture, pages)) if pages.len() > 1 => super::image::write_chunks(
+            texture, pages, &job.output, &job.options, job.overwrite, |path| {
+                let tmp = job.stage(path)?;
+                if let Some(report) = &job.report {
+                    if key(report)? == key(path)? {
+                        return Err("report conflicts with image".into());
+                    }
+                }
+                Ok(tmp)
+            },
+        )?,
         other => {
-            if let Some(texture) = other {
+            if let Some((texture, _)) = other {
                 write_image(
                     &texture,
                     options.image_format,

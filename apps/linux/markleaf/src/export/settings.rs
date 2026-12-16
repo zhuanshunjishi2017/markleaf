@@ -118,6 +118,7 @@ impl ExportSettings {
             margins: self.margins(),
             style: self.style.clone(),
             color_theme: self.color_theme.clone(),
+            web_title: String::new(),
             html_header: self.html_header.clone(),
             html_footer: self.html_footer.clone(),
             header_preset: self.header_preset.clone(),

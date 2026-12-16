@@ -526,6 +526,8 @@
   "export.headerFooterPageTotalCenter": "? / ? ページ（中央）",
   "export.headerFooterCustom": "カスタム",
   "export.headerFooterPageTotalTemplate": "{page} / {total} ページ",
+  "export.webTitle": "ページタイトル",
+  "export.resetTitle": "自動タイトルに戻す",
   "export.htmlHeader": "ヘッダー(&H)",
   "export.htmlFooter": "フッター(&F)",
   "export.headerPlaceholder": "例：{document-title} — {author}",

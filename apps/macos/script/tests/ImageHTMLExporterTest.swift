@@ -19,10 +19,10 @@ div{height:1000px}
 </head><body><div class="red"></div><div class="green"></div><div class="blue"></div></body></html>
 """
 
-func export(_ options: ExportOptions, name: String) -> Result<[URL], Error> {
+func export(_ options: ExportOptions, name: String, content: String = html) -> Result<[URL], Error> {
     var result: Result<[URL], Error>?
     let exporter = ImageHTMLExporter()
-    exporter.export(html: html, options: options,
+    exporter.export(html: content, options: options,
                     saveBaseURL: directory.appendingPathComponent(name)) { result = $0 }
     let deadline = Date().addingTimeInterval(30)
     while result == nil && Date() < deadline {
@@ -31,6 +31,49 @@ func export(_ options: ExportOptions, name: String) -> Result<[URL], Error> {
     expect(result != nil, "export must complete")
     return result!
 }
+
+// A marker at the right edge of the content must survive the default 2x capture.
+let padded = """
+<!doctype html><html><head><style>
+* { box-sizing:border-box }
+body { margin:0; background:white }
+.markleaf-export-image, #export-root, .markleaf-document { width:calc(1200px + 112px) }
+.markleaf-document { padding:0 56px }
+section { height:80px; border-right:16px solid red }
+</style></head><body class="markleaf-export-image"><main id="export-root" class="markleaf-document"><section></section></main></body></html>
+"""
+var standard = ExportOptions()
+standard.format = "image"
+let output = try export(standard, name: "edge.png", content: padded).get()
+let edge = NSBitmapImageRep(data: try Data(contentsOf: output[0]))!
+expect(edge.pixelsWide == 2400, "default output width")
+let marker = edge.colorAt(x: 2272, y: 80)!.usingColorSpace(.deviceRGB)!
+expect(marker.redComponent > 0.8 && marker.greenComponent < 0.2, "right edge must be visible inside the gutter")
+
+// Real WKWebView layout: the 200pt code block fits page two with its heading.
+let planner = try String(contentsOfFile: CommandLine.arguments[2], encoding: .utf8)
+let smartHTML = """
+<!doctype html><html><head><style>
+body { margin:0; background:#222 }
+p,h2,pre { margin:0 }
+p { height:380px; background:red }
+h2 { height:40px; background:lime }
+pre { height:200px; background:blue }
+</style></head><body class="markleaf-export-image"><div id="export-root">
+<div class="markleaf-document"><p></p><h2></h2><pre></pre></div></div>
+<script>\(planner)</script></body></html>
+"""
+standard.imageMaxHeight = 1000
+let smartFiles = try export(standard, name: "smart.png", content: smartHTML).get()
+let smart = try smartFiles.map { NSBitmapImageRep(data: try Data(contentsOf: $0))! }
+expect(smart.map(\.pixelsHigh) == [824, 544], "move heading + code and add 64px at each seam")
+func sample(_ index: Int, _ y: Int) -> NSColor {
+    smart[index].colorAt(x: 100, y: y)!.usingColorSpace(.deviceRGB)!
+}
+expect(sample(0, 759).redComponent > 0.8, "last paragraph row")
+expect(sample(0, 760).redComponent < 0.3 && sample(1, 63).greenComponent < 0.3, "dark gutters")
+expect(sample(1, 64).greenComponent > 0.8 && sample(1, 144).blueComponent > 0.8, "heading then code")
+print("PASS: WKWebView smart pagination and gutters")
 
 for scale in [1.0, 2.0, 3.0, 4.0] {
     var options = ExportOptions()

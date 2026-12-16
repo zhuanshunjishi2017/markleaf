@@ -10,8 +10,9 @@ export function createExportDialog(post: (message: WebviewMessage) => void, onCl
   document.body.append(dialog)
   let strings = exportStrings('en')
   let displayLanguage = 'en'
+  let automaticTitle = ''
   let busy = false
-  let options = { ...exportDefaults }
+  let options: ExportOptions = { ...exportDefaults }
   let previousFocus: HTMLElement | null = null
   const element = <T extends HTMLElement>(query: string): T => dialog.querySelector<T>(query)!
   function render(): void {
@@ -26,6 +27,7 @@ export function createExportDialog(post: (message: WebviewMessage) => void, onCl
           ${number('fontSize', 10, 32, .5)}${number('lineHeight', 1, 3, .05)}<span data-width>${number('contentWidth', 320, 2400)}</span></div>
         <section data-paper><div class="export-grid">${select('paperSize', paperSizes)}${checkbox('landscape')}${number('marginTop', 0, 50, .5)}${number('marginRight', 0, 50, .5)}${number('marginBottom', 0, 50, .5)}${number('marginLeft', 0, 50, .5)}</div>
           ${checkbox('pageNumbers')}${checkbox('keepTablesTogether')}${checkbox('keepHeadingsWithNext')}<p class="export-hint">${strings.pageHint}</p></section>
+        <div data-html><label>${strings.webTitle}<input name="webTitle"></label><button type="button" data-reset-title title="${strings.resetTitle}" aria-label="${strings.resetTitle}">↺</button></div>
         <div class="export-grid"><label>${strings.header}<input name="header" maxlength="500"></label><label>${strings.footer}<input name="footer" maxlength="500"></label></div>
         <section data-image><div class="export-grid">${number('imageScale', 1, 3)}${number('imageMaxHeight', 1000, 30000)}<span data-jpeg>${number('jpegQuality', 1, 100)}</span></div><p class="export-hint">${strings.imageHint}</p></section>
         <p data-print class="export-hint">${strings.printHint}</p>
@@ -38,6 +40,10 @@ export function createExportDialog(post: (message: WebviewMessage) => void, onCl
       if (input instanceof HTMLInputElement && input.type === 'checkbox') input.checked = value === true
       else input.value = String(value)
     }
+    const title = element<HTMLInputElement>('[name="webTitle"]')
+    title.value = options.webTitle ?? automaticTitle
+    title.placeholder = automaticTitle
+    element('[data-reset-title]').addEventListener('click', () => { title.value = automaticTitle })
     element<HTMLFormElement>('form').addEventListener('submit', event => { event.preventDefault(); submit(false) })
     element('[data-preview]').addEventListener('click', () => submit(true))
     element('[data-default]').addEventListener('click', () => { options = { ...exportDefaults, format: element<HTMLSelectElement>('[name="format"]').value as ExportOptions['format'] }; render() })
@@ -48,6 +54,7 @@ export function createExportDialog(post: (message: WebviewMessage) => void, onCl
   }
   function updateFields(): void {
     const format = element<HTMLSelectElement>('[name="format"]').value
+    element('[data-html]').hidden = format !== 'html'
     element('[data-paper]').hidden = !['pdf', 'print'].includes(format)
     element('[data-image]').hidden = !['png', 'jpg'].includes(format)
     element('[data-jpeg]').hidden = format !== 'jpg'
@@ -63,6 +70,8 @@ export function createExportDialog(post: (message: WebviewMessage) => void, onCl
       const input = element<HTMLInputElement | HTMLSelectElement>(`[name="${key}"]`)
       data[key] = typeof value === 'boolean' ? (input as HTMLInputElement).checked : typeof value === 'number' ? Number(input.value) : input.value
     }
+    const title = element<HTMLInputElement>('[name="webTitle"]').value.trim()
+    if (data.format === 'html' && title && title !== automaticTitle) data.webTitle = title
     if (!isExportOptions(data)) { result(strings.invalid, true); return }
     options = data
     setBusy(true)
@@ -86,7 +95,8 @@ export function createExportDialog(post: (message: WebviewMessage) => void, onCl
   dialog.addEventListener('close', () => { previousFocus?.focus(); onClose() })
   return {
     get isOpen() { return dialog.open },
-    open(next: ExportOptions, language: string) {
+    open(next: ExportOptions, language: string, suggestedTitle = '') {
+      automaticTitle = suggestedTitle
       if (busy) return
       displayLanguage = language
       strings = exportStrings(language)

@@ -1594,21 +1594,55 @@ SafDocumentSource.takePersistablePermission(this, uri)
             exportWeb.loadExportDocument(html)
             val cssHeight = exportWeb.evaluateExportScript("Math.ceil(document.documentElement.scrollHeight)").toInt()
             val heightPx = (cssHeight.toLong() * scale).coerceAtLeast(1)
-            require(widthPx.toLong() * heightPx <= 32_000_000) { "图片过大，请降低缩放倍数" }
+            require(heightPx <= Int.MAX_VALUE)
             exportWeb.layout(0, 0, widthPx, heightPx.toInt())
-            val bitmap = android.graphics.Bitmap.createBitmap(widthPx, heightPx.toInt(), android.graphics.Bitmap.Config.ARGB_8888)
+            val pages = org.json.JSONArray(exportWeb.evaluateExportScript(
+                "window.__markleafImagePages($heightPx, $scale, 12000)"
+            ))
+            val jpeg = options.imageFormat == "jpeg"
+            val prefix = "${name}_${System.currentTimeMillis()}"
+            val files = mutableListOf<java.io.File>()
+            var offset = 0
             try {
-                exportWeb.draw(android.graphics.Canvas(bitmap))
-                val file = java.io.File(getExternalFilesDir(null), "${name}_${System.currentTimeMillis()}." +
-                    if (options.imageFormat == "jpeg") "jpg" else "png")
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    file.outputStream().use { out ->
-                        bitmap.compress(if (options.imageFormat == "jpeg") android.graphics.Bitmap.CompressFormat.JPEG
-                            else android.graphics.Bitmap.CompressFormat.PNG, options.imageJpegQuality, out)
-                    }
+                for (index in 0 until pages.length()) {
+                    val page = pages.getJSONArray(index)
+                    val size = page.getInt(1)
+                    val top = page.getInt(2)
+                    val bottom = page.getInt(3)
+                    require(page.getInt(0) == offset && size > 0 && top >= 0 && bottom >= 0 &&
+                        size.toLong() + top + bottom <= 12000 && offset.toLong() + size <= heightPx)
+                    val height = top + size + bottom
+                    require(widthPx.toLong() * height <= 32_000_000) { "图片过大，请降低缩放倍数" }
+                    val bitmap = android.graphics.Bitmap.createBitmap(widthPx, height, android.graphics.Bitmap.Config.ARGB_8888)
+                    try {
+                        val canvas = android.graphics.Canvas(bitmap)
+                        canvas.save()
+                        canvas.clipRect(0, top, widthPx, top + size)
+                        canvas.translate(0f, (top - offset).toFloat())
+                        exportWeb.draw(canvas)
+                        canvas.restore()
+                        val paint = android.graphics.Paint().apply { color = bitmap.getPixel(0, top) }
+                        canvas.drawRect(0f, 0f, widthPx.toFloat(), top.toFloat(), paint)
+                        canvas.drawRect(0f, (top + size).toFloat(), widthPx.toFloat(), height.toFloat(), paint)
+                        val suffix = if (pages.length() > 1) "-" + (index + 1).toString().padStart(2, '0') else ""
+                        val file = java.io.File(getExternalFilesDir(null), prefix + suffix + if (jpeg) ".jpg" else ".png")
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            check(file.createNewFile())
+                            files.add(file)
+                            file.outputStream().use { out ->
+                                check(bitmap.compress(if (jpeg) android.graphics.Bitmap.CompressFormat.JPEG
+                                    else android.graphics.Bitmap.CompressFormat.PNG, options.imageJpegQuality, out))
+                            }
+                        }
+                    } finally { bitmap.recycle() }
+                    offset += size
                 }
-                showToast(L10n.f("图片已导出：%s", file.name))
-            } finally { bitmap.recycle() }
+                check(offset.toLong() == heightPx)
+            } catch (error: Exception) {
+                files.forEach { it.delete() }
+                throw error
+            }
+            showToast(L10n.f("图片已导出：%s", if (files.size == 1) files.first().name else "${files.first().name} … ${files.last().name}"))
         } catch (e: Exception) { showToast("导出失败：${e.message}") }
         finally { exportWeb.destroy() }
     }

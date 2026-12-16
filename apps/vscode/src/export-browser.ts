@@ -20,14 +20,6 @@ export async function browserExecutable(configured = ''): Promise<string | undef
   return undefined
 }
 
-export function imageSlices(height: number, scale: number, maxHeight: number): Array<{ y: number; height: number }> {
-  const step = Math.floor(maxHeight / scale)
-  if (step < 1 || !Number.isFinite(height) || height < 1) throw new Error('Invalid image dimensions')
-  const slices: Array<{ y: number; height: number }> = []
-  for (let y = 0; y < Math.ceil(height); y += step) slices.push({ y, height: Math.min(step, Math.ceil(height) - y) })
-  return slices
-}
-
 const escapeText = (value: string): string => value.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)
 function pdfOptions(o: ExportOptions) {
   return {
@@ -140,19 +132,22 @@ export async function exportWithBrowser(job: BrowserExport): Promise<void> {
       await write(await page.pdf(pdfOptions(o)), 0, 'pdf')
     } else if (image) {
       const height = await page.evaluate("Math.ceil(document.querySelector('#export-root').getBoundingClientRect().height)") as number
-      const slices = imageSlices(height, o.imageScale, o.imageMaxHeight)
+      const limit = Math.floor(o.imageMaxHeight / o.imageScale)
+      const slices = await page.evaluate(`window.__markleafImagePages(${height}, 1, ${limit})`) as [number, number, number, number][]
       if (!job.preview) await job.prepareFiles(slices.length)
       signal.throwIfAborted()
       await page.addStyleTag({ content: 'html, body { overflow: hidden !important; } #export-root { transform-origin: top left; }' })
-      for (const [index, slice] of slices.entries()) {
+      for (const [index, [y, size, top, bottom]] of slices.entries()) {
         signal.throwIfAborted()
         // Move the entire export root, then capture the viewport origin. This
         // also works for the final short slice without scroll clamping/repeats.
-        await page.evaluate(`document.querySelector('#export-root').style.transform = 'translateY(-${slice.y}px)'`)
+        await page.evaluate(`Object.assign(document.querySelector('#export-root').style, {
+          transform: 'translateY(${top - y}px)', clipPath: 'inset(${y}px 0 ${height - y - size}px 0)'
+        })`)
         await page.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
         job.report(`${s.rendering} ${index + 1}/${slices.length}`)
         const bytes = await page.screenshot({ type: o.format === 'jpg' ? 'jpeg' : 'png', ...(o.format === 'jpg' ? { quality: o.jpegQuality } : {}),
-          clip: { x: 0, y: 0, width, height: slice.height }, captureBeyondViewport: false })
+          clip: { x: 0, y: 0, width, height: size + top + bottom }, captureBeyondViewport: false })
         await write(bytes, index, o.format)
       }
     }

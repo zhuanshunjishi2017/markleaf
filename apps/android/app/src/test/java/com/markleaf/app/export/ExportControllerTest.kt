@@ -11,6 +11,16 @@ import kotlinx.serialization.json.jsonPrimitive
 class ExportControllerTest {
 
     @Test
+    fun htmlTitleIsSeparateFromFilenameAndPdf() {
+        val options = ExportOptions(format = ExportFormat.HTML, webTitle = "Custom")
+        val html = Json.parseToJsonElement(ExportController.htmlRequest("notes.v2.md", options)).jsonObject
+        assertEquals("notes.v2", html["title"]!!.jsonPrimitive.content)
+        assertEquals("Custom", html["webTitle"]!!.jsonPrimitive.content)
+        val pdf = ExportController.htmlRequest("notes.v2.md", options.copy(format = ExportFormat.PDF))
+        assertTrue("webTitle" !in Json.parseToJsonElement(pdf).jsonObject)
+    }
+
+    @Test
     fun `preview and export requests retain selected style pagination and escaped title`() {
         val request = Json.parseToJsonElement(ExportController.htmlRequest(
             "A \"quoted\" title\nnext line",

@@ -2,6 +2,15 @@ import Foundation
 import PDFKit
 
 enum PDFOutlineBuilder {
+    static func pageTitle(in html: String) -> String? {
+        guard let start = html.range(of: "<title>")?.upperBound,
+              let end = html[start...].range(of: "</title>")?.lowerBound else { return nil }
+        return html[start..<end].replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&amp;", with: "&")
+    }
+
     static func headings(in html: String) -> [String] {
         let pattern = #"<h([1-6])(?:\s[^>]*)?>(.*?)</h\1>"#
         guard let regex = try? NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators]) else { return [] }
@@ -26,8 +35,8 @@ enum PDFOutlineBuilder {
 
     static func addOutline(to data: Data, html: String) -> Data? {
         let titles = headings(in: html)
-        guard !titles.isEmpty,
-              let document = PDFDocument(data: data),
+        let pageTitle = pageTitle(in: html)
+        guard let document = PDFDocument(data: data),
               document.pageCount > 0 else { return nil }
 
         // A page with no extractable text still occupies its original PDF page index.
@@ -77,9 +86,13 @@ enum PDFOutlineBuilder {
             searchPage = page
             cursor = found.upperBound
         }
-        guard addedHeadings > 0 else { return nil }
-        writableDocument.outlineRoot = root
-        return writableDocument.dataRepresentation()
+        guard addedHeadings > 0 || pageTitle != nil else { return nil }
+        let output = addedHeadings > 0 ? writableDocument : document
+        if addedHeadings > 0 { output.outlineRoot = root }
+        var attributes = document.documentAttributes ?? [:]
+        if let pageTitle { attributes[PDFDocumentAttribute.titleAttribute] = pageTitle }
+        output.documentAttributes = attributes
+        return output.dataRepresentation()
     }
 
     private static func normalize(_ value: String) -> String {

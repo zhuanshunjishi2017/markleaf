@@ -41,6 +41,9 @@ func makePDF(pages: [String?]) -> Data {
 }
 
 let source = makePDF(pages: ["First", nil, "Third\nRepeat", "Repeat"])
+let titled = PDFOutlineBuilder.addOutline(to: source, html: "<title>中文 &amp; &lt;notes&gt;</title>")
+let metadata = titled.flatMap { PDFDocument(data: $0) }?.documentAttributes
+expect(metadata?[PDFDocumentAttribute.titleAttribute] as? String == "中文 & <notes>", "PDF title should survive without bookmarks")
 let partialHTML = """
 <h1>Missing first</h1><h1>First</h1><h2>Missing middle</h2>
 <h2>Third</h2><h2>Repeat</h2><h2>Missing after repeat</h2>

@@ -32,7 +32,7 @@ export class DocumentExports implements vscode.Disposable {
     return isExportOptions(saved) ? { ...saved } : { ...exportDefaults }
   }
   open(format?: ExportFormat): void {
-    this.post({ type: 'exportOptions', options: { ...this.options(), ...(format ? { format } : {}) } })
+    this.post({ type: 'exportOptions', filename: basename(this.document.uri.path, extname(this.document.uri.path)), options: { ...this.options(), ...(format ? { format } : {}) } })
   }
   last(): Promise<void> { return this.start(this.options(), false) }
   cancel(): void { this.controller?.abort() }
@@ -151,7 +151,11 @@ export class DocumentExports implements vscode.Disposable {
           }
           signal.throwIfAborted()
           message = preview ? s.preview : options.format === 'print' ? s.printClosed : `${s.completed}:\n${written.map(path => path.fsPath || path.path).join('\n')}`
-          if (!preview && options.format !== 'print') await this.state.update('markleaf.exportOptions', options)
+          if (!preview && options.format !== 'print') {
+            const saved = { ...options }
+            delete saved.webTitle
+            await this.state.update('markleaf.exportOptions', saved)
+          }
         } finally { cancellation.dispose() }
       })
     } catch (error) {

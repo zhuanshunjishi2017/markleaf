@@ -2067,6 +2067,7 @@ async function handleMessage(value: unknown): Promise<void> {
               visualCjkAutoSpacing?: unknown
               colorSchemeCss?: unknown
               title?: unknown
+              webTitle?: unknown
               keepTablesTogether?: unknown
               keepHeadingsWithNextBlock?: unknown
             }
@@ -2086,6 +2087,11 @@ async function handleMessage(value: unknown): Promise<void> {
             const keepTablesTogether = options.keepTablesTogether === true
             const keepHeadingsWithNextBlock = options.keepHeadingsWithNextBlock === true
             const { escapeHtml: escapeExportHtml, generateExportHtml } = await import('@markleaf/editor-core/export')
+            let titleSourceHtml: string | undefined
+            if (sourceMode && format !== 'image') {
+              const snapshot = createEditor(document.createElement('div'), sourceEditor?.getText() ?? '', true, { externalHistory: true })
+              try { titleSourceHtml = snapshot.getHTML() } finally { snapshot.destroy() }
+            }
             const rawBodyHtml = sourceMode
               ? `<pre><code>${escapeExportHtml(sourceEditor?.getText() ?? '')}</code></pre>`
               : editor.getHTML()
@@ -2104,7 +2110,8 @@ async function handleMessage(value: unknown): Promise<void> {
               visualCjkAutoSpacing,
               colorSchemeCss,
               baseCss,
-              title,
+              title, titleSourceHtml,
+              webTitle: typeof options.webTitle === 'string' ? options.webTitle : '',
               // 宿主专属截图规则：WKWebView 需要滚动范围，WebView2 需要裁剪容器。
               imageCaptureMode: hostCapabilities.imageCaptureMode,
               keepTablesTogether,

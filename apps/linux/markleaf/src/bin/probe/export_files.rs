@@ -153,7 +153,8 @@ fn verify_images(
           :root { --ml-max-width: 320px; }
           body { margin: 0; width: calc(var(--ml-max-width) + 112px); }
           div { height: 12500px; background: linear-gradient(red, blue); }
-          </style></head><body><div></div></body></html>"#
+          </style><script>window.__markleafImagePages = h => [[0,11968,0,32],[11968,h-11968,32,0]]</script>
+          </head><body><div></div></body></html>"#
             .into(),
         &options,
         path.clone(),
@@ -162,26 +163,15 @@ fn verify_images(
                 Ok(output) => output,
                 Err(error) => return session.fail(error),
             };
-            expect!(session, output.path == path, "长图应保存到用户选定的路径");
-            let duplicate = scratch.path().join(format!("长图.v2-01.{}", format.id()));
-            expect!(session, !duplicate.exists(), "长图应该只生成一个文件");
-            let pixbuf = gtk::gdk_pixbuf::Pixbuf::from_file(path).expect("读取整图");
-            expect!(
-                session,
-                pixbuf.height() as u32 == output.height && output.height >= 12500,
-                "长图应覆盖全文高度,实际 {}",
-                output.height
-            );
-            expect!(
-                session,
-                output.width == 432 && pixbuf.width() == 432,
-                "长图应包括两侧留白,实际宽度 {}",
-                output.width
-            );
-            let pixels = pixbuf.read_pixel_bytes();
-            let rowstride = pixbuf.rowstride() as usize;
-            let top = &pixels[rowstride * 5..][..3];
-            let bottom = &pixels[rowstride * (pixbuf.height() as usize - 6)..][..3];
+            expect!(session, output.len() == 2 && !path.exists(), "应输出两张分片");
+            let first = gtk::gdk_pixbuf::Pixbuf::from_file(&output[0]).expect("读取首张");
+            let last = gtk::gdk_pixbuf::Pixbuf::from_file(&output[1]).expect("读取末张");
+            expect!(session, first.height() == 12000 && last.height() == 564, "分片应包含安全间距");
+            expect!(session, first.width() == 432 && last.width() == 432, "应包括两侧留白");
+            let first_pixels = first.read_pixel_bytes();
+            let last_pixels = last.read_pixel_bytes();
+            let top = &first_pixels[first.rowstride() as usize * 5..][..3];
+            let bottom = &last_pixels[(last.rowstride() * (last.height() - 6)) as usize..][..3];
             expect!(
                 session,
                 top[0] > 220 && top[2] < 35,
@@ -195,8 +185,8 @@ fn verify_images(
             println!(
                 "[probe] {} {} × {}",
                 format.id(),
-                output.width,
-                output.height
+                first.width(),
+                first.height() + last.height()
             );
             if format == ImageFormat::Png {
                 verify_images(

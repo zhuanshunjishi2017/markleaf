@@ -13,7 +13,7 @@ export const exportDefaults = {
   keepTablesTogether: true, keepHeadingsWithNext: true,
   imageScale: 2, imageMaxHeight: 16000, jpegQuality: 90,
 }
-export type ExportOptions = typeof exportDefaults
+export type ExportOptions = typeof exportDefaults & { webTitle?: string }
 export type ExportFormat = ExportOptions['format']
 export type ExportHtmlResult = { html: string; images: string[] }
 
@@ -24,6 +24,7 @@ export function isExportOptions(value: unknown): value is ExportOptions {
   const number = (key: string, min: number, max: number, integer = false): boolean =>
     typeof o[key] === 'number' && Number.isFinite(o[key]) && o[key] >= min && o[key] <= max && (!integer || Number.isInteger(o[key]))
   return exportFormats.includes(o.format as ExportFormat)
+    && (o.webTitle === undefined || typeof o.webTitle === 'string')
     && typographyStyles.includes(o.typography as ExportOptions['typography'])
     && o.colorTheme !== 'vscode' && colorThemes.includes(o.colorTheme as ExportOptions['colorTheme'])
     && paperSizes.includes(o.paperSize as ExportOptions['paperSize'])

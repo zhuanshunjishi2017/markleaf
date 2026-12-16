@@ -241,6 +241,7 @@ fn handle_printed(job: &Rc<RefCell<Job>>) {
         return;
     };
     let margins = state.margins;
+    let title = state.view.title().unwrap_or_default().to_string();
     let headings = std::mem::take(&mut state.headings);
     state.postprocessing = true;
     drop(state);
@@ -248,7 +249,7 @@ fn handle_printed(job: &Rc<RefCell<Job>>) {
     glib::spawn_future_local(async move {
         let target = out.clone();
         let result = gio::spawn_blocking(move || {
-            complete_export(&raw_path, &target, decoration, margins, headings).map_err(|error| error.to_string())
+            complete_export(&raw_path, &target, decoration, margins, headings, &title).map_err(|error| error.to_string())
         })
         .await;
         let outcome = match result {
@@ -266,11 +267,19 @@ fn complete_export(
     decoration: PdfDecoration,
     margins: ExportMargins,
     headings: Vec<outline::Heading>,
+    title: &str,
 ) -> PostprocessResult<usize> {
     let mut pdf = lopdf::Document::load(raw)?;
     let pages: Vec<_> = pdf.get_pages().into_values().collect();
     if pages.is_empty() {
         return Err("PDF has no pages".into());
+    }
+    if !title.is_empty() {
+        let mut info = pdf.trailer.get(b"Info").ok().and_then(|obj| pdf.dereference(obj).ok())
+            .and_then(|(_, obj)| obj.as_dict().ok()).cloned().unwrap_or_default();
+        info.set("Title", lopdf::text_string(title));
+        let id = pdf.add_object(info);
+        pdf.trailer.set("Info", id);
     }
     outline::add_outline(&mut pdf, &pages, headings)?;
     decoration.stamp(&mut pdf, &pages, margins)?;
