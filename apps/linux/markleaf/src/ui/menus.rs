@@ -309,9 +309,9 @@ pub fn main_menu_model_with_state(
     command_item(&sidebar_settings, lang, "在右侧显示大纲", "toggleDetachedOutline", accel);
     submenu(&view, lang, "侧栏设置", "sidebarSettingsParent", &sidebar_settings);
     command_item(&view, lang, "显示状态栏", "toggleStatusBar", accel);
-    // 「显示菜单栏」是 Linux 自己的一项(两端的视图菜单里都没有):主菜单可以显示成菜单栏
+    // 「展开菜单栏」是 Linux 自己的一项(两端的视图菜单里都没有):主菜单可以显示成菜单栏
     // (标题栏中间一排顶层菜单),取代右端的汉堡按钮。照 GNOME 应用的惯例写成开关。
-    command_item(&view, lang, "显示菜单栏", "toggleMenuBar", accel);
+    command_item(&view, lang, "展开菜单栏", "toggleMenuBar", accel);
     // 「标签页管理」:逐标签的列表在标签栏的「所有标签」按钮里(与 macOS 的溢出按钮同一个
     // 位置),主菜单里不重复。
     let tab_management = gio::Menu::new();
@@ -894,7 +894,7 @@ mod tests {
                 ("视图 › 侧栏设置 › 文档列表", "win.menu-listView"),
                 ("视图 › 侧栏设置 › 在右侧显示大纲", "win.menu-toggleDetachedOutline"),
                 ("视图 › 显示状态栏", "win.menu-toggleStatusBar"),
-                ("视图 › 显示菜单栏", "win.menu-toggleMenuBar"),
+                ("视图 › 展开菜单栏", "win.menu-toggleMenuBar"),
                 ("视图 › 标签页管理 › 上一个标签", "win.menu-tabPrevious"),
                 ("视图 › 标签页管理 › 下一个标签", "win.menu-tabNext"),
                 ("视图 › 标签页管理 › 关闭当前标签页", "win.menu-closeCurrentTab"),

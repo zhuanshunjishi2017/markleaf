@@ -1,7 +1,7 @@
-// 场景 menu_bar:主菜单的两种形态——汉堡按钮与菜单栏(视图 › 显示菜单栏)。
+// 场景 menu_bar:主菜单的两种形态——汉堡按钮与菜单栏(视图 › 展开菜单栏)。
 // 顶层菜单用合成指针去点,所以与拖放一样只在 Xvfb 的 X11 后端上可用。
-//   默认是汉堡按钮;「显示菜单栏」不打勾。汉堡菜单打开后不选条目直接收起,焦点与选区都回来;
-//   勾上之后菜单栏占着标题栏中间(顶层菜单依次是 文件 / 编辑 / 插入 / 格式 / 视图 / 帮助),
+//   默认是汉堡按钮;「展开菜单栏」不打勾。汉堡菜单打开后不选条目直接收起,焦点与选区都回来;
+//   勾上之后菜单栏位于标题栏右端(顶层菜单依次是 文件 / 编辑 / 插入 / 格式 / 视图 / 帮助),
 //     汉堡按钮收起,设置立刻存盘;
 //   菜单栏的顶层菜单点得开,里面的条目作用在活动标签上(选中文字 › 格式 › 加粗),条目旁有
 //     快捷键提示;菜单收起后键盘焦点回到编辑器、选区还在;
@@ -12,7 +12,7 @@
 //     指针移过去则直接换到新的那个;在菜单栏自己的「视图」里取消勾选,回到汉堡按钮;
 //   设置是窗口共用的:新窗口按设置显示成菜单栏,在哪个窗口里换形态都对所有窗口生效。
 //
-// 「菜单栏在不在」只认控件树:它是标题栏的标题控件时才算显示着,不看产品代码记的状态。
+// 「菜单栏在不在」只认控件树:它与汉堡按钮同在标题栏右端时才算显示着,不看产品代码记的状态。
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -85,7 +85,7 @@ fn active_webview(session: &Rc<Session>, context: &Context) -> Option<Rc<webkit:
     found
 }
 
-/// 窗口里挂着的菜单栏:它不当标题栏的标题控件时就不在控件树里,找不到。
+/// 窗口里挂着的菜单栏:收起时会移出控件树,找不到。
 fn bar(window: &AppWindow) -> Option<gtk::PopoverMenuBar> {
     find_of_type(window.gtk_window(), gtk::PopoverMenuBar::static_type()).and_then(|widget| widget.downcast::<gtk::PopoverMenuBar>().ok())
 }
@@ -98,13 +98,15 @@ fn hamburger(window: &AppWindow) -> Option<gtk::MenuButton> {
         .find(|button| button.icon_name().as_deref() == Some("open-menu-symbolic"))
 }
 
-/// 菜单栏此刻是不是显示着:它在窗口的控件树里,而且正是标题栏的标题控件。
+/// 菜单栏此刻是不是显示着:它在窗口的控件树里,与汉堡按钮同在标题栏末端。
 fn menu_bar_shown(window: &AppWindow) -> bool {
     let Some(bar) = bar(window) else { return false };
     find_of_type(window.gtk_window(), gtk::HeaderBar::static_type())
         .and_then(|widget| widget.downcast::<gtk::HeaderBar>().ok())
-        .and_then(|header| header.title_widget())
-        .is_some_and(|title| title == bar.upcast_ref::<gtk::Widget>().clone())
+        .is_some_and(|header| {
+            bar.is_visible() && bar.is_ancestor(&header) && header.title_widget().is_none()
+                && hamburger(window).is_some_and(|button| button.parent() == bar.parent())
+        })
 }
 
 /// 菜单栏的顶层菜单与它们的标题(快捷键的下划线前缀去掉),自左向右。
@@ -249,7 +251,7 @@ fn expect_switched(session: &Rc<Session>, context: &Context, shown: bool) {
 
 /// 菜单栏形态该有的样子。
 fn expect_menu_bar_form(session: &Rc<Session>, context: &Context) {
-    expect!(session, menu_bar_shown(&context.window), "菜单栏应是标题栏的标题控件");
+    expect!(session, menu_bar_shown(&context.window), "菜单栏应在标题栏右端，保留窗口标题");
     expect!(session, hamburger(&context.window).is_some_and(|button| !button.is_visible()), "菜单栏形态下汉堡按钮应收起");
     let Some(bar) = bar(&context.window) else { return };
     expect_eq!(session, top_titles(&bar), TOP_MENUS.to_vec(), "菜单栏的顶层菜单");
@@ -333,15 +335,15 @@ fn default_form(session: &Rc<Session>, context: Rc<Context>) {
 fn hamburger_closed(session: &Rc<Session>, context: Rc<Context>) {
     println!("[probe] 菜单栏:默认是汉堡按钮;打开后不选条目直接收起");
     open_hamburger_view(session, context.clone(), |session, context| {
-        let look = menu_look(&context.window, "显示菜单栏");
-        expect_eq!(session, look.map(|look| (look.sensitive, look.checked)), Some((true, false)), "汉堡菜单的「视图」里「显示菜单栏」应可点、不打勾");
+        let look = menu_look(&context.window, "展开菜单栏");
+        expect_eq!(session, look.map(|look| (look.sensitive, look.checked)), Some((true, false)), "汉堡菜单的「视图」里「展开菜单栏」应可点、不打勾");
         close_main_menu(session, context.window.clone(), move |session| {
             read_selection(session, context, |session, context, state| {
                 expect!(session, selection_is_back(&state, "甲段正文"), "汉堡菜单直接收起之后键盘焦点应回到编辑器、选区还在:{}", state);
                 println!("[probe] 汉堡菜单直接收起之后焦点与选区都回来了");
-                // 2. 勾上「显示菜单栏」。
+                // 2. 勾上「展开菜单栏」。
                 open_hamburger_view(session, context, |session, context| {
-                    expect!(session, click_menu_item(context.window.gtk_window(), "显示菜单栏"), "「视图」里点不到「显示菜单栏」");
+                    expect!(session, click_menu_item(context.window.gtk_window(), "展开菜单栏"), "「视图」里点不到「展开菜单栏」");
                     step(session, 600, |session| menu_bar_on(session, context));
                 });
             });
@@ -405,7 +407,7 @@ fn menu_bar_on(session: &Rc<Session>, context: Rc<Context>) {
     expect!(session, hidden, "桌面接管菜单时窗口内菜单应收起");
     expect_menu_bar_form(session, &context);
     println!("[probe] 桌面接管和恢复菜单栏通过");
-    println!("[probe] 菜单栏:勾上之后占着标题栏中间,汉堡按钮收起,设置已存盘");
+    println!("[probe] 菜单栏:勾上之后位于标题栏右端,汉堡按钮收起,设置已存盘");
     // 3. 指针扫过菜单栏(没点):GTK 把焦点交给了指针下的顶层菜单;离开之后焦点与选区都回来。
     let Some(webview) = active_webview(session, &context) else { return };
     select(session, webview, "甲段正文", 0, 4, move |session| {
@@ -513,9 +515,9 @@ fn hovered_neighbour(session: &Rc<Session>, context: Rc<Context>) {
         let Some(bar) = bar(&context.window) else { return };
         expect_eq!(session, open_titles(&bar), ["视图"].to_vec(), "开着「文件 › 最近项目」时把指针移到「视图」上,应只开着「视图」");
         expect!(session, !menu_item_is_shown(context.window.gtk_window(), "最近项目"), "上一个顶层菜单(文件)应收起");
-        let look = menu_look(&context.window, "显示菜单栏");
-        expect_eq!(session, look.map(|look| (look.sensitive, look.checked)), Some((true, true)), "菜单栏的「视图」里「显示菜单栏」应可点、打勾");
-        expect!(session, click_menu_item(context.window.gtk_window(), "显示菜单栏"), "菜单栏的「视图」里点不到「显示菜单栏」");
+        let look = menu_look(&context.window, "展开菜单栏");
+        expect_eq!(session, look.map(|look| (look.sensitive, look.checked)), Some((true, true)), "菜单栏的「视图」里「展开菜单栏」应可点、打勾");
+        expect!(session, click_menu_item(context.window.gtk_window(), "展开菜单栏"), "菜单栏的「视图」里点不到「展开菜单栏」");
         step(session, 700, |session| menu_bar_off(session, context));
     });
 }
@@ -534,7 +536,7 @@ fn menu_bar_off(session: &Rc<Session>, context: Rc<Context>) {
 fn new_window_follows_setting(session: &Rc<Session>, context: Rc<Context>) {
     // 6. 设置是窗口共用的:新窗口按设置显示,在哪个窗口里换形态都对所有窗口生效。
     open_hamburger_view(session, context.clone(), |session, context| {
-        expect!(session, click_menu_item(context.window.gtk_window(), "显示菜单栏"), "「视图」里点不到「显示菜单栏」");
+        expect!(session, click_menu_item(context.window.gtk_window(), "展开菜单栏"), "「视图」里点不到「展开菜单栏」");
         step(session, 600, |session| second_window(session, context));
     });
 }
@@ -545,7 +547,7 @@ fn second_window(session: &Rc<Session>, context: Rc<Context>) {
     second.present();
     context.windows.borrow_mut().push(second.clone());
     step(session, 800, move |session| {
-        expect!(session, menu_bar_shown(&second), "设置是显示菜单栏时,新窗口也应显示成菜单栏");
+        expect!(session, menu_bar_shown(&second), "设置是展开菜单栏时,新窗口也应显示成菜单栏");
         expect!(session, hamburger(&second).is_some_and(|button| !button.is_visible()), "新窗口里汉堡按钮应收起");
         let Some(second_bar) = bar(&second) else {
             session.fail("新窗口里没有菜单栏");
@@ -563,7 +565,7 @@ fn finish_second_window(session: &Rc<Session>, context: Rc<Context>, second: Rc<
     };
     click(session, context, item, 600, move |session, context| {
         expect_eq!(session, open_top_menus(&second_bar), 1, "新窗口里点开「视图」");
-        expect!(session, click_menu_item(second.gtk_window(), "显示菜单栏"), "新窗口的「视图」里点不到「显示菜单栏」");
+        expect!(session, click_menu_item(second.gtk_window(), "展开菜单栏"), "新窗口的「视图」里点不到「展开菜单栏」");
         step(session, 700, move |session| {
             expect!(session, bar(&second).is_none() && bar(&context.window).is_none(), "在新窗口里取消勾选,两个窗口都应回到汉堡按钮");
             expect!(

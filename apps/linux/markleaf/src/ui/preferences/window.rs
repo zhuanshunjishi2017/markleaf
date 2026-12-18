@@ -341,7 +341,7 @@ fn appearance_page(lang: &str, owner: &Rc<AppWindow>, settings: &AppSettings) ->
         commit(&owner_for_scrollbars);
     }));
     let owner_for_menu = owner.clone();
-    window.add(&tr_switch(lang, "显示菜单栏", settings.menu_bar_visible, move |on| {
+    window.add(&tr_switch(lang, "展开菜单栏", settings.menu_bar_visible, move |on| {
         owner_for_menu.settings().borrow_mut().menu_bar_visible = on;
         commit(&owner_for_menu);
     }));

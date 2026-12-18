@@ -11,7 +11,7 @@ use super::menu_policy::{self, MenuState};
 pub struct HostToggles {
     pub sidebar_visible: bool,
     pub status_bar_visible: bool,
-    /// 主菜单显示成菜单栏(「显示菜单栏」的勾选);关着时是汉堡按钮。
+    /// 主菜单显示成菜单栏(「展开菜单栏」的勾选);关着时是汉堡按钮。
     pub menu_bar_visible: bool,
     /// 最简模式(「最简模式」命令)。
     pub minimal_mode: bool,

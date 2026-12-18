@@ -5628,8 +5628,7 @@ impl AppWindow {
         });
     }
 
-    /// 主菜单的形态(视图菜单里「显示菜单栏」的勾选,设置键 menuBarVisible):菜单栏占着标题栏的
-    /// 中间,汉堡按钮收起;关掉时回到汉堡按钮,标题栏显示窗口标题。
+    /// 主菜单的形态(视图菜单里「展开菜单栏」的勾选,设置键 menuBarVisible):菜单栏和汉堡按钮共用标题栏右端。
     fn apply_menu_bar_form(self: &Rc<Self>) {
         self.queue_application_menu(true);
         let external = self.window.settings().is_gtk_shell_shows_menubar()
@@ -5642,9 +5641,11 @@ impl AppWindow {
                 self.install_menu_bar();
                 self.menu_bar_loaded.set(true);
             }
-            self.header.set_title_widget(Some(&self.menu_bar));
-        } else {
-            self.header.set_title_widget(None::<&gtk::Widget>);
+            if self.menu_bar.parent().is_none() {
+                self.header.pack_end(&self.menu_bar);
+            }
+        } else if self.menu_bar.parent().is_some() {
+            self.header.remove(&self.menu_bar);
         }
     }
 
@@ -7535,12 +7536,12 @@ impl AppWindow {
         self.set_status(&self.tr_text(if visible { "已显示状态栏" } else { "已隐藏状态栏" }));
     }
 
-    /// 「显示菜单栏」:主菜单在汉堡按钮与菜单栏两种形态之间切换(见 apply_menu_bar_form)。
+    /// 「展开菜单栏」:主菜单在汉堡按钮与菜单栏两种形态之间切换(见 apply_menu_bar_form)。
     /// 状态栏开关只管当前窗口;这一个跨启动记住(立刻存盘),开着好几个窗口时每个窗口都跟着换。
     fn toggle_menu_bar(self: &Rc<Self>) {
         let shown = !self.settings.borrow().menu_bar_visible;
         self.settings.borrow_mut().menu_bar_visible = shown;
-        // 设置是所有窗口共用的那一份:每个窗口都跟着换形态,「显示菜单栏」的勾选才对得上。
+        // 设置是所有窗口共用的那一份:每个窗口都跟着换形态,「展开菜单栏」的勾选才对得上。
         for window in self.windows.borrow().iter() {
             window.apply_menu_bar_form();
             window.refresh_menu_actions();
