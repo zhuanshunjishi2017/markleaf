@@ -3845,6 +3845,9 @@ impl AppWindow {
         // 剪贴板里有能粘贴的东西(文件、图片、文本或 HTML)才算有内容。
         let clipboard_has_content = clipboard_kinds(&self.window.clipboard()).has_content();
         let mut entries = context_menu::build(&state.command_state.borrow(), &self.lang(), clipboard_has_content, read_only);
+        let common = context_menu::prepend_formats(
+            &mut entries, &state.command_state.borrow(), &self.lang(), read_only, self.settings.borrow().inline_common_actions,
+        );
 
         let shortcuts = crate::app::shortcuts(&self.settings.borrow());
         context_menu::set_shortcuts(&mut entries, &|command| shortcuts.accel_for(command));
@@ -3884,7 +3887,7 @@ impl AppWindow {
                 serde_json::json!({ "command": "endContextMenu", "menuSessionId": session_id }),
             ));
         });
-        let open = context_menu::present(state.webview.widget(), &entries, &rect, on_command, on_closed);
+        let open = context_menu::present(state.webview.widget(), &entries, common, &rect, on_command, on_closed);
         *self.active_context_menu.borrow_mut() = Some(open);
     }
 

@@ -82,7 +82,7 @@ impl Harness {
                 events.borrow_mut().push(Event::Closed(id));
             })
         };
-        let menu = present(self.entry.as_ref(), &entries(), &gdk::Rectangle::new(10, 10, 1, 1), on_command, on_closed);
+        let menu = present(self.entry.as_ref(), &entries(), Default::default(), &gdk::Rectangle::new(10, 10, 1, 1), on_command, on_closed);
         self.known.borrow_mut().push((id, menu.clone()));
         menu
     }

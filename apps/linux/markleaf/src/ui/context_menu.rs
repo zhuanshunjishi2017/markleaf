@@ -291,6 +291,40 @@ impl OpenMenu {
     }
 }
 
+#[derive(Default)]
+pub struct CommonActions {
+    inline: bool,
+    checked: Vec<&'static str>,
+}
+
+const FORMATS: &[(&str, &str, &str)] = &[
+    ("加粗", "toggleBold", "format-text-bold-symbolic"),
+    ("斜体", "toggleItalic", "format-text-italic-symbolic"),
+    ("下划线", "toggleUnderline", "format-text-underline-symbolic"),
+    ("删除线", "toggleStrike", "format-text-strikethrough-symbolic"),
+    ("高亮", "toggleHighlight", "color-select-symbolic"),
+    ("格式刷", "formatPainter", "format-text-rich-symbolic"),
+    ("清除格式", "clearFormat", "edit-clear-symbolic"),
+];
+
+pub fn prepend_formats(entries: &mut Vec<Entry>, state: &CommandState, lang: &str, read_only: bool, inline: bool) -> CommonActions {
+    if read_only || state.read_only() || state.source_mode() || !state.action_enabled("toggleBold") {
+        return CommonActions::default();
+    }
+    let mut formats = Menu::new(state, lang, false);
+    let mut checked = Vec::new();
+    for &(label, command, _) in FORMATS {
+        formats.tr_item(label, command);
+        if state.action(command).checked {
+            checked.push(command);
+        }
+    }
+    formats.separator();
+    formats.entries.append(entries);
+    *entries = formats.entries;
+    CommonActions { inline, checked }
+}
+
 /// 把 `entries` 画成 Popover,指向 `pointing_to`(`parent` 的本地坐标)。
 ///
 /// `parent` 应当是菜单关闭后需要拿回键盘焦点的控件(编辑器 WebView):GTK 在浮层收起时
@@ -302,11 +336,12 @@ impl OpenMenu {
 pub fn present(
     parent: &impl IsA<gtk::Widget>,
     entries: &[Entry],
+    common: CommonActions,
     pointing_to: &gdk::Rectangle,
     on_command: std::rc::Rc<dyn Fn(&str)>,
     on_closed: std::rc::Rc<dyn Fn(&OpenMenu)>,
 ) -> OpenMenu {
-    let popover = native_menu(entries, on_command);
+    let popover = popup_menu(entries, &common.checked, on_command, common.inline);
     popover.set_has_arrow(false);
     popover.set_pointing_to(Some(pointing_to));
     {
@@ -354,8 +389,12 @@ pub(crate) fn native_menu_checked(
     checked: &[&str],
     on_command: std::rc::Rc<dyn Fn(&str)>,
 ) -> gtk::Popover {
+    popup_menu(entries, checked, on_command, false)
+}
+
+fn popup_menu(entries: &[Entry], checked: &[&str], on_command: std::rc::Rc<dyn Fn(&str)>, inline: bool) -> gtk::Popover {
     let actions = gio::SimpleActionGroup::new();
-    let model = menu_model(entries, &actions, &on_command, checked, &mut 0);
+    let model = menu_model(entries, &actions, &on_command, checked, &mut 0, inline);
     let menu = gtk::PopoverMenu::from_model_full(&model, gtk::PopoverMenuFlags::NESTED);
     menu.insert_action_group("popup", Some(&actions));
     menu.upcast()
@@ -367,6 +406,7 @@ fn menu_model(
     on_command: &std::rc::Rc<dyn Fn(&str)>,
     checked: &[&str],
     next: &mut usize,
+    mut inline: bool,
 ) -> gio::Menu {
     let model = gio::Menu::new();
     let mut section = gio::Menu::new();
@@ -374,7 +414,14 @@ fn menu_model(
         match entry {
             Entry::Separator => {
                 if section.n_items() > 0 {
-                    model.append_section(None, &section);
+                    if inline {
+                        let row = gio::MenuItem::new_section(None, &section);
+                        row.set_attribute_value("display-hint", Some(&"horizontal-buttons".to_variant()));
+                        model.append_item(&row);
+                        inline = false;
+                    } else {
+                        model.append_section(None, &section);
+                    }
                     section = gio::Menu::new();
                 }
             }
@@ -387,18 +434,24 @@ fn menu_model(
                     gio::SimpleAction::new(&name, None)
                 };
                 action.set_enabled(*enabled);
-                let command = command.clone();
+                let target = command.clone();
                 let dispatch = on_command.clone();
-                action.connect_activate(move |_, _| dispatch(&command));
+                action.connect_activate(move |_, _| dispatch(&target));
                 actions.add_action(&action);
                 let item = gio::MenuItem::new(Some(&label.replace('_', "__")), Some(&format!("popup.{name}")));
-                if let Some(accel) = shortcut {
+                if inline {
+                    if let Some((_, _, icon)) = FORMATS.iter().find(|(_, id, _)| *id == command.as_str()) {
+                        let icon = gio::ThemedIcon::new(icon);
+                        item.set_icon(&icon);
+                        item.set_attribute_value("verb-icon", icon.serialize().as_ref());
+                    }
+                } else if let Some(accel) = shortcut {
                     item.set_attribute_value("accel", Some(&accel.to_variant()));
                 }
                 section.append_item(&item);
             }
             Entry::Submenu { label, children } => {
-                section.append_submenu(Some(&label.replace('_', "__")), &menu_model(children, actions, on_command, checked, next));
+                section.append_submenu(Some(&label.replace('_', "__")), &menu_model(children, actions, on_command, checked, next, false));
             }
         }
     }
@@ -426,6 +479,21 @@ mod tests {
             table.insert(name.clone(), entry.clone());
         }
         CommandState::new(Some(&payload))
+    }
+
+    #[test]
+    fn common_formats_follow_preferences_and_editability() {
+        for inline in [false, true] {
+            for fields in [json!({}), json!({"sourceMode":true}), json!({"readOnly":true})] {
+                let editable = fields == json!({});
+                let state = state(fields, json!({"toggleBold":{"enabled":true,"checked":true}}));
+                let mut entries = build(&state, "zh-Hans", false, false);
+                let common = prepend_formats(&mut entries, &state, "zh-Hans", false, inline);
+                assert_eq!(common.inline, editable && inline);
+                assert_eq!(common.checked.contains(&"toggleBold"), editable);
+                assert_eq!(find(&entries, "toggleBold").is_some(), editable);
+            }
+        }
     }
 
     /// 菜单里全部叶子条目的标签(按出现顺序,含子菜单里的)。
