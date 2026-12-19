@@ -105,13 +105,14 @@ let linked = QuickLookHTMLRenderer.document(
     """,
     isPlainText: false, sourceURL: URL(fileURLWithPath: "/tmp/docs/index.md")
 )
-let meeting = URL(fileURLWithPath: "/tmp/docs/会议记录/第一 次.md").absoluteString
-expect(linked.contains("<a href=\"\(meeting)\">会议</a>"), "resolve local Markdown against preview source")
-expect(linked.contains("href=\"file:///tmp/a_b_c%20d.MARKDOWN\""), "parent paths and encoded spaces")
-expect(linked.contains("href=\"https://example.org/x.md\""), "web URL")
-expect(linked.contains("href=\"file:///tmp/docs/%E8%B5%84%E6%96%99/\""), "folder URL")
+expect(linked.contains("会议 <code class=\"path\">/tmp/docs/会议记录/第一 次.md</code>"), "copyable local path")
+expect(linked.contains("/tmp/a_b_c d.MARKDOWN"), "parent paths and encoded spaces")
+expect(linked.contains(">https://example.org/x.md</code>"), "web address")
+expect(linked.contains(">/tmp/docs/资料</code>"), "folder path")
+expect(!linked.contains("<aside") && !linked.contains("右键点按路径或网址"), "preview starts with document content")
+expect(linked.components(separatedBy: "<code class=\"path\">").count == 5, "only supported external destinations")
 expect(linked.contains("href=\"#section-章节\"") && linked.contains("id=\"section-章节\"") && linked.contains("id=\"section-章节-1\""), "heading links and duplicate headings")
-expect(linked.components(separatedBy: "<a ").count == 6, "only supported destinations are active")
+expect(linked.components(separatedBy: "<a ").count == 2, "only anchors are active")
 
 let plain = QuickLookHTMLRenderer.document(
     title: "Text",

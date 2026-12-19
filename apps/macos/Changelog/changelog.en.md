@@ -15,6 +15,7 @@
 - The introduction of the Welcome document now matches how it opens: the document is read-only, and to change it and watch the result you turn off “Read-Only Mode” in the View menu. Editable documents to practice on are under “Samples” in the Help menu.
 - PDF exports now include the document title in the PDF properties.
 - When splitting long images, MarkLeaf tries to keep paragraphs, code blocks, tables, images, and equations intact and avoid leaving headings alone at the bottom. It adds space on both sides of each break.
+- Quick Look previews now show full paths for local documents and folders and URLs for web links so you can copy them. Click an internal link to jump to the corresponding heading.
 
 ### Fixed
 

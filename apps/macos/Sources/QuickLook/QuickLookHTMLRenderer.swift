@@ -40,6 +40,7 @@ enum QuickLookHTMLRenderer {
         th, td { border: 1px solid rgba(120, 120, 128, .3); padding: .45rem .6rem; }
         img { max-width: 100%; height: auto; } .image-fallback { color: #77777c; }
         .task-state { display: inline-block; width: 1.2em; font-weight: 700; }
+        .path { font-size: .9em; overflow-wrap: anywhere; cursor: text; -webkit-user-select: all; user-select: all; }
         .plain-text { overflow-wrap: anywhere; white-space: pre-wrap; }
         .error { text-align: center; padding-top: 20vh; }
         @media (prefers-color-scheme: dark) {
@@ -227,7 +228,7 @@ enum QuickLookHTMLRenderer {
         } else {
             guard ["md", "markdown"].contains(file.pathExtension.lowercased()) else { return nil }
         }
-        return file.absoluteURL.absoluteString
+        return file.path
     }
 
     private static func renderInline(_ source: String, sourceURL: URL?) -> String {
@@ -244,7 +245,10 @@ enum QuickLookHTMLRenderer {
                 return "<span class=\"image-fallback\">\(label)</span>"
             }
             if let target = linkDestination(path, from: sourceURL) {
-                return "<a href=\"\(escapeHTML(target))\">\(label)</a>"
+                if target.hasPrefix("#") {
+                    return "<a href=\"\(escapeHTML(target))\">\(label)</a>"
+                }
+                return "\(label) <code class=\"path\">\(escapeHTML(target))</code>"
             }
             return "<span class=\"link-text\">\(label)</span>"
         }
