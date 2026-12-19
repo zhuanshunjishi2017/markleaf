@@ -268,7 +268,7 @@ impl<'a> Menu<'a> {
 
 // ---- GTK 侧:把结构画成 Popover ----
 use std::cell::Cell;
-use gtk::gio;
+use gtk::{gio, glib};
 
 use adw::prelude::*;
 
@@ -397,7 +397,96 @@ fn popup_menu(entries: &[Entry], checked: &[&str], on_command: std::rc::Rc<dyn F
     let model = menu_model(entries, &actions, &on_command, checked, &mut 0, inline);
     let menu = gtk::PopoverMenu::from_model_full(&model, gtk::PopoverMenuFlags::NESTED);
     menu.insert_action_group("popup", Some(&actions));
+    watch_submenus(menu.upcast_ref());
     menu.upcast()
+}
+
+// GTK 的嵌套浮层挂在对应菜单项下。给跨越两层之间的间隙留出时间，
+// 只收起离开的分支，保留根菜单及编辑器的选区会话。
+fn watch_submenus(parent: &gtk::Widget) {
+    let mut child = parent.first_child();
+    while let Some(widget) = child {
+        child = widget.next_sibling();
+        if let Some(submenu) = widget.downcast_ref::<gtk::PopoverMenu>() {
+            let pending = std::rc::Rc::new(Cell::new(None::<glib::SourceId>));
+            // 手动隐藏后 GTK 仍可能保留活动项。除 enter 外也监听行内移动，
+            // 以覆盖指针抓取变化后鼠标直接移回同一行的情况。
+            let reopen = std::rc::Rc::new(Cell::new(false));
+            // GTK 切到相邻条目时也会自行关闭浮层。等抓取切换完再允许重开。
+            let closed = reopen.clone();
+            submenu.connect_unmap(move |menu| {
+                let weak = menu.downgrade();
+                let closed = closed.clone();
+                glib::idle_add_local_once(move || {
+                    if weak.upgrade().is_some_and(|m| !m.is_mapped()) {
+                        closed.set(true);
+                    }
+                });
+            });
+            for area in [parent, &widget] {
+                let motion = gtk::EventControllerMotion::new();
+                motion.set_propagation_phase(gtk::PropagationPhase::Capture);
+                let weak = submenu.downgrade();
+                let cancel = pending.clone();
+                let child = weak.clone();
+                let restore = reopen.clone();
+                motion.connect_enter(move |_, _, _| {
+                    if let Some(id) = cancel.take() {
+                        id.remove();
+                    }
+                    if restore.get() {
+                        if let Some(menu) = child.upgrade().filter(|m| !m.is_mapped()) {
+                            restore.set(false);
+                            menu.popup();
+                        }
+                    }
+                });
+                if area == parent {
+                    let child = weak.clone();
+                    let restore = reopen.clone();
+                    motion.connect_motion(move |motion, x, y| {
+                        if !restore.get() || !motion.widget().is_some_and(|row| row.contains(x, y)) {
+                            return;
+                        }
+                        if let Some(menu) = child.upgrade().filter(|m| !m.is_mapped()) {
+                            restore.set(false);
+                            menu.popup();
+                        }
+                    });
+                }
+                let reopen = reopen.clone();
+                let pending = pending.clone();
+                motion.connect_leave(move |_| {
+                    if let Some(id) = pending.take() {
+                        id.remove();
+                    }
+                    let weak = weak.clone();
+                    let timer = pending.clone();
+                    let reopen = reopen.clone();
+                    pending.set(Some(glib::timeout_add_local_once(std::time::Duration::from_millis(250), move || {
+                        timer.take();
+                        let Some(menu) = weak.upgrade().filter(|menu| menu.is_mapped()) else { return };
+                        let Some(row) = menu.parent() else { return };
+                        if pointer_inside(&row) { return; }
+                        menu.set_visible(false);
+                        reopen.set(true);
+                    })));
+                });
+                area.add_controller(motion);
+            }
+        }
+        watch_submenus(&widget);
+    }
+}
+
+// 子菜单取得指针抓取时也会触发 leave，按实际指针位置排除这种情况。
+fn pointer_inside(row: &gtk::Widget) -> bool {
+    let Some(device) = row.display().default_seat().and_then(|seat| seat.pointer()) else { return true };
+    let (Some(surface), x, y) = device.surface_at_position() else { return false };
+    let Some(native) = gtk::Native::for_surface(&surface) else { return false };
+    let (dx, dy) = native.surface_transform();
+    native.upcast_ref::<gtk::Widget>().pick(x + dx, y + dy, gtk::PickFlags::INSENSITIVE)
+        .is_some_and(|hit| hit == *row || hit.is_ancestor(row))
 }
 
 fn menu_model(

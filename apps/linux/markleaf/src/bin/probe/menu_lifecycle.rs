@@ -52,6 +52,10 @@ fn entries() -> Vec<Entry> {
     vec![
         Entry::Item { label: "甲".to_string(), command: "a".to_string(), enabled: true, shortcut: None },
         Entry::Submenu {
+            label: "插入图片".to_string(),
+            children: vec![Entry::Item { label: "图片".to_string(), command: "image".to_string(), enabled: true, shortcut: None }],
+        },
+        Entry::Submenu {
             label: "子".to_string(),
             children: vec![Entry::Item { label: "乙".to_string(), command: "b".to_string(), enabled: true, shortcut: None }],
         },
@@ -204,12 +208,68 @@ pub fn run(session: &Rc<Session>) {
                                 let so_far = harness.events();
                                 expect!(session, so_far.len() == 6 && so_far.last() == Some(&Event::Closed(4)), "新菜单关闭后应报告一次关闭:{}", log(&harness.events));
                                 expect!(session, popovers_under(harness.entry.as_ref()).is_empty(), "全部关闭后输入框下不应留菜单");
-                                session.finish(Ok(()));
+                                check_hover(session, harness);
                             });
                         });
                     });
                 });
             });
+        });
+    });
+}
+
+fn check_hover(session: &Rc<Session>, harness: Rc<Harness>) {
+    use super::x11::{root_center, Pointer};
+    let Some(pointer) = Pointer::open(&gtk::prelude::WidgetExt::display(harness.entry.as_ref())) else {
+        session.finish(Ok(()));
+        return;
+    };
+    harness.open_menu(5);
+    step(session, 300, move |session| {
+        let Some(parent) = find_menu_item(harness.entry.as_ref(), "子") else { return session.fail("找不到子菜单入口") };
+        let Some((px, py)) = root_center(&pointer, &parent) else { return session.fail("无法定位子菜单入口") };
+        pointer.move_to(px, py);
+        step(session, 600, move |session| {
+            let Some(item) = find_menu_item(harness.entry.as_ref(), "乙") else { return session.fail("找不到子菜单条目") };
+            expect!(session, item.is_mapped(), "悬停应展开子菜单");
+            let Some((x, y)) = root_center(&pointer, &item) else { return session.fail("无法定位子菜单条目") };
+            pointer.move_to(x, y);
+            step(session, 450, move |session| {
+                expect!(session, item.is_mapped(), "进入子菜单后不应误关");
+                pointer.move_to(1, 1);
+                step(session, 600, move |session| {
+                    expect!(session, !item.is_mapped() && parent.is_mapped(), "移至空白处应只关闭子菜单");
+                    pointer.move_to(px, py);
+                    step(session, 600, move |session| {
+                        expect!(session, item.is_mapped(), "再次悬停应重新展开");
+                        check_return(session, harness, pointer, parent, item, 0);
+                    });
+                });
+            });
+        });
+    });
+}
+
+fn check_return(session: &Rc<Session>, harness: Rc<Harness>, pointer: super::x11::Pointer,
+                parent: gtk::Widget, item: gtk::Widget, round: usize) {
+    use super::x11::root_center;
+    let targets = ["甲", "插入图片", "甲", "插入图片"];
+    let Some(label) = targets.get(round) else {
+        harness.known.borrow()[4].1.close();
+        session.finish(Ok(()));
+        return;
+    };
+    let Some((x, y)) = find_menu_item(harness.entry.as_ref(), label).and_then(|w| root_center(&pointer, &w)) else {
+        return session.fail("找不到相邻菜单项");
+    };
+    pointer.move_to(x, y);
+    step(session, 600, move |session| {
+        expect!(session, parent.is_mapped() && !item.is_mapped(), "第 {round} 轮移开应关闭子菜单");
+        let Some((x, y)) = root_center(&pointer, &parent) else { return session.fail("无法定位菜单入口") };
+        pointer.move_to(x, y);
+        step(session, 600, move |session| {
+            expect!(session, item.is_mapped(), "第 {round} 轮返回应重新展开子菜单");
+            check_return(session, harness, pointer, parent, item, round + 1);
         });
     });
 }
