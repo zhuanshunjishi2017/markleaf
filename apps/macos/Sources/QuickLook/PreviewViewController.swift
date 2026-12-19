@@ -24,7 +24,8 @@ final class PreviewViewController: QLPreviewProvider, QLPreviewingController {
             let html = QuickLookHTMLRenderer.document(
                 title: url.deletingPathExtension().lastPathComponent,
                 markdown: markdown,
-                isPlainText: url.pathExtension.lowercased() == "txt"
+                isPlainText: url.pathExtension.lowercased() == "txt",
+                sourceURL: url
             )
 
             let reply = QLPreviewReply(

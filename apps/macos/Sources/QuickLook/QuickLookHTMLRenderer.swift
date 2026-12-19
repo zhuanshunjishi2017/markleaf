@@ -1,10 +1,10 @@
 import Foundation
 
 enum QuickLookHTMLRenderer {
-    static func document(title: String, markdown: String, isPlainText: Bool) -> String {
+    static func document(title: String, markdown: String, isPlainText: Bool, sourceURL: URL? = nil) -> String {
         let body = isPlainText
             ? "<pre class=\"plain-text\">\(escapeHTML(markdown))</pre>"
-            : renderMarkdown(markdown)
+            : renderMarkdown(markdown, sourceURL: sourceURL)
         return page(title: escapeHTML(title), body: body)
     }
 
@@ -30,7 +30,7 @@ enum QuickLookHTMLRenderer {
         main { max-width: 52rem; margin: 0 auto; padding: 2rem 1.25rem 3rem; }
         h1, h2, h3, h4, h5, h6 { line-height: 1.25; margin: 1.8em 0 .65em; }
         h1 { font-size: 2em; } h2 { font-size: 1.55em; } h3 { font-size: 1.28em; }
-        p { margin: .85em 0; } a { color: inherit; } code { font-family: ui-monospace, SF Mono, Menlo, monospace; font-size: .92em; background: rgba(120, 120, 128, .14); border-radius: 4px; padding: .1em .3em; }
+        p { margin: .85em 0; } a { color: LinkText; } code { font-family: ui-monospace, SF Mono, Menlo, monospace; font-size: .92em; background: rgba(120, 120, 128, .14); border-radius: 4px; padding: .1em .3em; }
         .math-inline { font-family: "SF Pro Math", "Cambria Math", "Times New Roman", serif; }
         .math-block { display: block; margin: 1rem 0; text-align: center; font-family: "SF Pro Math", "Cambria Math", "Times New Roman", serif; }
         pre { overflow: auto; background: rgba(120, 120, 128, .11); border-radius: 8px; padding: .9rem 1rem; }
@@ -63,7 +63,12 @@ enum QuickLookHTMLRenderer {
             .replacingOccurrences(of: "'", with: "&#39;")
     }
 
-    private static func renderMarkdown(_ markdown: String) -> String {
+    private static func renderMarkdown(_ markdown: String, sourceURL: URL?) -> String {
+        func renderInline(_ text: String) -> String {
+            QuickLookHTMLRenderer.renderInline(text, sourceURL: sourceURL)
+        }
+
+        var headings = Set<String>()
         let lines = markdown.components(separatedBy: .newlines)
         var output = ""
         var index = 0
@@ -86,7 +91,14 @@ enum QuickLookHTMLRenderer {
             }
 
             if let heading = headingLine(trimmed) {
-                output += "<h\(heading.level)>\(renderInline(heading.text))</h\(heading.level)>"
+                let base = anchor(heading.text)
+                var id = base
+                var suffix = 0
+                while !headings.insert(id).inserted {
+                    suffix += 1
+                    id = "\(base)-\(suffix)"
+                }
+                output += "<h\(heading.level) id=\"\(escapeHTML(id))\">\(renderInline(heading.text))</h\(heading.level)>"
                 index += 1
                 continue
             }
@@ -185,24 +197,58 @@ enum QuickLookHTMLRenderer {
         return output
     }
 
-    private static func renderInline(_ source: String) -> String {
+    private static func anchor(_ text: String) -> String {
+        text.lowercased().filter { $0.isLetter || $0.isNumber || $0.isWhitespace || $0 == "-" || $0 == "_" }
+            .split(whereSeparator: { $0.isWhitespace }).joined(separator: "-")
+    }
+
+    // Build links without reading targets or expanding the preview extension's sandbox.
+    private static func linkDestination(_ raw: String, from source: URL?) -> String? {
+        let destination = raw.hasPrefix("<") && raw.hasSuffix(">") ? String(raw.dropFirst().dropLast()) : raw
+        guard !destination.hasPrefix("//"), let parts = URLComponents(string: destination) else { return nil }
+        if destination.hasPrefix("#") {
+            let id = anchor(parts.fragment ?? "")
+            return id.isEmpty ? nil : "#" + id
+        }
+        if let scheme = parts.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+            guard let host = parts.host, !host.isEmpty else { return nil }
+            return parts.url?.absoluteString
+        }
+        guard let source, source.isFileURL,
+              parts.scheme == nil || parts.scheme?.lowercased() == "file",
+              parts.host?.isEmpty != false, !parts.path.isEmpty,
+              !parts.path.hasPrefix("//"), !parts.path.contains("\u{0}") else { return nil }
+        let folder = parts.path.hasSuffix("/")
+        let file = URL(fileURLWithPath: parts.path, isDirectory: folder,
+                       relativeTo: source.deletingLastPathComponent()).standardizedFileURL
+        // Only unambiguous directory links, never application bundles or executable files.
+        if folder {
+            guard file.pathExtension.isEmpty else { return nil }
+        } else {
+            guard ["md", "markdown"].contains(file.pathExtension.lowercased()) else { return nil }
+        }
+        return file.absoluteURL.absoluteString
+    }
+
+    private static func renderInline(_ source: String, sourceURL: URL?) -> String {
         var codeStore = PlaceholderStore()
         var text = codeStore.replaceMatches(in: source, pattern: "`([^`]+)`") { groups in
             "<code>\(escapeHTML(groups[0]))</code>"
         }
 
+        var links = PlaceholderStore()
+        text = links.replaceMatches(in: text, pattern: "(!?)\\[([^\\]]*)\\]\\(([^)]+)\\)") { groups in
+            let label = escapeHTML(groups[1])
+            let path = groups[2]
+            if groups[0] == "!" {
+                return "<span class=\"image-fallback\">\(label)</span>"
+            }
+            if let target = linkDestination(path, from: sourceURL) {
+                return "<a href=\"\(escapeHTML(target))\">\(label)</a>"
+            }
+            return "<span class=\"link-text\">\(label)</span>"
+        }
         text = escapeHTML(text)
-        // The Quick Look extension is sandboxed to the previewed file only.
-        // Do not attempt sibling-image reads; keep deterministic alt-text
-        // fallbacks and avoid broad filesystem exceptions.
-        text = text.replacingMatches(pattern: "!\\[([^\\]]*)\\]\\(([^)]+)\\)") { groups in
-            "<span class=\"image-fallback\">\(groups[0])</span>"
-        }
-        text = text.replacingMatches(pattern: "\\[([^\\]]+)\\]\\(([^)]+)\\)") { groups in
-            let scheme = URL(string: groups[1])?.scheme?.lowercased()
-            let inert = scheme == "http" || scheme == "https" || scheme == "mailto"
-            return "<span class=\"link-text\"\(inert ? " title=\"\(escapeHTML(groups[1]))\"" : "")>\(groups[0])</span>"
-        }
         text = text.replacingMatches(pattern: "\\$\\$([^$]+)\\$\\$") { "<span class=\"math-block\">\(mathHTML($0[0]))</span>" }
         text = text.replacingMatches(pattern: "(?<!\\$)\\$([^$\\n]+)\\$(?!\\$)") { "<span class=\"math-inline\">\(mathHTML($0[0]))</span>" }
         text = text.replacingMatches(pattern: "\\*\\*([^*]+)\\*\\*") { "<strong>\($0[0])</strong>" }
@@ -210,7 +256,7 @@ enum QuickLookHTMLRenderer {
         text = text.replacingMatches(pattern: "(?<!\\*)\\*([^*]+)\\*(?!\\*)") { "<em>\($0[0])</em>" }
         text = text.replacingMatches(pattern: "(?<!_)_([^_]+)_(?!_)") { "<em>\($0[0])</em>" }
         text = text.replacingMatches(pattern: "~~([^~]+)~~") { "<del>\($0[0])</del>" }
-        return codeStore.restore(text)
+        return codeStore.restore(links.restore(text))
     }
 
     private static func mathHTML(_ latex: String) -> String {

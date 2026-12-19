@@ -73,7 +73,7 @@ expect(crlfRows.contains("<table>"), "CRLF blank lines do not prevent table pars
 expect(crlfRows.contains("<tbody><tr><td>Alpha</td><td>1</td></tr><tr><td>Beta</td><td>2</td></tr>"), "CRLF-separated data rows stay in one table")
 expect(!crlfRows.contains("<p>| Name | Count |</p>"), "CRLF table headers are not rendered as prose")
 
-expect(html.contains("<h1>标题</h1>"), "ATX headings render")
+expect(html.contains("<h1 id=\"标题\">标题</h1>"), "ATX headings render")
 expect(html.contains("&lt;script&gt;"), "raw HTML is escaped")
 expect(html.contains("<strong>bold</strong>"), "bold renders")
 expect(html.contains("<code>code</code>"), "inline code renders")
@@ -91,6 +91,27 @@ expect(html.contains("Inline <span class=\"math-inline\">x<sup>2</sup></span> fo
 expect(!html.contains("$x^2$"), "inline formulas do not expose raw delimiters")
 expect(html.contains("<span class=\"math-inline\">α<sub>1</sub> × β<sup>2n</sup></span>"), "inline formulas render common symbols and subscripts")
 expect(html.contains("script-src 'none'"), "CSP disables scripts")
+
+let linked = QuickLookHTMLRenderer.document(
+    title: "Index",
+    markdown: """
+    # Section 章节
+    # Section 章节
+    [跳转](#Section-%E7%AB%A0%E8%8A%82) [资料](资料/)
+    [危险](javascript:alert) [程序](Test.app/) [远程](//server/test.md)
+    [会议](会议记录/第一 次.md) [上级](../a_b_c%20d.MARKDOWN#intro)
+    [网页](https://example.org/x.md) [应用](tool:foo.md) [脚本](run.sh)
+    ![图](image.md) `[示例](example.md)` [远端](file://server/test.md)
+    """,
+    isPlainText: false, sourceURL: URL(fileURLWithPath: "/tmp/docs/index.md")
+)
+let meeting = URL(fileURLWithPath: "/tmp/docs/会议记录/第一 次.md").absoluteString
+expect(linked.contains("<a href=\"\(meeting)\">会议</a>"), "resolve local Markdown against preview source")
+expect(linked.contains("href=\"file:///tmp/a_b_c%20d.MARKDOWN\""), "parent paths and encoded spaces")
+expect(linked.contains("href=\"https://example.org/x.md\""), "web URL")
+expect(linked.contains("href=\"file:///tmp/docs/%E8%B5%84%E6%96%99/\""), "folder URL")
+expect(linked.contains("href=\"#section-章节\"") && linked.contains("id=\"section-章节\"") && linked.contains("id=\"section-章节-1\""), "heading links and duplicate headings")
+expect(linked.components(separatedBy: "<a ").count == 6, "only supported destinations are active")
 
 let plain = QuickLookHTMLRenderer.document(
     title: "Text",

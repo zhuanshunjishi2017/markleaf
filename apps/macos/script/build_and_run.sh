@@ -201,7 +201,7 @@ if command -v codesign >/dev/null 2>&1; then
   # copy. Re-sign the nested extension and app after removing them, then verify
   # the exact bundle that will be launched.
   strip_bundle_metadata "$APP_BUNDLE"
-  codesign --force --sign - "$APP_BUNDLE/Contents/PlugIns/MarkLeafQuickLook.appex" >/dev/null 2>&1 || true
+  codesign --force --options runtime --entitlements "$ROOT_DIR/Sources/QuickLook/entitlements.plist" --sign - "$APP_BUNDLE/Contents/PlugIns/MarkLeafQuickLook.appex" >/dev/null 2>&1 || true
   strip_bundle_metadata "$APP_BUNDLE"
   codesign --force --sign - "$APP_BUNDLE" >/dev/null 2>&1 || true
   strip_bundle_metadata "$APP_BUNDLE"
@@ -219,7 +219,7 @@ if command -v codesign >/dev/null 2>&1; then
     while [ "$verify_attempt" -le 6 ]; do
       sleep 1
       strip_bundle_metadata "$APP_BUNDLE"
-      codesign --force --sign - "$APP_BUNDLE/Contents/PlugIns/MarkLeafQuickLook.appex" >/dev/null 2>&1 || true
+      codesign --force --options runtime --entitlements "$ROOT_DIR/Sources/QuickLook/entitlements.plist" --sign - "$APP_BUNDLE/Contents/PlugIns/MarkLeafQuickLook.appex" >/dev/null 2>&1 || true
       codesign --force --sign - "$APP_BUNDLE" >/dev/null 2>&1 || true
       strip_bundle_metadata "$APP_BUNDLE"
       codesign --verify --deep --strict "$APP_BUNDLE" 2>/dev/null && break
