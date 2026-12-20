@@ -746,20 +746,18 @@ pub fn wait_closed(
     next: impl FnOnce(&Rc<Session>) + 'static,
 ) {
     if attempts == 0 {
-        session.fail(format!("对话框没有在限定时间内关闭;焦点在 {}", focused_name(window.gtk_window())));
+        session.fail(format!("等待对话框关闭并恢复编辑器焦点超时;焦点在 {}", focused_name(window.gtk_window())));
         return;
     }
     step(session, 200, move |session| {
-        if open_alert(&window).is_some_and(|dialog| dialog.is_mapped()) {
+        // 对话框解除映射后，settle_after_close 还要异步交还焦点。
+        // 两个条件共用原有超时；不能只等对话框消失。
+        if open_alert(&window).is_some_and(|dialog| dialog.is_mapped())
+            || !focus_is(window.gtk_window(), webview.as_ref())
+        {
             wait_closed(session, window, webview, attempts - 1, next);
             return;
         }
-        expect!(
-            session,
-            focus_is(window.gtk_window(), webview.as_ref()),
-            "对话框关闭后键盘焦点应回到编辑器,实际在 {}",
-            focused_name(window.gtk_window())
-        );
         next(session);
     });
 }
