@@ -366,9 +366,10 @@ pub fn main_menu_model_with_state(
     command_item(&help_links, lang, "更新内容", "openChangelog", accel);
     command_item(&help_links, lang, "学习 Markdown…", "learnMarkdown", accel);
     command_item(&help_links, lang, "在线帮助", "openHelp", accel);
-    command_item(&help_links, lang, "安装可选字体…", "installOptionalFonts", accel);
-    command_item(&help_links, lang, "代码格式化器…", "codeFormatterManager", accel);
-    command_item(&help_links, lang, "检查更新…", "checkForUpdates", accel);
+    let help_tools = section(&help);
+    command_item(&help_tools, lang, "安装可选字体…", "installOptionalFonts", accel);
+    command_item(&help_tools, lang, "代码格式化器…", "codeFormatterManager", accel);
+    command_item(&section(&help), lang, "检查更新…", "checkForUpdates", accel);
     command_item(&section(&help), lang, "关于 MarkLeaf", "showAbout", accel);
     menu.append_submenu(Some(&label(lang, "帮助")), &help);
 
@@ -751,20 +752,35 @@ mod tests {
         main_entries("zh-Hans").into_iter().filter(|(path, _)| path.starts_with(&format!("{prefix} › "))).collect()
     }
 
-    #[test]
-    fn file_menu_groups_match_windows() {
+    fn menu_groups(index: i32) -> Vec<Vec<String>> {
         let menu = main_menu_model("zh-Hans", None, None, &|_| None);
-        let file = menu.item_link(0, "submenu").unwrap();
+        let submenu = menu.item_link(index, "submenu").unwrap();
         let mut groups = vec![Vec::new()];
         let title = |m: &gio::MenuModel, i| m.item_attribute_value(i, "label", None).unwrap().get::<String>().unwrap();
-        for i in 0..file.n_items() {
-            if let Some(group) = file.item_link(i, "section") {
+        for i in 0..submenu.n_items() {
+            if let Some(group) = submenu.item_link(i, "section") {
                 groups.push((0..group.n_items()).map(|j| title(&group, j)).collect());
             } else {
-                groups[0].push(title(&file, i));
+                groups[0].push(title(&submenu, i));
             }
         }
-        assert_eq!(groups, [
+        groups
+    }
+
+    #[test]
+    fn help_menu_groups_match_windows() {
+        assert_eq!(menu_groups(5), [
+            vec!["欢迎", "示例文档"],
+            vec!["快捷键", "更新内容", "学习 Markdown…", "在线帮助"],
+            vec!["安装可选字体…", "代码格式化器…"],
+            vec!["检查更新…"],
+            vec!["关于 MarkLeaf"],
+        ]);
+    }
+
+    #[test]
+    fn file_menu_groups_match_windows() {
+        assert_eq!(menu_groups(0), [
             vec!["新建", "新建窗口", "打开…", "以只读方式打开…", "在新窗口中打开…", "打开文件夹…"],
             vec!["最近项目", "恢复未保存的文件"],
             vec!["保存", "保存全部", "另存为…"],
