@@ -9,7 +9,7 @@ internal sealed class AboutDialog : Form
 {
     private const string RepoOwner = "zhuanshunjishi2017";
     private const string RepoName = "markleaf";
-    private const string AuthorName = "fcz";
+    private const string AuthorName = "fcz & NaBian";
 
     private static string AppVersion =>
         typeof(AboutDialog).Assembly

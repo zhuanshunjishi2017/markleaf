@@ -25,7 +25,7 @@ cat > "$INFO_PLIST" <<PLIST
   <key>CFBundleShortVersionString</key><string>$APP_VERSION</string>
   <key>CFBundleVersion</key><string>$APP_BUILD</string>
   <key>NSHumanReadableCopyright</key>
-  <string>Copyright © 2026 zhuanshunjishi2017 &amp; NaBian</string>
+  <string>Copyright © 2026 fcz &amp; NaBian</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSHighResolutionCapable</key><true/>

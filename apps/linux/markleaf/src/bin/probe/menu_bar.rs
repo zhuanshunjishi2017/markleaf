@@ -591,10 +591,22 @@ fn finish_second_window(session: &Rc<Session>, context: Rc<Context>, second: Rc<
                         .filter_map(|w| w.downcast::<gtk::Window>().ok())
                         .find(|w| w.is_visible() && w.title().as_deref() == Some("关于 MarkLeaf"));
                     expect!(session, about.is_some(), "关于窗口未打开");
-                    if let Some(dialog) = about {
-                        dialog.close();
-                    }
-                    session.finish(Ok(()));
+                    let dialog = about.unwrap();
+                    step(session, 450, move |session| {
+                        expect!(session, find_label(&dialog, "作者：fcz & NaBian").is_some(), "关于窗口署名不完整");
+                        if let Some(build) = markleaf::data::updates::current_build() {
+                            let version = format!("当前版本 {}（构建 {build}）", env!("CARGO_PKG_VERSION"));
+                            expect!(session, find_label(&dialog, &version).is_some(), "关于窗口缺少版本或构建号");
+                        }
+                        let Some(close) = super::widgets::find_button(&dialog, "关闭") else {
+                            return session.fail("关于窗口缺少关闭按钮");
+                        };
+                        close.emit_clicked();
+                        step(session, 350, move |session| {
+                            expect!(session, !dialog.is_visible(), "单击关闭后关于窗口仍然可见");
+                            session.finish(Ok(()));
+                        });
+                    });
                 });
             });
         });

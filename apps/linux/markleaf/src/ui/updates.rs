@@ -138,7 +138,7 @@ fn show_result(owner: &Rc<AppWindow>, manual: bool, result: Result<Release, Chec
     }
 }
 
-fn current_version(owner: &AppWindow) -> String {
+pub(super) fn current_version(owner: &AppWindow) -> String {
     match updates::current_build() {
         Some(build) => owner.tr_fmt(
             "当前版本 %@（构建 %@）",

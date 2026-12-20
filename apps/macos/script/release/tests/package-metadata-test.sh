@@ -28,6 +28,6 @@ expect_plist_value() {
 
 expect_plist_value CFBundleShortVersionString "1.4.0"
 expect_plist_value CFBundleVersion "987"
-expect_plist_value NSHumanReadableCopyright "Copyright © 2026 zhuanshunjishi2017 & NaBian"
+expect_plist_value NSHumanReadableCopyright "Copyright © 2026 fcz & NaBian"
 
 echo "PASS: release package metadata preserves build number and copyright"
