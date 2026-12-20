@@ -270,6 +270,10 @@ fn drop_images_and_document(session: &Rc<Session>, context: Rc<Context>, pointer
         drag(session, &source, &pointer, &target, &paths, move |session| {
             wait_tabs(session, context.clone(), 2, 60, move |session, context| {
                 wait_text(session, context.clone(), "拖进来的文档", 60, move |session, context| {
+                    // 隐藏的 WebView 可能推迟图片加载。确认切到了新文档后，
+                    // 像用户一样切回原标签，再核对解码尺寸和插入位置。
+                    expect!(session, context.window.active_tab_index() == 1, "应切换到拖入的文档");
+                    context.window.select_tab(0);
                     wait_images(session, context.clone(), 2, 60, move |session, context, state| {
                         println!("[probe] 第一个标签:{state}");
                         // 文档里的先后就是拖入的先后。
@@ -285,7 +289,10 @@ fn drop_images_and_document(session: &Rc<Session>, context: Rc<Context>, pointer
                         expect!(session, std::fs::read(assets.join("one.png")).ok().as_deref() == Some(PNG_1X1), "assets/one.png 应与源文件一致");
                         expect!(session, std::fs::read(assets.join("four.png")).ok().as_deref() == Some(PNG_4X2), "assets/four.png 应与源文件一致");
                         expect!(session, context.window.tab_paths() == shown(&[&context.document, &context.other]), "文档应在新标签打开:{}", context.window.tab_paths().join(", "));
-                        drop_document(session, context, pointer_after, source_after);
+                        context.window.select_tab(1);
+                        wait_text(session, context, "拖进来的文档", 60, move |session, context| {
+                            drop_document(session, context, pointer_after, source_after);
+                        });
                     });
                 });
             });
