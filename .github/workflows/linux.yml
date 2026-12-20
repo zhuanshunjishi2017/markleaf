@@ -121,7 +121,15 @@ jobs:
           failed=()
           for scenario in tab_menu editor_settings images lifecycle menu dialogs insert_image objects clipboard drop readonly save_conflict encoding external_change mermaid_save menu_state tabs view_menu workspace_click restart_editor session_restore menu_bar close_confirm preferences find_replace shortcuts theme_settings help_documents optional_fonts code_formatters; do
             echo "::group::probe $scenario"
-            if ! xvfb-run -a -s "-screen 0 1024x768x24" "${CARGO_TARGET_DIR:-target}/debug/probe" "$scenario"; then
+            # GTK 4.14 在 Xvfb 下可能在弹窗销毁后继续请求 motion frame。
+            # 仅为标签菜单交互测试关闭过渡动画，保留其余场景的桌面默认设置。
+            config="${XDG_CONFIG_HOME:-$HOME/.config}"
+            if [[ "$scenario" == tab_menu ]]; then
+              config="$RUNNER_TEMP/tab-menu-config"
+              mkdir -p "$config/gtk-4.0"
+              printf '[Settings]\ngtk-enable-animations=false\n' > "$config/gtk-4.0/settings.ini"
+            fi
+            if ! XDG_CONFIG_HOME="$config" xvfb-run -a -s "-screen 0 1024x768x24" "${CARGO_TARGET_DIR:-target}/debug/probe" "$scenario"; then
               failed+=("$scenario")
               echo "::error::Linux probe failed: $scenario"
             fi
