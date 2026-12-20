@@ -6,6 +6,12 @@
 
 /// Linux 专有词条。
 pub const ENTRIES: &[(&str, &str, &str, &str)] = &[
+    ("首选项…", "偏好設定…", "Preferences…", "環境設定…"),
+    ("恢复未保存的文件", "復原未儲存的文件", "Recover Unsaved Files", "未保存のファイルを復元"),
+    ("重命名…", "重新命名…", "Rename…", "名前を変更…"),
+    ("退出", "結束", "Quit", "終了"),
+    ("版本 %@（构建 %@）", "版本 %@（建置 %@）", "Version %@ (Build %@)", "バージョン %@（ビルド %@）"),
+    ("由 %@ 制作", "由 %@ 製作", "Created by %@", "作者：%@"),
     ("右键单击主窗口标题栏，在系统窗口菜单中查找置顶选项。是否可用取决于桌面环境。", "右鍵按一下主視窗標題列，在系統視窗選單中尋找置頂選項。是否可用取決於桌面環境。", "Right-click the main window’s title bar to look for Always on Top in the window menu. Availability depends on your desktop.", "メインウィンドウのタイトルバーを右クリックし、ウィンドウメニューで最前面に表示する項目を探してください。利用できるかどうかはデスクトップ環境によって異なります。"),
     ("比较版本", "比較版本", "Compare Versions", "バージョンを比較"),
     ("− 磁盘版本    + 当前编辑", "− 磁碟版本    + 目前編輯", "− On disk    + Current edits", "− ディスク上の内容    + 編集中の内容"),
