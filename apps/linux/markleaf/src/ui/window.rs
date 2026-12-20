@@ -6271,48 +6271,18 @@ impl AppWindow {
     }
 
     fn show_about_dialog(self: &Rc<Self>) {
-        let content = gtk::Box::new(gtk::Orientation::Vertical, 6);
-        // 直接使用随程序嵌入的图标，开发构建和未刷新图标缓存的桌面也能显示。
-        let png = glib::Bytes::from_static(include_bytes!("../../resources/icon/markleaf-256.png"));
-        let stream = gio::MemoryInputStream::from_bytes(&png);
-        let icon = match gtk::gdk_pixbuf::Pixbuf::from_stream_at_scale(&stream, 184, 184, true, gio::Cancellable::NONE) {
-            Ok(pixbuf) => gtk::Image::from_pixbuf(Some(&pixbuf)),
-            Err(_) => gtk::Image::from_icon_name(crate::app::APP_ID),
-        };
-        icon.set_pixel_size(92);
-        icon.set_margin_bottom(6);
-        content.append(&icon);
-
-        let name = gtk::Label::new(Some("MarkLeaf"));
-        name.add_css_class("title-1");
-        content.append(&name);
-        let description = gtk::Label::new(Some("Markdown without Distraction"));
-        description.add_css_class("dim-label");
-        content.append(&description);
-
-        let separator = gtk::Separator::new(gtk::Orientation::Horizontal);
-        separator.set_margin_top(8);
-        separator.set_margin_bottom(8);
-        content.append(&separator);
-        content.append(&gtk::Label::new(Some(&super::updates::current_version(self))));
-        content.append(&gtk::Label::new(Some(&format!("{}fcz & NaBian", self.tr_text("作者：")))));
-        let homepage = gtk::LinkButton::with_label(
-            "https://github.com/zhuanshunjishi2017/markleaf",
-            &self.tr_text("MarkLeaf 项目主页"),
-        );
-        homepage.set_halign(gtk::Align::Center);
-        content.append(&homepage);
-
-        let dialog = adw::MessageDialog::builder()
-            .title(self.tr_text("关于 MarkLeaf"))
-            .transient_for(&self.window)
-            .modal(true)
-            .extra_child(&content)
+        let dialog = adw::AboutDialog::builder()
+            .application_name("MarkLeaf")
+            .application_icon(crate::app::APP_ID)
+            .developer_name("fcz & NaBian")
+            .version(super::updates::current_version(self))
+            .comments("Markdown without Distraction")
             .build();
-        dialog.add_response("close", &self.tr_text("关闭"));
-        dialog.set_close_response("close");
-        dialog.set_default_response(Some("close"));
-        dialog.present();
+        dialog.add_link(
+            &self.tr_text("GitHub 仓库"),
+            "https://github.com/zhuanshunjishi2017/markleaf",
+        );
+        dialog.present(Some(&self.window));
     }
 
     fn save_active_tab_as(self: &Rc<Self>) {

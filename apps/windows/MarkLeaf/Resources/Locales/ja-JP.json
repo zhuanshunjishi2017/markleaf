@@ -619,7 +619,7 @@
   "dialog.aboutTitle": "MarkLeafについて",
   "dialog.aboutDescription": "Markdown without Distraction",
   "dialog.aboutVersion": "バージョン {0}",
-  "dialog.aboutDate": "日付 {0}",
+  "dialog.aboutRepository": "GitHub リポジトリ",
   "dialog.aboutAuthor": "作者 {0}",
   "dialog.externalChangeTitle": "外部変更を検出",
   "dialog.externalChangeReload": "再読み込み",

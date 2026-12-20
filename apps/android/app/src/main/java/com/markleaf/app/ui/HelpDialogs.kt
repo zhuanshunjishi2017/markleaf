@@ -12,21 +12,25 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
-/** 「更多」菜单里的说明性对话框：关于。 */
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.res.painterResource
+import com.markleaf.app.R
 
-/** 关于对话框（对齐桌面「关于 MarkLeaf」面板：名称、版本、构建号、简介）。
- *  桌面的面板不带链接；这里补「项目主页」和「GitHub 仓库」，与「在线帮助」同一地址。 */
 @Composable
 fun AboutDialog(version: String, build: String, onDismiss: () -> Unit, onOpenLink: (String) -> Unit) {
     val repository = "https://github.com/zhuanshunjishi2017/markleaf"
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(L10n.t("关于 MarkLeaf")) },
+        icon = { Image(painterResource(R.drawable.ic_launcher_foreground), null, Modifier.size(72.dp)) },
+        title = { Text("MarkLeaf") },
         text = {
-            Column {
-                Text("MarkLeaf", style = MaterialTheme.typography.titleMedium)
+            Column(Modifier.verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    L10n.t("Markdown 编辑器"),
+                    "Markdown without Distraction",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -36,7 +40,7 @@ fun AboutDialog(version: String, build: String, onDismiss: () -> Unit, onOpenLin
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 4.dp),
                 )
-                LinkRow(L10n.t("项目主页"), Modifier.padding(top = 8.dp)) { onOpenLink(repository) }
+                Text(L10n.f("由 %s 制作", "fcz & NaBian"), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
                 LinkRow(L10n.t("GitHub 仓库")) { onOpenLink(repository) }
             }
         },
@@ -50,6 +54,6 @@ private fun LinkRow(label: String, modifier: Modifier = Modifier, onClick: () ->
         label,
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.primary,
-        modifier = modifier.clickable(onClick = onClick).padding(vertical = 6.dp),
+        modifier = modifier.clickable(onClick = onClick).padding(vertical = 14.dp),
     )
 }

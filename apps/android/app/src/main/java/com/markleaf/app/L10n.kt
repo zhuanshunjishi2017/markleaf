@@ -548,6 +548,7 @@ object L10n {
         "版本 %s（构建 %s）" to "版本 %s（建置 %s）",
         "Markdown 编辑器" to "Markdown 編輯器",
         "项目主页" to "專案首頁",
+        "由 %s 制作" to "由 %s 製作",
         "GitHub 仓库" to "GitHub 儲存庫",
         // 既有缺译补齐：清除历史记录确认框、状态栏模式切换按钮
         "源码/可视化" to "原始碼/視覺化",
@@ -1052,6 +1053,7 @@ object L10n {
         "版本 %s（构建 %s）" to "Version %s (Build %s)",
         "Markdown 编辑器" to "Markdown editor",
         "项目主页" to "Project website",
+        "由 %s 制作" to "Created by %s",
         "GitHub 仓库" to "GitHub repository",
         // Filling earlier gaps: the clear-history confirmation
         "确定要清除历史记录吗？" to "Clear history?",
@@ -1558,6 +1560,7 @@ object L10n {
         "版本 %s（构建 %s）" to "バージョン %s（ビルド %s）",
         "Markdown 编辑器" to "Markdown エディタ",
         "项目主页" to "プロジェクトのウェブサイト",
+        "由 %s 制作" to "作者：%s",
         "GitHub 仓库" to "GitHub リポジトリ",
         // 既存の未翻訳を補完：履歴の消去確認、ステータスバーのモード切り替え
         "确定要清除历史记录吗？" to "履歴を消去しますか？",

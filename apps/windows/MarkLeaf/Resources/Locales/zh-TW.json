@@ -619,7 +619,7 @@
   "dialog.aboutTitle": "關於 MarkLeaf",
   "dialog.aboutDescription": "Markdown without Distraction",
   "dialog.aboutVersion": "版本 {0}",
-  "dialog.aboutDate": "日期 {0}",
+  "dialog.aboutRepository": "GitHub 儲存庫",
   "dialog.aboutAuthor": "由 {0} 製作",
   "dialog.externalChangeTitle": "偵測到外部修改",
   "dialog.externalChangeReload": "重新載入",

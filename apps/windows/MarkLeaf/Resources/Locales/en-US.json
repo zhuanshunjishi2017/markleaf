@@ -619,7 +619,7 @@
   "dialog.aboutTitle": "About MarkLeaf",
   "dialog.aboutDescription": "Markdown without Distraction",
   "dialog.aboutVersion": "Version: {0}",
-  "dialog.aboutDate": "Date: {0}",
+  "dialog.aboutRepository": "GitHub repository",
   "dialog.aboutAuthor": "Author: {0}",
   "dialog.externalChangeTitle": "External Change Detected",
   "dialog.externalChangeReload": "Reload",

@@ -466,12 +466,12 @@ fn install_dev_desktop() -> std::io::Result<()> {
     let executable = std::env::current_exe()?;
     let home = glib::user_data_dir();
     let applications = home.join("applications");
-    let icons = home.join("icons/hicolor/scalable/apps");
+    let icons = home.join("icons/hicolor/256x256/apps");
     fs::create_dir_all(&applications)?;
     fs::create_dir_all(&icons)?;
     fs::write(
-        icons.join(format!("{APP_ID}.svg")),
-        include_bytes!("../data/com.markleaf.MarkLeaf.svg"),
+        icons.join(format!("{APP_ID}.png")),
+        include_bytes!("../resources/icon/markleaf-256.png"),
     )?;
 
     // The Desktop Entry parser unescapes the value before splitting quoted Exec arguments.

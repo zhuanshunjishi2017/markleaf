@@ -655,7 +655,8 @@ final class AppWindowManager {
     func showAbout() {
         let options = AboutPanel.standardOptions(
             infoDictionary: Bundle.main.infoDictionary,
-            descriptionText: L10n.t("macOS 原生轻量化 Markdown 编辑器")
+            descriptionText: "Markdown without Distraction",
+            repositoryTitle: L10n.t("GitHub 仓库")
         )
         NSApp.orderFrontStandardAboutPanel(options: options)
         NSApp.activate(ignoringOtherApps: true)

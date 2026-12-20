@@ -36,18 +36,26 @@ enum AboutPanel {
     static func standardOptions(
         infoDictionary: [String: Any]?,
         descriptionText: String,
+        repositoryTitle: String? = nil,
         bundleResourceURL: URL? = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
         applicationIcon: NSImage? = NSApp?.applicationIconImage
     ) -> [NSApplication.AboutPanelOptionKey: Any] {
         let marketVersion = infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
         let buildVersion = infoDictionary?["CFBundleVersion"] as? String ?? ""
-        let credits = NSAttributedString(
+        let credits = NSMutableAttributedString(
             string: descriptionText,
             attributes: [
                 .font: NSFont.systemFont(ofSize: 12),
                 .foregroundColor: NSColor.secondaryLabelColor,
             ]
         )
+        if let repositoryTitle,
+           let url = URL(string: "https://github.com/zhuanshunjishi2017/markleaf") {
+            credits.append(NSAttributedString(string: "\n"))
+            credits.append(NSAttributedString(string: repositoryTitle, attributes: [
+                .link: url, .font: NSFont.systemFont(ofSize: 12),
+            ]))
+        }
         var options: [NSApplication.AboutPanelOptionKey: Any] = [
             .applicationName: "MarkLeaf",
             .applicationVersion: marketVersion,

@@ -408,7 +408,7 @@ enum L10n {
         "已插入行内代码": "インラインコードを挿入しました",
         "标题 1 – 6": "見出し 1 – 6",
         "放大 / 缩小 / 100%": "拡大 / 縮小 / 100%",
-        "macOS 原生轻量化 Markdown 编辑器": "macOS ネイティブの軽量 Markdown エディタ",
+        "GitHub 仓库": "GitHub リポジトリ",
         "作者：": "作成者：",
         "语言已更改": "言語を変更しました",
         "需要重新启动 MarkLeaf 才能完全生效。": "完全に反映するには MarkLeaf の再起動が必要です。",
@@ -1330,7 +1330,7 @@ enum L10n {
         "标题 1 – 6": "標題 1 – 6",
         "放大 / 缩小 / 100%": "放大 / 縮小 / 100%",
         // 关于面板
-        "macOS 原生轻量化 Markdown 编辑器": "macOS 原生輕量級 Markdown 編輯器",
+        "GitHub 仓库": "GitHub 儲存庫",
                 
         "作者：": "作者：",
         "语言已更改": "語言已變更",
@@ -2267,7 +2267,7 @@ enum L10n {
         "已插入行内代码": "Inline code inserted",
         "标题 1 – 6": "Heading 1 – 6",
         "放大 / 缩小 / 100%": "Zoom In / Out / 100%",
-        "macOS 原生轻量化 Markdown 编辑器": "A lightweight native Markdown editor for macOS",
+        "GitHub 仓库": "GitHub repository",
                 
         "作者：": "Author: ",
         "语言已更改": "Language Changed",

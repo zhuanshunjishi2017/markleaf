@@ -12,7 +12,8 @@ let options = AboutPanel.standardOptions(
         "CFBundleShortVersionString": "1.3.1",
         "CFBundleVersion": "310",
     ],
-    descriptionText: "A lightweight native Markdown editor for macOS"
+    descriptionText: "Markdown without Distraction",
+    repositoryTitle: "GitHub 仓库"
 )
 
 expect(options[.applicationName] as? String == "MarkLeaf",
@@ -23,6 +24,12 @@ expect(options[.version] as? String == "310",
        "build number should be passed as the build version shown in parentheses")
 expect(options[.credits] is NSAttributedString,
        "description should be passed as credits so it renders in the panel info area")
+
+let credits = options[.credits] as! NSAttributedString
+expect(credits.string == "Markdown without Distraction\nGitHub 仓库", "localized repository label")
+let link = credits.attribute(.link, at: credits.length - 1, effectiveRange: nil) as? URL
+expect(link?.absoluteString == "https://github.com/zhuanshunjishi2017/markleaf", "repository URL")
+expect(credits.attribute(.link, at: 0, effectiveRange: nil) == nil, "tagline should not be linked")
 
 // 关于面板图标必须来自 bundle 资源，而不是依赖 LaunchServices 缓存的应用图标；
 // 全新生成、位于临时目录的包否则会退回通用文档图标。

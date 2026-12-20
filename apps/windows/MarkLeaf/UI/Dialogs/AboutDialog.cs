@@ -16,22 +16,6 @@ internal sealed class AboutDialog : Form
             .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
         ?? AppVersionDisplay.Format("1.6.1", "0");
 
-    private static string BuildDate
-    {
-        get
-        {
-            try
-            {
-                var assemblyPath = typeof(AboutDialog).Assembly.Location;
-                return File.GetLastWriteTime(assemblyPath).ToString("yyyy-MM-dd");
-            }
-            catch
-            {
-                return "----";
-            }
-        }
-    }
-
     public AboutDialog()
     {
         Text = Loc.Get("dialog.aboutTitle");
@@ -82,12 +66,12 @@ internal sealed class AboutDialog : Form
         layout.Controls.Add(NewLabel("MarkLeaf", new Font("Times New Roman", 16F, FontStyle.Bold)), 0, 1);
         layout.Controls.Add(NewLabel(Loc.Get("dialog.aboutDescription"), new Font("Times New Roman", 11F, FontStyle.Regular)), 0, 2);
         layout.Controls.Add(NewSeparator(), 0, 3);
-        layout.Controls.Add(NewLabel($"{AppVersion}    {Loc.Format("dialog.aboutDate", BuildDate)}"), 0, 4);
+        layout.Controls.Add(NewLabel(AppVersion), 0, 4);
         layout.Controls.Add(NewLabel(Loc.Format("dialog.aboutAuthor", AuthorName)), 0, 5);
 
         var repoLink = new LinkLabel
         {
-            Text = "GitHub 仓库",
+            Text = Loc.Get("dialog.aboutRepository"),
             AutoSize = true,
             Anchor = AnchorStyles.None,
             Margin = Padding.Empty,
