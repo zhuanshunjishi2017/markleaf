@@ -12,6 +12,8 @@ internal sealed class ColorThemeDialog : Form
     private readonly Action<string, bool, string, string> _apply;
     private readonly ThemeStrip _light = new();
     private readonly ThemeStrip _dark = new();
+    private readonly ComboBox _defaultLight = new();
+    private readonly ComboBox _defaultDark = new();
     private readonly CheckBox _follow = new();
     private readonly Button _addThemeButton = new();
     private readonly Button _openThemeFolderButton = new();
@@ -75,13 +77,26 @@ internal sealed class ColorThemeDialog : Form
             ColumnCount = 1, RowCount = 4, Padding = new Padding(this.ScaleForDpi(12)),
         };
         groups.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        void AddGroup(string key, ThemeStrip strip)
+        void AddGroup(string key, ThemeStrip strip, ComboBox defaults)
         {
-            groups.Controls.Add(new Label { Text = Loc.Get(key), AutoSize = true, Margin = new Padding(this.ScaleForDpi(5)) });
+            var header = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Top };
+            var label = new Label { Text = Loc.Get(key), AutoSize = true, Anchor = AnchorStyles.Left };
+            defaults.AccessibleName = label.Text;
+            defaults.DropDownStyle = ComboBoxStyle.DropDownList;
+            defaults.DisplayMember = nameof(ColorTheme.DisplayName);
+            defaults.Width = this.ScaleForDpi(180);
+            defaults.SelectionChangeCommitted += (_, _) =>
+            {
+                if (defaults.SelectedItem is ColorTheme theme)
+                    SetDefaultTheme(theme);
+            };
+            header.Controls.Add(label);
+            header.Controls.Add(defaults);
+            groups.Controls.Add(header);
             groups.Controls.Add(strip);
         }
-        AddGroup("dialog.colorThemesLight", _light);
-        AddGroup("dialog.colorThemesDark", _dark);
+        AddGroup("prefs.appearance.defaultLightTheme", _light, _defaultLight);
+        AddGroup("prefs.appearance.defaultDarkTheme", _dark, _defaultDark);
         body.Controls.Add(groups);
         _colorPage = body;
         Shown += (_, _) => RevealTheme();
@@ -229,8 +244,11 @@ internal sealed class ColorThemeDialog : Form
 
     private void BuildThemeRow(ThemeStrip panel, IEnumerable<ColorTheme> themes)
     {
+        var defaults = panel == _dark ? _defaultDark : _defaultLight;
+        defaults.Items.Clear();
         foreach (var theme in themes)
         {
+            defaults.Items.Add(theme);
             var button = new ColorThemeButton(theme, GetCurrentThemeColor);
             button.Click += (_, _) => SelectTheme(theme.Id);
             _themeToolTip.SetToolTip(button, theme.DisplayName);
@@ -261,26 +279,33 @@ internal sealed class ColorThemeDialog : Form
         var theme = ColorThemeService.TryGetTheme(id);
         if (theme is null) return;
         var wasDark = ColorThemeService.IsActiveThemeDark();
-        SelectedThemeId = id;
         if (_follow.Checked)
         {
-            if (theme.IsDark) DefaultDarkThemeId = id;
-            else DefaultLightThemeId = id;
-            ApplyImmediately();
+            SetDefaultTheme(theme);
         }
         else
         {
-            _manualThemeId = id;
+            SelectedThemeId = _manualThemeId = id;
             ApplyImmediately();
+            UpdateSelection();
         }
-        UpdateSelection();
         ApplyDialogColors(recreateSystemControls: wasDark != ColorThemeService.IsActiveThemeDark());
         if (focused is not null)
             RestoreFocusWhenReady(focused);
     }
 
+    private void SetDefaultTheme(ColorTheme theme)
+    {
+        if (theme.IsDark) DefaultDarkThemeId = theme.Id;
+        else DefaultLightThemeId = theme.Id;
+        ApplyImmediately();
+        UpdateSelection();
+    }
+
     private void UpdateSelection()
     {
+        _defaultLight.SelectedItem = ColorThemeService.TryGetTheme(DefaultLightThemeId);
+        _defaultDark.SelectedItem = ColorThemeService.TryGetTheme(DefaultDarkThemeId);
         var systemDark = ColorThemeService.IsSystemDarkMode();
         if (_follow.Checked)
             SelectedThemeId = systemDark ? DefaultDarkThemeId : DefaultLightThemeId;
@@ -328,6 +353,9 @@ internal sealed class ColorThemeDialog : Form
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
         var key = keyData & Keys.KeyCode;
+        if (_defaultLight.DroppedDown || _defaultDark.DroppedDown ||
+            (key != Keys.Escape && (_defaultLight.ContainsFocus || _defaultDark.ContainsFocus)))
+            return base.ProcessCmdKey(ref msg, keyData);
         if (key == Keys.Escape)
         {
             Close();
@@ -410,6 +438,7 @@ internal sealed class ColorThemeDialog : Form
     private Color GetCurrentThemeColor(string name, Color fallback) => ColorThemeService.GetActiveColors().TryGetValue(name, out var value) ? value : fallback;
     private void ApplyThemeGroupDpiMetrics()
     {
+        _defaultLight.Width = _defaultDark.Width = this.ScaleForDpi(180);
         _light.ResizeCards();
         _dark.ResizeCards();
     }
