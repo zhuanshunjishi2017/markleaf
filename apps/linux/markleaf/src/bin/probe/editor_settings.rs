@@ -198,8 +198,8 @@ fn open_second_tab(session: &Rc<Session>, context: Rc<Context>) {
     // 两个文档都有「甲段正文」,只等文字会出现第一个标签已经载入的假象。
     // 先等标签数与标题,再等第二个标签独有的正文,确保命令发给已经 ready 的新标签。
     wait_second_tab(session, context.clone(), 80, move |session, context| {
-        let Some(webview) = active_webview(session, &context.window) else { return };
-        read(session, webview, STATE, move |session, state| {
+        // 正文先于异步高亮到达，沿用运行时设置变更的等待逻辑。
+        wait_state(session, context, |state| state["codeTokens"].as_u64().unwrap_or(0) > 0, 60, move |session, context, state| {
             expect!(session, state["text"].as_str().is_some_and(|text| text.contains("第二个标签独有的正文")), "读到的应是第二个标签:{state}");
             expect!(session, state["fontSize"] == "22.00px", "新标签应拿到最新字号:{state}");
             expect!(session, state["codeTokens"].as_u64().unwrap_or(0) > 0, "新标签应拿到最新代码高亮:{state}");

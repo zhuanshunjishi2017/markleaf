@@ -57,7 +57,7 @@ jobs:
           # libxtst6:拖放探针用它合成指针事件(Xvfb 自带 XTEST 扩展,这边只缺客户端库)。
           sudo apt-get install -y --no-install-recommends \
             libgtk-4-dev libadwaita-1-dev libwebkitgtk-6.0-dev \
-            build-essential pkg-config xvfb xauth dbus-x11 weston libpoppler-glib-dev libxtst6 poppler-utils fonts-dejavu-core
+            build-essential pkg-config gdb xvfb xauth dbus-x11 weston libpoppler-glib-dev libxtst6 poppler-utils fonts-dejavu-core
 
       - name: Build editor web bundle
         run: |
@@ -119,9 +119,13 @@ jobs:
         run: |
           cargo build --locked --bin probe
           failed=()
-          for scenario in images lifecycle menu dialogs insert_image objects clipboard drop readonly save_conflict encoding external_change mermaid_save menu_state tabs view_menu workspace_click restart_editor session_restore tab_menu menu_bar close_confirm editor_settings preferences find_replace shortcuts theme_settings help_documents optional_fonts code_formatters; do
+          for scenario in tab_menu editor_settings images lifecycle menu dialogs insert_image objects clipboard drop readonly save_conflict encoding external_change mermaid_save menu_state tabs view_menu workspace_click restart_editor session_restore menu_bar close_confirm preferences find_replace shortcuts theme_settings help_documents optional_fonts code_formatters; do
             echo "::group::probe $scenario"
-            if ! xvfb-run -a -s "-screen 0 1024x768x24" "${CARGO_TARGET_DIR:-target}/debug/probe" "$scenario"; then
+            cmd=("${CARGO_TARGET_DIR:-target}/debug/probe" "$scenario")
+            if [[ "$scenario" == tab_menu ]]; then
+              cmd=(gdb -q -batch --return-child-result -ex "set print thread-events off" -ex run -ex "bt 35" --args "${cmd[@]}")
+            fi
+            if ! xvfb-run -a -s "-screen 0 1024x768x24" "${cmd[@]}"; then
               failed+=("$scenario")
               echo "::error::Linux probe failed: $scenario"
             fi
