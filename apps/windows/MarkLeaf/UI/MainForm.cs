@@ -588,6 +588,12 @@ internal sealed partial class MainForm : Form
             WindowState = FormWindowState.Maximized;
         }
 
+        // 首次布局或最大化后按可用空间恢复目标宽度，不把临时限宽写回设置。
+        if (!_sidebarSplit.Panel1Collapsed)
+        {
+            SetSplitterDistanceSafely(_sidebarSplit, _sidebarExpandedWidth, FixedPanel.Panel1);
+        }
+
         TopMost = _settings.Appearance.TopMostWindow;
         ApplyWindowDarkMode(ColorThemeService.IsActiveThemeDark());
 

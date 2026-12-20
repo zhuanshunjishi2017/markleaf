@@ -22,7 +22,8 @@ internal sealed partial class MainForm
         var split = new LiveSplitContainer
         {
             Dock = DockStyle.Fill,
-            Size = new Size(1280, 740),
+            // HandleCreated 可能早于首次停靠布局，初始宽度也必须使用窗口的实际像素。
+            Size = ClientSize,
             Orientation = Orientation.Vertical,
             FixedPanel = FixedPanel.Panel1,
             SplitterWidth = 1,
@@ -33,7 +34,7 @@ internal sealed partial class MainForm
         _sidebarMinimumWidthDip = 160;
         split.Panel1.Controls.Add(CreateSidebarPanel());
         split.Panel2.Controls.Add(CreateOutlineSplit(outlineWidth));
-        split.HandleCreated += (_, _) => SetSplitterDistanceSafely(split, sidebarWidth, FixedPanel.Panel1);
+        SetSplitterDistanceSafely(split, sidebarWidth, FixedPanel.Panel1);
         split.LiveSplitterMoved += OnSidebarSplitterMoved;
         split.LiveSplitterDragCompleted += OnSidebarSplitterMoved;
         return split;
