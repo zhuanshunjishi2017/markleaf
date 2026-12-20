@@ -157,6 +157,7 @@ pub fn build(state: &CommandState, lang: &str, clipboard_has_content: bool, read
         menu.tr_item("插入超链接…", "insertLink");
         menu.tr_submenu("插入图片", |list| {
             list.tr_item("插入本地图片…", "insertImage");
+            list.tr_item("插入来自互联网的图片…", "insertImageFromUrl");
         });
         menu.tr_submenu("段落", |list| {
             list.tr_item("正文", "setParagraph");
@@ -398,10 +399,11 @@ fn popup_menu(entries: &[Entry], checked: &[&str], on_command: std::rc::Rc<dyn F
     let menu = gtk::PopoverMenu::builder().flags(gtk::PopoverMenuFlags::NESTED).build();
     let weak = menu.downgrade();
     let dispatch: std::rc::Rc<dyn Fn(&str)> = std::rc::Rc::new(move |command| {
-        on_command(command);
+        // 先把焦点交还编辑器，避免新打开的对话框关闭后焦点落在工具栏。
         if let Some(menu) = weak.upgrade() {
             menu.popdown();
         }
+        on_command(command);
     });
     let model = menu_model(entries, &actions, &dispatch, checked, &mut 0, inline);
     menu.set_menu_model(Some(&model));

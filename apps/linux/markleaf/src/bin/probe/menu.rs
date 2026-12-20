@@ -275,7 +275,7 @@ fn dialog_from_main_menu(session: &Rc<Session>, window: Rc<AppWindow>, webview: 
                                     js(session, webview.clone(), STATE, move |session, state| {
                                         expect!(session, state["selection"] == selection_before, "从主菜单打开的对话框取消后选区应恢复:之前 {selection_before},之后 {state}");
                                         println!("[probe] 从主菜单打开的对话框取消后选区仍在,焦点回到编辑器");
-                                        session.finish(Ok(()));
+                                        image_url_from_context_menu(session, window, webview);
                                     });
                                 });
                             },
@@ -283,6 +283,25 @@ fn dialog_from_main_menu(session: &Rc<Session>, window: Rc<AppWindow>, webview: 
                     });
                 },
             );
+        });
+    });
+}
+
+fn image_url_from_context_menu(session: &Rc<Session>, window: Rc<AppWindow>, webview: Rc<webkit::WebView>) {
+    println!("[probe] 右键菜单 › 插入图片 › 插入来自互联网的图片…");
+    request_context_menu(session, webview.clone(), 1, move |session, _| {
+        expect!(session, click_menu_item(webview.as_ref(), "插入图片"), "缺少插入图片子菜单");
+        step(session, 150, move |session| {
+            for label in ["插入本地图片…", "插入来自互联网的图片…"] {
+                let item = find_menu_item(webview.as_ref(), label);
+                expect!(session, item.is_some_and(|w| w.is_mapped() && w.is_sensitive()), "{label} 应可见且可用");
+            }
+            click_menu_item(webview.as_ref(), "插入来自互联网的图片…");
+            with_dialog(session, window.clone(), move |session, dialog| {
+                expect!(session, dialog.heading().as_deref() == Some("插入来自互联网的图片"), "应弹出图片地址输入框");
+                find_button(&dialog, "取消").expect("对话框有「取消」").emit_clicked();
+                wait_closed(session, window, webview, 15, |session| session.finish(Ok(())));
+            });
         });
     });
 }
