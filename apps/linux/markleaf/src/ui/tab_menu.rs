@@ -223,9 +223,9 @@ pub fn present(
     let watched = bar.clone();
     popover.connect_closed(move |popover| {
         release();
-        // 摘下来放到下一轮主循环,否则每次右键都在标签条下留一个浮层。
+        // GTK 4.14 在关闭后仍会处理指针动画帧，等动画结束再解除父子关系。
         let weak = popover.downgrade();
-        gtk::glib::idle_add_local_once(move || {
+        gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(200), move || {
             if let Some(popover) = weak.upgrade() {
                 popover.unparent();
             }

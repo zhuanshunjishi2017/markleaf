@@ -2778,10 +2778,11 @@ impl AppWindow {
             }
             *flag = false;
             drop(flag);
-            // 文档还没载入,但编辑器已经建好:此刻下发字号、缩进、代码高亮、语言等设置,
+            // 文档还没载入,但编辑器已经建好:此刻下发字号、缩进、语言等设置,
             // loadDocument 创建源码编辑器与文档视图时就会用上。消息走已有 command 通道,
             // 不改协议;内核在 documentLoaded=false 时放行这些文档无关的设置。
-            this_for_settings.send_editor_settings(&state_for_styles);
+
+            let highlight = this_for_settings.send_editor_settings(&state_for_styles, true);
             // 重启编辑器的回放:重启前记下的内容与状态原样放回去(脏的照旧脏,干净的照旧
             // 干净)。取走之后清掉,只管这一次载入。
             let restart = state_for_styles.document.borrow_mut().pending_restart.take();
@@ -2817,6 +2818,10 @@ impl AppWindow {
             let document_id = state_for_styles.document.borrow().document_id.clone();
             let load = HostMessage::load_document(&document_id, payload);
             webview.post_to_editor(&load);
+            // 高亮依赖已加载的文档，在 loadDocument 之后按顺序发送。
+            if let Some(value) = highlight {
+                this_for_settings.send_command(&state_for_styles, "setCodeHighlightVisible", &value);
+            }
         });
         let _ = pending_styles;
         // localizeFindBar:载荷键对齐 Windows EditorHostController.SendFindBarLocalization。
@@ -8068,8 +8073,8 @@ impl AppWindow {
         }
     }
 
-    /// 给一个已经 ready 的标签下发编辑器设置。视觉变量走页面入口,其余走内核命令。
-    fn send_editor_settings(self: &Rc<Self>, state: &TabState) {
+    /// 给已 ready 的标签下发设置。首次载入时返回待文档载入后发送的高亮值。
+    fn send_editor_settings(self: &Rc<Self>, state: &Rc<TabState>, defer_highlight: bool) -> Option<String> {
         let (script, commands) = {
             let settings = self.settings.borrow();
             let payload = super::editor_settings::visual_variables(&settings);
@@ -8082,15 +8087,15 @@ impl AppWindow {
         state.webview.run_script(&script);
         let languages = crate::data::code_formatters::available_languages(&self.settings.borrow().code_formatter_paths);
         self.send_formatter_settings(state, &languages);
-        let document_id = state.document.borrow().document_id.clone();
+        let mut highlight = None;
         for (command, text) in commands {
-            state.webview.post_to_editor(&HostMessage::command_with_request(
-                &document_id,
-                0,
-                serde_json::json!({ "command": command, "text": text }),
-                None,
-            ));
+            if defer_highlight && command == "setCodeHighlightVisible" {
+                highlight = Some(text);
+            } else {
+                self.send_command(state, command, &text);
+            }
         }
+        highlight
     }
 
     /// 设置变更后对所有已 ready 的标签重发(偏好设置与未来的设置窗口共用)。
@@ -8098,7 +8103,7 @@ impl AppWindow {
     pub fn apply_editor_settings(self: &Rc<Self>) {
         for state in self.tab_states.borrow().iter() {
             if !state.session.borrow().document_id().is_empty() {
-                self.send_editor_settings(state);
+                self.send_editor_settings(state, false);
             }
         }
     }
