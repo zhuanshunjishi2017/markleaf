@@ -223,7 +223,12 @@ fn right_click_at(session: &Rc<Session>, context: Rc<Context>, x: f64, y: f64, n
         let context = context.clone();
         step(session, 150, move |session| {
             pointer.secondary_button(false);
-            step(session, 400, move |session| next(session, context));
+            // 后续通过菜单项的 clicked 激活命令，不要把合成指针一直留在
+            // 即将切换或移除的标签上，否则旧版 GTK 仍在给它派发 motion。
+            step(session, 200, move |session| {
+                pointer.move_to(0, 0);
+                step(session, 200, move |session| next(session, context));
+            });
         });
     });
 }
