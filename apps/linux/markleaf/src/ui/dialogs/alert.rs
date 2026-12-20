@@ -187,12 +187,19 @@ pub(super) fn present(dialog: &adw::AlertDialog, parent: &impl IsA<gtk::Widget>,
 /// 主菜单收起时焦点停在菜单按钮自己身上;从主菜单打开的对话框,关闭后 libadwaita 也把焦点
 /// 还给它。不交还的话用户接着打字没有反应。焦点在别处(侧栏、另一个对话框)时不动。
 fn return_focus_to_editor(widget: &gtk::Widget, refocus: &Rc<dyn Fn()>) {
-    let on_header = widget
-        .ancestor(adw::ApplicationWindow::static_type())
-        .and_then(|window| window.downcast::<adw::ApplicationWindow>().ok())
-        .and_then(|window| RootExt::focus(&window))
-        .is_some_and(|focused| focused.ancestor(gtk::HeaderBar::static_type()).is_some());
-    if on_header {
+    // present 传入主窗口本身，guard_popover 则传入菜单控件。
+    let window = widget.clone().downcast::<adw::ApplicationWindow>().ok().or_else(|| {
+        widget.ancestor(adw::ApplicationWindow::static_type())?.downcast().ok()
+    });
+    let Some(window) = window else { return };
+    if window.visible_dialog().is_some() {
+        return;
+    }
+    let Some(focused) = RootExt::focus(&window) else { return };
+    // 对话框关闭后 GTK 也可能将焦点还给标题栏外的工具按钮。
+    if focused.ancestor(gtk::HeaderBar::static_type()).is_some()
+        || (widget.is::<adw::ApplicationWindow>() && focused.is::<gtk::Button>())
+    {
         refocus();
     }
 }
