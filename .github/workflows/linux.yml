@@ -148,6 +148,9 @@ jobs:
       - name: Wayland probes under Weston
         if: ${{ !cancelled() && steps.smoke.outcome == 'success' }}
         working-directory: apps/linux
+        # 与 Xvfb 探针相同，托管 runner 不允许 bubblewrap 创建用户映射。
+        env:
+          WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: '1'
         run: |
           cargo build --locked --bin probe
           xvfb-run -a -s "-screen 0 1700x1200x24" dbus-run-session -- bash script/dev/run_wayland.sh "${CARGO_TARGET_DIR:-target}/debug/probe"
