@@ -394,8 +394,17 @@ pub(crate) fn native_menu_checked(
 
 fn popup_menu(entries: &[Entry], checked: &[&str], on_command: std::rc::Rc<dyn Fn(&str)>, inline: bool) -> gtk::Popover {
     let actions = gio::SimpleActionGroup::new();
-    let model = menu_model(entries, &actions, &on_command, checked, &mut 0, inline);
-    let menu = gtk::PopoverMenu::from_model_full(&model, gtk::PopoverMenuFlags::NESTED);
+    // 子菜单不再自行抓取指针，执行命令时由根菜单统一收起整条菜单链。
+    let menu = gtk::PopoverMenu::builder().flags(gtk::PopoverMenuFlags::NESTED).build();
+    let weak = menu.downgrade();
+    let dispatch: std::rc::Rc<dyn Fn(&str)> = std::rc::Rc::new(move |command| {
+        on_command(command);
+        if let Some(menu) = weak.upgrade() {
+            menu.popdown();
+        }
+    });
+    let model = menu_model(entries, &actions, &dispatch, checked, &mut 0, inline);
+    menu.set_menu_model(Some(&model));
     menu.insert_action_group("popup", Some(&actions));
     watch_submenus(menu.upcast_ref());
     menu.upcast()
@@ -408,53 +417,19 @@ fn watch_submenus(parent: &gtk::Widget) {
     while let Some(widget) = child {
         child = widget.next_sibling();
         if let Some(submenu) = widget.downcast_ref::<gtk::PopoverMenu>() {
+            // 仅根菜单抓取外部点击，避免子菜单收起时丢失这次点击。
+            submenu.set_autohide(false);
             let pending = std::rc::Rc::new(Cell::new(None::<glib::SourceId>));
-            // 手动隐藏后 GTK 仍可能保留活动项。除 enter 外也监听行内移动，
-            // 以覆盖指针抓取变化后鼠标直接移回同一行的情况。
-            let reopen = std::rc::Rc::new(Cell::new(false));
-            // GTK 切到相邻条目时也会自行关闭浮层。等抓取切换完再允许重开。
-            let closed = reopen.clone();
-            submenu.connect_unmap(move |menu| {
-                let weak = menu.downgrade();
-                let closed = closed.clone();
-                glib::idle_add_local_once(move || {
-                    if weak.upgrade().is_some_and(|m| !m.is_mapped()) {
-                        closed.set(true);
-                    }
-                });
-            });
             for area in [parent, &widget] {
                 let motion = gtk::EventControllerMotion::new();
                 motion.set_propagation_phase(gtk::PropagationPhase::Capture);
                 let weak = submenu.downgrade();
                 let cancel = pending.clone();
-                let child = weak.clone();
-                let restore = reopen.clone();
                 motion.connect_enter(move |_, _, _| {
                     if let Some(id) = cancel.take() {
                         id.remove();
                     }
-                    if restore.get() {
-                        if let Some(menu) = child.upgrade().filter(|m| !m.is_mapped()) {
-                            restore.set(false);
-                            menu.popup();
-                        }
-                    }
                 });
-                if area == parent {
-                    let child = weak.clone();
-                    let restore = reopen.clone();
-                    motion.connect_motion(move |motion, x, y| {
-                        if !restore.get() || !motion.widget().is_some_and(|row| row.contains(x, y)) {
-                            return;
-                        }
-                        if let Some(menu) = child.upgrade().filter(|m| !m.is_mapped()) {
-                            restore.set(false);
-                            menu.popup();
-                        }
-                    });
-                }
-                let reopen = reopen.clone();
                 let pending = pending.clone();
                 motion.connect_leave(move |_| {
                     if let Some(id) = pending.take() {
@@ -462,14 +437,13 @@ fn watch_submenus(parent: &gtk::Widget) {
                     }
                     let weak = weak.clone();
                     let timer = pending.clone();
-                    let reopen = reopen.clone();
                     pending.set(Some(glib::timeout_add_local_once(std::time::Duration::from_millis(250), move || {
                         timer.take();
-                        let Some(menu) = weak.upgrade().filter(|menu| menu.is_mapped()) else { return };
+                        let Some(menu) = weak.upgrade().filter(|menu| menu.is_mapped() && menu.is_visible()) else { return };
                         let Some(row) = menu.parent() else { return };
                         if pointer_inside(&row) { return; }
-                        menu.set_visible(false);
-                        reopen.set(true);
+                        row.grab_focus();
+                        menu.popdown();
                     })));
                 });
                 area.add_controller(motion);
@@ -479,7 +453,7 @@ fn watch_submenus(parent: &gtk::Widget) {
     }
 }
 
-// 子菜单取得指针抓取时也会触发 leave，按实际指针位置排除这种情况。
+// 指针跨越菜单表面时也会触发 leave，按实际指针位置排除这种情况。
 fn pointer_inside(row: &gtk::Widget) -> bool {
     let Some(device) = row.display().default_seat().and_then(|seat| seat.pointer()) else { return true };
     let (Some(surface), x, y) = device.surface_at_position() else { return false };

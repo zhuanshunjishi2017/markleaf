@@ -255,8 +255,7 @@ fn check_return(session: &Rc<Session>, harness: Rc<Harness>, pointer: super::x11
     use super::x11::root_center;
     let targets = ["甲", "插入图片", "甲", "插入图片"];
     let Some(label) = targets.get(round) else {
-        harness.known.borrow()[4].1.close();
-        session.finish(Ok(()));
+        check_dismiss(session, harness, pointer, 0);
         return;
     };
     let Some((x, y)) = find_menu_item(harness.entry.as_ref(), label).and_then(|w| root_center(&pointer, &w)) else {
@@ -265,11 +264,63 @@ fn check_return(session: &Rc<Session>, harness: Rc<Harness>, pointer: super::x11
     pointer.move_to(x, y);
     step(session, 600, move |session| {
         expect!(session, parent.is_mapped() && !item.is_mapped(), "第 {round} 轮移开应关闭子菜单");
+        let image = find_menu_item(harness.entry.as_ref(), "图片");
+        expect!(session, image.as_ref().is_some_and(|w| w.is_mapped()) == (round % 2 == 1), "第 {round} 轮图片菜单状态错误");
         let Some((x, y)) = root_center(&pointer, &parent) else { return session.fail("无法定位菜单入口") };
         pointer.move_to(x, y);
         step(session, 600, move |session| {
             expect!(session, item.is_mapped(), "第 {round} 轮返回应重新展开子菜单");
+            expect!(session, !image.is_some_and(|w| w.is_mapped()), "相邻菜单不能同时展开");
             check_return(session, harness, pointer, parent, item, round + 1);
+        });
+    });
+}
+
+fn check_dismiss(session: &Rc<Session>, harness: Rc<Harness>, pointer: super::x11::Pointer, round: usize) {
+    use super::x11::root_center;
+    // 覆盖立即点击、子菜单 250ms 收起计时器两侧、完全收起后点击，以及 Esc。
+    let delays = [0, 200, 245, 250, 255, 300, 600];
+    let select = round == delays.len();
+    let escape = round == delays.len() + 1;
+    let Some((x, y)) = find_menu_item(harness.entry.as_ref(), "插入图片").and_then(|w| root_center(&pointer, &w)) else {
+        return session.fail("无法定位插入图片");
+    };
+    pointer.move_to(x, y);
+    step(session, 600, move |session| {
+        expect!(session, find_menu_item(harness.entry.as_ref(), "图片").is_some_and(|w| w.is_mapped()), "插入图片应可再次打开");
+        if select {
+            let Some((x, y)) = find_menu_item(harness.entry.as_ref(), "图片").and_then(|w| root_center(&pointer, &w)) else {
+                return session.fail("无法定位图片命令");
+            };
+            pointer.move_to(x, y);
+        } else if !escape {
+            pointer.move_to(400, 320);
+        }
+        let delay = delays.get(round).copied().unwrap_or(400);
+        step(session, delay, move |session| {
+            if escape {
+                pointer.tap_key(0xff1b);
+            } else {
+                if delay == 600 {
+                    expect!(session, harness.shown_menus() == 1, "单击前只应留下主菜单");
+                }
+                pointer.main_button(true);
+                pointer.main_button(false);
+            }
+            step(session, 400, move |session| {
+                expect!(session, popovers_under(harness.entry.as_ref()).is_empty(), "关闭后不应残留菜单，delay={delay} escape={escape}");
+                expect!(session, harness.focus_is_entry(), "焦点应回到编辑区");
+                expect!(session, harness.events().last() == Some(&Event::Closed(5 + round)), "应收到当前菜单关闭通知");
+                if select {
+                    expect!(session, harness.events().ends_with(&[Event::Command("image".into()), Event::Closed(5 + round)]), "应执行图片命令后关闭");
+                }
+                if escape {
+                    session.finish(Ok(()));
+                } else {
+                    harness.open_menu(6 + round);
+                    step(session, 300, move |session| check_dismiss(session, harness, pointer, round + 1));
+                }
+            });
         });
     });
 }
