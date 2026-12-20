@@ -587,23 +587,25 @@ fn finish_second_window(session: &Rc<Session>, context: Rc<Context>, second: Rc<
                     button.popdown();
                     let root = context.window.gtk_window();
                     root.lookup_action("menu-showAbout").expect("关于菜单动作").activate(None);
-                    let about = gtk::Window::list_toplevels().into_iter()
-                        .filter_map(|w| w.downcast::<gtk::Window>().ok())
-                        .find(|w| w.is_visible() && w.title().as_deref() == Some("关于 MarkLeaf"));
+                    let about = root.visible_dialog().filter(|d| d.title() == "关于 MarkLeaf");
                     expect!(session, about.is_some(), "关于窗口未打开");
                     let dialog = about.unwrap();
                     step(session, 450, move |session| {
-                        expect!(session, find_label(&dialog, "作者：fcz & NaBian").is_some(), "关于窗口署名不完整");
+                        expect!(session, find_label(&dialog, "由 fcz & NaBian 制作").is_some(), "关于窗口署名不完整");
                         if let Some(build) = markleaf::data::updates::current_build() {
-                            let version = format!("当前版本 {}（构建 {build}）", env!("CARGO_PKG_VERSION"));
+                            let version = format!("版本 {}（构建 {build}）", env!("CARGO_PKG_VERSION"));
                             expect!(session, find_label(&dialog, &version).is_some(), "关于窗口缺少版本或构建号");
                         }
-                        let Some(close) = super::widgets::find_button(&dialog, "关闭") else {
+                        expect!(session, find_label(&dialog, "Markdown without Distraction").is_some(), "关于窗口缺少标语");
+                        expect!(session, find_label(&dialog, "GitHub 仓库").is_some(), "关于窗口缺少仓库链接");
+                        let Some(close) = super::widgets::find_all_of_type(&dialog, gtk::Button::static_type())
+                            .into_iter().filter_map(|w| w.downcast::<gtk::Button>().ok())
+                            .find(|b| b.has_css_class("close")) else {
                             return session.fail("关于窗口缺少关闭按钮");
                         };
                         close.emit_clicked();
                         step(session, 350, move |session| {
-                            expect!(session, !dialog.is_visible(), "单击关闭后关于窗口仍然可见");
+                            expect!(session, !dialog.is_mapped() && context.window.gtk_window().visible_dialog().is_none(), "单击关闭后关于窗口仍然可见");
                             session.finish(Ok(()));
                         });
                     });

@@ -6271,17 +6271,60 @@ impl AppWindow {
     }
 
     fn show_about_dialog(self: &Rc<Self>) {
-        let dialog = adw::AboutDialog::builder()
-            .application_name("MarkLeaf")
-            .application_icon(crate::app::APP_ID)
-            .developer_name("fcz & NaBian")
-            .version(super::updates::current_version(self))
-            .comments("Markdown without Distraction")
-            .build();
-        dialog.add_link(
-            &self.tr_text("GitHub 仓库"),
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        content.set_margin_start(20);
+        content.set_margin_end(20);
+        content.set_margin_top(4);
+        content.set_margin_bottom(16);
+        // 直接使用随程序嵌入的图标，开发构建和未刷新图标缓存的桌面也能显示。
+        let png = glib::Bytes::from_static(include_bytes!("../../resources/icon/markleaf-256.png"));
+        let stream = gio::MemoryInputStream::from_bytes(&png);
+        let icon = match gtk::gdk_pixbuf::Pixbuf::from_stream_at_scale(&stream, 224, 224, true, gio::Cancellable::NONE) {
+            Ok(pixbuf) => gtk::Image::from_pixbuf(Some(&pixbuf)),
+            Err(_) => gtk::Image::from_icon_name(crate::app::APP_ID),
+        };
+        icon.set_pixel_size(112);
+        icon.set_margin_bottom(2);
+        content.append(&icon);
+
+        let name = gtk::Label::new(None);
+        name.set_markup(r#"<span font_family="serif" size="xx-large" weight="bold">MarkLeaf</span>"#);
+        content.append(&name);
+        let description = gtk::Label::new(None);
+        description.set_markup(r#"<span font_family="serif" size="large">Markdown without Distraction</span>"#);
+        description.set_wrap(true);
+        description.set_justify(gtk::Justification::Center);
+        description.add_css_class("dim-label");
+        content.append(&description);
+
+        let separator = gtk::Separator::new(gtk::Orientation::Horizontal);
+        separator.set_halign(gtk::Align::Center);
+        separator.set_width_request(180);
+        separator.set_margin_top(6);
+        separator.set_margin_bottom(8);
+        content.append(&separator);
+        let version = crate::data::updates::CURRENT_VERSION;
+        let label = match crate::data::updates::current_build() {
+            Some(build) => self.tr_fmt("版本 %@（构建 %@）", &[&version, &build]),
+            None => self.tr_fmt("版本 %@", &[&version]),
+        };
+        content.append(&gtk::Label::new(Some(&label)));
+        content.append(&gtk::Label::new(Some(&self.tr_fmt("由 %@ 制作", &[&"fcz & NaBian"]))));
+        let homepage = gtk::LinkButton::with_label(
             "https://github.com/zhuanshunjishi2017/markleaf",
+            &self.tr_text("GitHub 仓库"),
         );
+        homepage.set_halign(gtk::Align::Center);
+        content.append(&homepage);
+
+        let toolbar = adw::ToolbarView::new();
+        toolbar.add_top_bar(&adw::HeaderBar::new());
+        toolbar.set_content(Some(&content));
+        let dialog = adw::Dialog::builder()
+            .title(self.tr_text("关于 MarkLeaf"))
+            .content_width(300)
+            .child(&toolbar)
+            .build();
         dialog.present(Some(&self.window));
     }
 
