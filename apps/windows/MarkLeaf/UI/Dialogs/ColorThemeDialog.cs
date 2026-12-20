@@ -18,7 +18,11 @@ internal sealed class ColorThemeDialog : Form
     private readonly Button _addThemeButton = new();
     private readonly Button _openThemeFolderButton = new();
     private readonly Panel _footerSeparator = new() { Dock = DockStyle.Bottom };
-    private readonly Panel _footer = new() { Dock = DockStyle.Bottom };
+    private readonly TableLayoutPanel _footer = new()
+    {
+        Dock = DockStyle.Bottom, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+        ColumnCount = 4, RowCount = 2,
+    };
     private readonly List<ColorThemeButton> _buttons = [];
     private readonly PreferenceSegmentedTab _tabs = new(
         Loc.Get("dialog.themeSettings.colors"), Loc.Get("dialog.themeSettings.typography"));
@@ -77,26 +81,13 @@ internal sealed class ColorThemeDialog : Form
             ColumnCount = 1, RowCount = 4, Padding = new Padding(this.ScaleForDpi(12)),
         };
         groups.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        void AddGroup(string key, ThemeStrip strip, ComboBox defaults)
+        void AddGroup(string key, ThemeStrip strip)
         {
-            var header = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Top };
-            var label = new Label { Text = Loc.Get(key), AutoSize = true, Anchor = AnchorStyles.Left };
-            defaults.AccessibleName = label.Text;
-            defaults.DropDownStyle = ComboBoxStyle.DropDownList;
-            defaults.DisplayMember = nameof(ColorTheme.DisplayName);
-            defaults.Width = this.ScaleForDpi(180);
-            defaults.SelectionChangeCommitted += (_, _) =>
-            {
-                if (defaults.SelectedItem is ColorTheme theme)
-                    SetDefaultTheme(theme);
-            };
-            header.Controls.Add(label);
-            header.Controls.Add(defaults);
-            groups.Controls.Add(header);
+            groups.Controls.Add(new Label { Text = Loc.Get(key), AutoSize = true, Margin = new Padding(this.ScaleForDpi(5)) });
             groups.Controls.Add(strip);
         }
-        AddGroup("prefs.appearance.defaultLightTheme", _light, _defaultLight);
-        AddGroup("prefs.appearance.defaultDarkTheme", _dark, _defaultDark);
+        AddGroup("dialog.colorThemesLight", _light);
+        AddGroup("dialog.colorThemesDark", _dark);
         body.Controls.Add(groups);
         _colorPage = body;
         Shown += (_, _) => RevealTheme();
@@ -132,8 +123,10 @@ internal sealed class ColorThemeDialog : Form
         _pageHost.Controls.Add(_typographyPage);
         ShowPage(_lastPageIndex);
 
-        _footer.Height = this.ScaleForDpi(44); _footer.Padding = new Padding(this.ScaleForDpi(12), this.ScaleForDpi(6), this.ScaleForDpi(12), this.ScaleForDpi(7));
-        _follow.Text = Loc.Get("prefs.appearance.followSystemColor"); _follow.AutoSize = true; _follow.Dock = DockStyle.Left;
+        _footer.Padding = new Padding(this.ScaleForDpi(12), this.ScaleForDpi(6), this.ScaleForDpi(12), this.ScaleForDpi(9));
+        _follow.Text = Loc.Get("prefs.appearance.followSystemColor");
+        _follow.AutoSize = true;
+        _follow.Anchor = AnchorStyles.Left;
         _follow.Checked = followSystem;
         _follow.CheckedChanged += (_, _) =>
         {
@@ -171,15 +164,43 @@ internal sealed class ColorThemeDialog : Form
             ApplyDialogColors();
         };
         _openThemeFolderButton.Click += (_, _) => openThemeFolder();
-        var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Right, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
+        var buttons = new FlowLayoutPanel { AutoSize = true, Anchor = AnchorStyles.Right, Margin = Padding.Empty, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
         buttons.Controls.Add(_openThemeFolderButton); buttons.Controls.Add(_addThemeButton);
         _footerSeparator.Height = this.ScaleForDpi(1);
-        _footer.Controls.Add(buttons); _footer.Controls.Add(_follow);
+        var actions = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, Margin = Padding.Empty };
+        actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        actions.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        actions.Controls.Add(_follow, 0, 0);
+        actions.Controls.Add(buttons, 1, 0);
+        _footer.Controls.Add(actions, 0, 0);
+        _footer.SetColumnSpan(actions, 4);
+        AddDefaultSelector(0, "prefs.appearance.defaultLightTheme", _defaultLight);
+        AddDefaultSelector(2, "prefs.appearance.defaultDarkTheme", _defaultDark);
         Controls.Add(_pageHost); Controls.Add(_tabs); Controls.Add(_footerSeparator); Controls.Add(_footer);
         UpdateSelection();
         ApplyDialogColors();
         ColorThemeService.ThemeChanged += ActiveThemeChanged;
         Disposed += (_, _) => ColorThemeService.ThemeChanged -= ActiveThemeChanged;
+    }
+
+    private void AddDefaultSelector(int column, string key, ComboBox selector)
+    {
+        _footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        _footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        var label = new Label { Text = Loc.Get(key), AutoSize = true, Anchor = AnchorStyles.Left };
+        if (column > 0) label.Margin = new Padding(this.ScaleForDpi(16), 0, 0, 0);
+        selector.AccessibleName = label.Text;
+        selector.DropDownStyle = ComboBoxStyle.DropDownList;
+        selector.DisplayMember = nameof(ColorTheme.DisplayName);
+        selector.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        selector.DropDownWidth = this.ScaleForDpi(200);
+        selector.SelectionChangeCommitted += (_, _) =>
+        {
+            if (selector.SelectedItem is ColorTheme theme)
+                SetDefaultTheme(theme);
+        };
+        _footer.Controls.Add(label, column, 1);
+        _footer.Controls.Add(selector, column + 1, 1);
     }
 
     private void ActiveThemeChanged()
@@ -438,7 +459,7 @@ internal sealed class ColorThemeDialog : Form
     private Color GetCurrentThemeColor(string name, Color fallback) => ColorThemeService.GetActiveColors().TryGetValue(name, out var value) ? value : fallback;
     private void ApplyThemeGroupDpiMetrics()
     {
-        _defaultLight.Width = _defaultDark.Width = this.ScaleForDpi(180);
+        _defaultLight.DropDownWidth = _defaultDark.DropDownWidth = this.ScaleForDpi(200);
         _light.ResizeCards();
         _dark.ResizeCards();
     }
