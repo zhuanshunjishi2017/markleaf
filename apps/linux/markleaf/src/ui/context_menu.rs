@@ -396,7 +396,13 @@ pub(crate) fn native_menu_checked(
 fn popup_menu(entries: &[Entry], checked: &[&str], on_command: std::rc::Rc<dyn Fn(&str)>, inline: bool) -> gtk::Popover {
     let actions = gio::SimpleActionGroup::new();
     // 子菜单不再自行抓取指针，执行命令时由根菜单统一收起整条菜单链。
-    let menu = gtk::PopoverMenu::builder().flags(gtk::PopoverMenuFlags::NESTED).build();
+    // 标签页等单层菜单无需创建嵌套弹窗，也不需要子菜单的焦点看护。
+    let nested = entries.iter().any(|entry| matches!(entry, Entry::Submenu { .. }));
+    let menu = if nested {
+        gtk::PopoverMenu::builder().flags(gtk::PopoverMenuFlags::NESTED).build()
+    } else {
+        gtk::PopoverMenu::builder().build()
+    };
     let weak = menu.downgrade();
     let dispatch: std::rc::Rc<dyn Fn(&str)> = std::rc::Rc::new(move |command| {
         // 先把焦点交还编辑器，避免新打开的对话框关闭后焦点落在工具栏。
@@ -408,7 +414,9 @@ fn popup_menu(entries: &[Entry], checked: &[&str], on_command: std::rc::Rc<dyn F
     let model = menu_model(entries, &actions, &dispatch, checked, &mut 0, inline);
     menu.set_menu_model(Some(&model));
     menu.insert_action_group("popup", Some(&actions));
-    watch_submenus(menu.upcast_ref());
+    if nested {
+        watch_submenus(menu.upcast_ref());
+    }
     menu.upcast()
 }
 
