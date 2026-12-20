@@ -341,7 +341,11 @@ internal sealed class PreferencesDialog : Form
         _followSystemCheck = new CheckBox
         { Text = Loc.Get("prefs.appearance.followSystemColor"), AutoSize = true, FlatStyle = FlatStyle.System };
         _followSystemCheck.CheckedChanged += (_, _) =>
+        {
             _themeCombo.Enabled = !_followSystemCheck.Checked;
+            if (!_followSystemCheck.Checked && _settings.Appearance.FollowSystemColorMode)
+                _themeCombo.SelectedIndex = FindThemeIndex(ColorThemeService.ActiveThemeId);
+        };
 
         _associateMarkdownCheck = new CheckBox
         { Text = Loc.Get("prefs.general.associateMarkdown"), AutoSize = true, FlatStyle = FlatStyle.System };

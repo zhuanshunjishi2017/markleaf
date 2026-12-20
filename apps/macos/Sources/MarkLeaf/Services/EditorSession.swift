@@ -3324,7 +3324,12 @@ extension EditorSession: ThemeSettingsSession {
     }
 
     func setFollowSystemTheme(_ enabled: Bool) {
-        SettingsService.shared.update { $0.followSystemTheme = enabled }
+        guard isFollowSystemTheme != enabled else { return }
+        let rendered = currentThemeId
+        SettingsService.shared.update {
+            if !enabled, let rendered, !rendered.isEmpty { $0.colorTheme = rendered }
+            $0.followSystemTheme = enabled
+        }
         AppWindowManager.shared.applyThemeModeToAll()
         NativeMenuBuilder.refreshIfNeeded()
     }
@@ -3332,14 +3337,14 @@ extension EditorSession: ThemeSettingsSession {
     func setDefaultLightThemeID(_ id: String) {
         SettingsService.shared.update { $0.defaultLightThemeID = id }
         if isFollowSystemTheme {
-            applyFollowSystemTheme()
+            AppWindowManager.shared.applyThemeModeToAll()
         }
     }
 
     func setDefaultDarkThemeID(_ id: String) {
         SettingsService.shared.update { $0.defaultDarkThemeID = id }
         if isFollowSystemTheme {
-            applyFollowSystemTheme()
+            AppWindowManager.shared.applyThemeModeToAll()
         }
     }
 }

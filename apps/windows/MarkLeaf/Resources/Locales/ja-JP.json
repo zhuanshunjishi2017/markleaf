@@ -962,6 +962,7 @@
   "folder.themes": "テーマフォルダー",
   "folder.cache": "キャッシュ",
   "folder.logs": "ログ",
+  "error.invalidThemeFile": "テーマが無効です。有効な配色を含む colors-*.css ファイルを選択してください。",
   "error.themeFolderNotFound": "テーマフォルダーが見つかりません。",
   "error.copyThemeFailed": "テーマファイルのコピーに失敗しました：{0}",
   "error.fileAssociationFailed": "ファイルの関連付けを更新できませんでした。",

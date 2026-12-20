@@ -15,12 +15,9 @@ internal sealed class ColorThemeDialog : Form
     private readonly CheckBox _follow = new();
     private readonly Button _addThemeButton = new();
     private readonly Button _openThemeFolderButton = new();
-    private readonly Panel _separator = new() { Dock = DockStyle.Fill };
     private readonly Panel _footerSeparator = new() { Dock = DockStyle.Bottom };
     private readonly Panel _footer = new() { Dock = DockStyle.Bottom };
     private readonly List<ColorThemeButton> _buttons = [];
-    private readonly Panel _lightHost = new() { Dock = DockStyle.Fill };
-    private readonly Panel _darkHost = new() { Dock = DockStyle.Fill };
     private readonly PreferenceSegmentedTab _tabs = new(
         Loc.Get("dialog.themeSettings.colors"), Loc.Get("dialog.themeSettings.typography"));
     private readonly Panel _pageHost = new() { Dock = DockStyle.Fill };
@@ -31,7 +28,6 @@ internal sealed class ColorThemeDialog : Form
     private readonly Action<string> _applyTypographyStyle;
     private string _selectedTypographyStyle;
     private readonly ToolTip _themeToolTip = new();
-    private readonly bool _systemDark = ColorThemeService.IsSystemDarkMode();
     private string _manualThemeId;
     private static int _lastPageIndex;
     private bool _optionalFontsChecked;
@@ -60,23 +56,35 @@ internal sealed class ColorThemeDialog : Form
         DefaultLightThemeId = ColorThemeService.TryGetTheme(defaultLightThemeId) is { IsDark: false } ? defaultLightThemeId : ColorThemeService.GetDefaultLightThemeId();
         DefaultDarkThemeId = ColorThemeService.TryGetTheme(defaultDarkThemeId) is { IsDark: true } ? defaultDarkThemeId : ColorThemeService.GetDefaultDarkThemeId();
         Text = Loc.Get("dialog.themeSettings.title");
-        FormBorderStyle = FormBorderStyle.FixedDialog;
+        FormBorderStyle = FormBorderStyle.Sizable;
         StartPosition = FormStartPosition.Manual;
         MaximizeBox = MinimizeBox = false;
         ShowInTaskbar = false;
         KeyPreview = true;
         AutoScaleMode = AutoScaleMode.Dpi;
         Font = SystemFonts.MessageBoxFont;
-        Size = new Size(this.ScaleForDpi(600), this.ScaleForDpi(310));
+        MinimumSize = new Size(this.ScaleForDpi(480), this.ScaleForDpi(340));
+        Size = new Size(this.ScaleForDpi(640), this.ScaleForDpi(460));
 
         BuildThemeRow(_light, ColorThemeService.All.Where(theme => !theme.IsDark));
         BuildThemeRow(_dark, ColorThemeService.All.Where(theme => theme.IsDark));
-        var body = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1, Padding = Padding.Empty };
-        body.RowStyles.Add(new RowStyle(SizeType.Percent, 50)); body.RowStyles.Add(new RowStyle(SizeType.Absolute, this.ScaleForDpi(1))); body.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
-        ConfigureThemeHost(_lightHost, _light);
-        ConfigureThemeHost(_darkHost, _dark);
-        body.Controls.Add(_lightHost, 0, 0); body.Controls.Add(_separator, 0, 1); body.Controls.Add(_darkHost, 0, 2);
+        var body = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
+        var groups = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 1, RowCount = 4, Padding = new Padding(this.ScaleForDpi(12)),
+        };
+        groups.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        void AddGroup(string key, ThemeStrip strip)
+        {
+            groups.Controls.Add(new Label { Text = Loc.Get(key), AutoSize = true, Margin = new Padding(this.ScaleForDpi(5)) });
+            groups.Controls.Add(strip);
+        }
+        AddGroup("dialog.colorThemesLight", _light);
+        AddGroup("dialog.colorThemesDark", _dark);
+        body.Controls.Add(groups);
         _colorPage = body;
+        Shown += (_, _) => RevealTheme();
         _typographyPage.Padding = new Padding(this.ScaleForDpi(12), this.ScaleForDpi(8), this.ScaleForDpi(12), this.ScaleForDpi(8));
         foreach (var style in StyleService.Styles)
         {
@@ -111,12 +119,13 @@ internal sealed class ColorThemeDialog : Form
 
         _footer.Height = this.ScaleForDpi(44); _footer.Padding = new Padding(this.ScaleForDpi(12), this.ScaleForDpi(6), this.ScaleForDpi(12), this.ScaleForDpi(7));
         _follow.Text = Loc.Get("prefs.appearance.followSystemColor"); _follow.AutoSize = true; _follow.Dock = DockStyle.Left;
+        _follow.Checked = followSystem;
         _follow.CheckedChanged += (_, _) =>
         {
             var wasDark = ColorThemeService.IsActiveThemeDark();
-            SelectedThemeId = _follow.Checked
-                ? _systemDark ? DefaultDarkThemeId : DefaultLightThemeId
-                : _manualThemeId;
+            if (!_follow.Checked)
+                _manualThemeId = ColorThemeService.ActiveThemeId;
+            SelectedThemeId = _follow.Checked ? ColorThemeService.GetSystemDefaultThemeId() : _manualThemeId;
             ApplyImmediately();
             UpdateSelection();
             ApplyDialogColors(recreateSystemControls: wasDark != ColorThemeService.IsActiveThemeDark());
@@ -128,14 +137,45 @@ internal sealed class ColorThemeDialog : Form
         _openThemeFolderButton.Text = Loc.Get("prefs.appearance.openThemeFolder");
         _openThemeFolderButton.AutoSize = true;
         _openThemeFolderButton.FlatStyle = FlatStyle.System;
-        _addThemeButton.Click += (_, _) => addTheme();
+        _addThemeButton.Click += (_, _) =>
+        {
+            var previous = ColorThemeService.All.ToArray();
+            addTheme();
+            if (previous.SequenceEqual(ColorThemeService.All)) return;
+            foreach (var button in _buttons)
+            {
+                _themeToolTip.SetToolTip(button, null);
+                button.Dispose();
+            }
+            _buttons.Clear();
+            BuildThemeRow(_light, ColorThemeService.All.Where(theme => !theme.IsDark));
+            BuildThemeRow(_dark, ColorThemeService.All.Where(theme => theme.IsDark));
+            ApplyThemeGroupDpiMetrics();
+            UpdateSelection();
+            RevealTheme();
+            ApplyDialogColors();
+        };
         _openThemeFolderButton.Click += (_, _) => openThemeFolder();
         var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Right, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
         buttons.Controls.Add(_openThemeFolderButton); buttons.Controls.Add(_addThemeButton);
         _footerSeparator.Height = this.ScaleForDpi(1);
         _footer.Controls.Add(buttons); _footer.Controls.Add(_follow);
         Controls.Add(_pageHost); Controls.Add(_tabs); Controls.Add(_footerSeparator); Controls.Add(_footer);
-        _follow.Checked = followSystem; UpdateSelection(); ApplyDialogColors();
+        UpdateSelection();
+        ApplyDialogColors();
+        ColorThemeService.ThemeChanged += ActiveThemeChanged;
+        Disposed += (_, _) => ColorThemeService.ThemeChanged -= ActiveThemeChanged;
+    }
+
+    private void ActiveThemeChanged()
+    {
+        if (!_follow.Checked || !IsHandleCreated || IsDisposed) return;
+        BeginInvoke(() =>
+        {
+            if (IsDisposed || !_follow.Checked) return;
+            UpdateSelection();
+            ApplyDialogColors(false);
+        });
     }
 
     public DialogResult Open(Form owner, int? pageIndex = null)
@@ -166,11 +206,9 @@ internal sealed class ColorThemeDialog : Form
         _lastPageIndex = index;
         _colorPage.Visible = index == 0;
         _typographyPage.Visible = index == 1;
-        // The system color-mode option only applies to color schemes. Keep the
-        // footer itself visible for both pages, but hide this checkbox while
-        // browsing typography styles.
-        _follow.Visible = index == 0;
-        if (index == 0) _colorPage.BringToFront(); else _typographyPage.BringToFront();
+        _footer.Visible = index == 0;
+        _footerSeparator.Visible = index == 0;
+        if (index == 0) { _colorPage.BringToFront(); RevealTheme(); } else _typographyPage.BringToFront();
         if (index == 1 && !_optionalFontsChecked)
         {
             _optionalFontsChecked = true;
@@ -243,11 +281,14 @@ internal sealed class ColorThemeDialog : Form
 
     private void UpdateSelection()
     {
+        var systemDark = ColorThemeService.IsSystemDarkMode();
+        if (_follow.Checked)
+            SelectedThemeId = systemDark ? DefaultDarkThemeId : DefaultLightThemeId;
         foreach (var button in _buttons)
         {
             var isModeDefault = button.Theme.Id == (button.Theme.IsDark ? DefaultDarkThemeId : DefaultLightThemeId);
-            button.Selected = _follow.Checked ? isModeDefault && button.Theme.IsDark == _systemDark : button.Theme.Id == SelectedThemeId;
-            button.Emphasized = _follow.Checked && isModeDefault && button.Theme.IsDark != _systemDark;
+            button.Selected = _follow.Checked ? isModeDefault && button.Theme.IsDark == systemDark : button.Theme.Id == SelectedThemeId;
+            button.Emphasized = _follow.Checked && isModeDefault && button.Theme.IsDark != systemDark;
             button.Muted = _follow.Checked && !isModeDefault;
             button.BoldLabel = _follow.Checked ? isModeDefault : button.Theme.Id == SelectedThemeId;
             button.Invalidate();
@@ -263,7 +304,7 @@ internal sealed class ColorThemeDialog : Form
         _typographyPage.BackColor = BackColor;
         foreach (var button in _styleButtons) { button.ApplyThemeColors(colors); button.Invalidate(); }
         _light.BackColor = _dark.BackColor = _footer.BackColor = BackColor;
-        _separator.BackColor = _footerSeparator.BackColor = Get("bg-selected", SystemColors.ControlDark);
+        _footerSeparator.BackColor = Get("bg-selected", SystemColors.ControlDark);
         _follow.BackColor = BackColor;
         _follow.ForeColor = ForeColor;
         foreach (var button in _buttons) button.Invalidate(); UpdateTypographySelection(); Invalidate(true);
@@ -312,12 +353,39 @@ internal sealed class ColorThemeDialog : Form
             _typographyPage.ScrollControlIntoView(button);
             return true;
         }
-        var current = ColorThemeService.TryGetTheme(SelectedThemeId); if (current is null) return base.ProcessCmdKey(ref msg, keyData);
-        var same = ColorThemeService.All.Where(theme => theme.IsDark == current.IsDark).ToArray(); var index = Math.Max(0, Array.FindIndex(same, theme => theme.Id == current.Id));
-        var target = key is Keys.Up or Keys.Down ? ColorThemeService.All.Where(theme => theme.IsDark != current.IsDark).ToArray() : same;
-        if (target.Length == 0) return true;
-        index = key switch { Keys.Left => (index - 1 + target.Length) % target.Length, Keys.Right => (index + 1) % target.Length, _ => Math.Min(index, target.Length - 1) };
-        SelectTheme(target[index].Id); _buttons.First(button => button.Theme.Id == target[index].Id).Focus(); return true;
+        if (_buttons.Count == 0) return true;
+        var current = ActiveControl as ColorThemeButton ?? _buttons.Find(b => b.Selected) ?? _buttons[0];
+        var index = _buttons.IndexOf(current);
+        if (key is Keys.Left or Keys.Right)
+            index = Math.Clamp(index + (key == Keys.Left ? -1 : 1), 0, _buttons.Count - 1);
+        else
+        {
+            var columns = _light.Columns;
+            var lightCount = _light.Controls.Count;
+            var inLight = index < lightCount;
+            var start = inLight ? 0 : lightCount;
+            var count = inLight ? lightCount : _buttons.Count - lightCount;
+            var local = index - start;
+            var column = local % columns;
+            if (key == Keys.Up && local >= columns) index -= columns;
+            else if (key == Keys.Down && local - column + columns < count)
+                index = start + Math.Min(local + columns, count - 1);
+            else if (key == Keys.Down && inLight && lightCount < _buttons.Count)
+                index = Math.Min(lightCount + column, _buttons.Count - 1);
+            else if (key == Keys.Up && !inLight && lightCount > 0)
+                index = Math.Min((lightCount - 1) / columns * columns + column, lightCount - 1);
+        }
+        var target = _buttons[index];
+        SelectTheme(target.Theme.Id);
+        target.Focus();
+        ((Panel)_colorPage).ScrollControlIntoView(target);
+        return true;
+    }
+
+    private void RevealTheme()
+    {
+        if (_colorPage.Visible && _buttons.Find(b => b.Selected) is { } selected)
+            ((Panel)_colorPage).ScrollControlIntoView(selected);
     }
 
     protected override void OnDpiChangedAfterParent(EventArgs e)
@@ -340,30 +408,33 @@ internal sealed class ColorThemeDialog : Form
     }
     private void ApplyImmediately() => _apply(_manualThemeId, _follow.Checked, DefaultLightThemeId, DefaultDarkThemeId);
     private Color GetCurrentThemeColor(string name, Color fallback) => ColorThemeService.GetActiveColors().TryGetValue(name, out var value) ? value : fallback;
-    private void ConfigureThemeHost(Panel host, Control panel) { host.Controls.Add(panel); ApplyThemeGroupDpiMetrics(); }
     private void ApplyThemeGroupDpiMetrics()
     {
-        var horizontalInset = this.ScaleForDpi(12);
-        var verticalInset = this.ScaleForDpi(8);
-        var bottomInset = this.ScaleForDpi(2)
-            + this.ScaleForDpi((int)Math.Round(22d * 2d / 3d));
-        _lightHost.Padding = _darkHost.Padding = Padding.Empty;
-        _light.Padding = _dark.Padding = new Padding(horizontalInset, verticalInset, 0, 0);
-        foreach (var button in _buttons)
-            button.SetBottomSpacing(bottomInset);
+        _light.ResizeCards();
+        _dark.ResizeCards();
     }
 
     private sealed class ThemeStrip : FlowLayoutPanel
     {
-        public ThemeStrip() { Dock = DockStyle.Fill; WrapContents = false; AutoScroll = true; FlowDirection = FlowDirection.LeftToRight; }
-        protected override void OnMouseWheel(MouseEventArgs e) { AutoScrollPosition = new Point(-AutoScrollPosition.X - Math.Sign(e.Delta) * 60, 0); }
-        protected override void WndProc(ref Message m)
+        public int Columns => Math.Max(1, ClientSize.Width / this.ScaleForDpi(132));
+
+        public ThemeStrip()
         {
-            base.WndProc(ref m);
-            ShowScrollBar(Handle, 0, false);
-            ShowScrollBar(Handle, 1, false);
+            Dock = DockStyle.Fill;
+            AutoSize = true;
+            AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            WrapContents = true;
+            Margin = Padding.Empty;
+            SizeChanged += (_, _) => ResizeCards();
         }
-        [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool ShowScrollBar(nint handle, int bar, bool show);
+
+        public void ResizeCards()
+        {
+            if (ClientSize.Width < this.ScaleForDpi(100)) return;
+            var width = ClientSize.Width / Columns;
+            foreach (Control card in Controls)
+                card.Width = Math.Max(1, width - card.Margin.Horizontal);
+        }
     }
 
     private sealed class StyleStrip : FlowLayoutPanel
@@ -394,14 +465,6 @@ internal sealed class ColorThemeDialog : Form
             AutoScrollPosition = new Point(0, Math.Max(0, currentY - Math.Sign(e.Delta) * this.ScaleForDpi(48)));
         }
 
-        protected override void WndProc(ref Message m)
-        {
-            base.WndProc(ref m);
-            ShowScrollBar(Handle, 0, false);
-            ShowScrollBar(Handle, 1, false);
-        }
-
-        [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool ShowScrollBar(nint handle, int bar, bool show);
     }
 
     private sealed class StyleButton : Button
@@ -410,6 +473,9 @@ internal sealed class ColorThemeDialog : Form
         private IReadOnlyDictionary<string, Color> _colors = new Dictionary<string, Color>();
         private readonly Font _nameFont = new(SystemFonts.MessageBoxFont!.FontFamily, 9, FontStyle.Regular, GraphicsUnit.Point);
         private readonly Font _iconFont = new(SystemIconProvider.IconFontName, 12, FontStyle.Regular, GraphicsUnit.Point);
+        private readonly Font _sampleBody;
+        private readonly Font _sampleHeading;
+        private readonly Font _sampleCode = new(FontFamily.GenericMonospace, 9F);
         private bool _missingFontsPressed;
         public StyleDefinition Style { get; }
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)] public bool Selected { get; set; }
@@ -419,10 +485,33 @@ internal sealed class ColorThemeDialog : Form
         public StyleButton(StyleDefinition style)
         {
             Style = style;
+            string[] candidates = style.Id switch
+            {
+                "sans" or "minimal" => ["Segoe UI"],
+                "notebook" => ["LXGW WenKai", "KaiTi", "Comic Sans MS"],
+                "magazine" => ["Georgia"],
+                "latex" => ["Latin Modern Roman", "CMU Serif", "Times New Roman"],
+                "retro-print" => ["KingHwaOldSong", "Huiwen-mincho", "SimSun"],
+                _ => ["Times New Roman"],
+            };
+            _sampleBody = PreviewFont(candidates);
+            _sampleHeading = new Font(_sampleBody.FontFamily, 12F, FontStyle.Bold);
+            AccessibleName = style.DisplayName;
             FlatStyle = FlatStyle.Flat;
             FlatAppearance.BorderSize = 0;
             SetStyle(ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             ApplyDpiMetrics();
+        }
+
+        private static Font PreviewFont(IEnumerable<string> families)
+        {
+            foreach (var name in families)
+            {
+                var font = new Font(name, 10F);
+                if (string.Equals(font.Name, name, StringComparison.OrdinalIgnoreCase)) return font;
+                font.Dispose();
+            }
+            return new Font(FontFamily.GenericSerif, 10F);
         }
 
         public void ApplyThemeColors(IReadOnlyDictionary<string, Color> colors) => _colors = colors;
@@ -461,10 +550,22 @@ internal sealed class ColorThemeDialog : Form
             using (var pen = new Pen(border, borderWidth) { LineJoin = LineJoin.Round })
                 SidebarGdi.DrawRoundedRect(e.Graphics, card, ScaleButtonMetric(8), pen);
             using var font = new Font(_nameFont, Selected ? FontStyle.Bold : FontStyle.Regular);
-            var textBounds = HasMissingFonts
-                ? new Rectangle(content.X, content.Y, Math.Max(0, content.Width - MissingFontsIconWidth), content.Height)
-                : content;
-            TextRenderer.DrawText(e.Graphics, Style.DisplayName, font, textBounds, Get("text-primary", Color.Black), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+            var primary = Get("text-primary", Color.Black);
+            var secondary = Get("text-secondary", Color.Gray);
+            void Line(string text, Font face, int y, int height, Color color)
+            {
+                var line = new Rectangle(content.Left + this.ScaleForDpi(10), content.Top + this.ScaleForDpi(y),
+                    Math.Max(1, content.Width - this.ScaleForDpi(20)), this.ScaleForDpi(height));
+                TextRenderer.DrawText(e.Graphics, text, face, line, color,
+                    TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            }
+            Line("MarkLeaf", _sampleHeading, 5, 24, primary);
+            Line("山川与湖泊 · Ink & Paper", _sampleBody, 31, 21, primary);
+            Line("x = 42", _sampleCode, 54, 19, secondary);
+            var textBounds = new Rectangle(content.X, content.Bottom - this.ScaleForDpi(29),
+                Math.Max(0, content.Width - (HasMissingFonts ? MissingFontsIconWidth : 0)), this.ScaleForDpi(26));
+            TextRenderer.DrawText(e.Graphics, Style.DisplayName, font, textBounds, primary,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
             if (HasMissingFonts)
             {
                 TextRenderer.DrawText(
@@ -480,14 +581,14 @@ internal sealed class ColorThemeDialog : Form
         private int MissingFontsIconWidth => ScaleButtonMetric(26);
         private Rectangle MissingFontsIconBounds => new(
             Width - ScaleButtonMetric(12) - MissingFontsIconWidth,
-            ScaleButtonMetric(5),
+            Height - this.ScaleForDpi(32),
             MissingFontsIconWidth,
-            Height - ScaleButtonMetric(10));
+            this.ScaleForDpi(26));
         public bool IsMissingFontsIconAt(Point point) => HasMissingFonts && MissingFontsIconBounds.Contains(point);
 
         private void ApplyDpiMetrics()
         {
-            Size = new Size(ScaleButtonMetric(96), ScaleButtonMetric(60));
+            Size = new Size(ScaleButtonMetric(96), this.ScaleForDpi(120));
             var spacing = ScaleButtonMetric(8);
             Margin = new Padding(0, 0, spacing, spacing);
         }
@@ -498,6 +599,9 @@ internal sealed class ColorThemeDialog : Form
         {
             if (disposing)
             {
+                _sampleBody.Dispose();
+                _sampleHeading.Dispose();
+                _sampleCode.Dispose();
                 _nameFont.Dispose();
                 _iconFont.Dispose();
             }
@@ -514,7 +618,7 @@ internal sealed class ColorThemeDialog : Form
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)] public bool Emphasized { get; set; }
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)] public bool Muted { get; set; }
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)] public bool BoldLabel { get; set; }
-        public ColorThemeButton(ColorTheme theme, Func<string, Color, Color> currentColor) { Theme = theme; _currentColor = currentColor; FlatStyle = FlatStyle.Flat; FlatAppearance.BorderSize = 0; Font = new Font(SystemFonts.MessageBoxFont!.FontFamily, 7.5F, FontStyle.Regular, GraphicsUnit.Point); SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true); ApplyDpiMetrics(); }
+        public ColorThemeButton(ColorTheme theme, Func<string, Color, Color> currentColor) { Theme = theme; _currentColor = currentColor; FlatStyle = FlatStyle.Flat; FlatAppearance.BorderSize = 0; Font = new Font(SystemFonts.MessageBoxFont!.FontFamily, 9F, FontStyle.Regular, GraphicsUnit.Point); SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true); ApplyDpiMetrics(); }
         protected override void OnDpiChangedAfterParent(EventArgs e) { base.OnDpiChangedAfterParent(e); ApplyDpiMetrics(); Invalidate(); }
         protected override void OnMouseEnter(EventArgs e) { _hovered = true; Invalidate(); base.OnMouseEnter(e); }
         protected override void OnMouseLeave(EventArgs e) { _hovered = false; Invalidate(); base.OnMouseLeave(e); }
@@ -531,7 +635,7 @@ internal sealed class ColorThemeDialog : Form
             var content = new Rectangle(
                 ScaleButtonMetric(9),
                 ScaleButtonMetric(5),
-                ScaleButtonMetric(78),
+                Width - ScaleButtonMetric(18),
                 ScaleButtonMetric(78));
             var square = Rectangle.Inflate(content, width, width);
             var border = Selected || Emphasized
@@ -551,12 +655,14 @@ internal sealed class ColorThemeDialog : Form
             }
             var leftStart = content.Left + content.Width / 3;
             using (var pen = new Pen(Get("theme-light", Color.DodgerBlue), ScaleButtonMetric(3)) { StartCap = LineCap.Round, EndCap = LineCap.Round }) e.Graphics.DrawLine(pen, content.Left + ScaleButtonMetric(8), content.Top + ScaleButtonMetric(9), content.Left + ScaleButtonMetric(14), content.Top + ScaleButtonMetric(9));
-            var lineWidths = new[] { 20, 12, 32, 32, 32 };
+            var lineWidths = new[] { 62, 38, 100, 92, 74 };
+            var startX = leftStart + ScaleButtonMetric(8);
+            var available = content.Right - ScaleButtonMetric(7) - startX;
             for (var i = 0; i < lineWidths.Length; i++)
             {
                 using var pen = new Pen(Get(i == lineWidths.Length - 1 ? "text-secondary" : "text-primary", Color.Gray), ScaleButtonMetric(3)) { StartCap = LineCap.Round, EndCap = LineCap.Round };
                 var y = content.Top + ScaleButtonMetric(10 + i * 13);
-                e.Graphics.DrawLine(pen, leftStart + ScaleButtonMetric(8), y, Math.Min(content.Right - ScaleButtonMetric(7), leftStart + ScaleButtonMetric(8 + lineWidths[i])), y);
+                e.Graphics.DrawLine(pen, startX, y, startX + available * lineWidths[i] / 100, y);
             }
             var labelColor = Muted ? _currentColor("text-secondary", Color.Gray) : _currentColor("text-primary", Color.Black);
             using var labelFont = BoldLabel ? new Font(Font, FontStyle.Bold) : new Font(Font, FontStyle.Regular);
@@ -564,11 +670,10 @@ internal sealed class ColorThemeDialog : Form
         }
         private void ApplyDpiMetrics()
         {
-            Size = new Size(ScaleButtonMetric(96), ScaleButtonMetric(118));
-            Margin = new Padding(0, 0, ScaleButtonMetric(8), Margin.Bottom);
+            Size = new Size(ScaleButtonMetric(132), ScaleButtonMetric(122));
+            Margin = new Padding(ScaleButtonMetric(4));
         }
-        public void SetBottomSpacing(int spacing) => Margin = new Padding(Margin.Left, Margin.Top, Margin.Right, spacing);
-        private int ScaleButtonMetric(int value) => this.ScaleForDpi((int)Math.Round(value * 2d / 3d));
+        private int ScaleButtonMetric(int value) => this.ScaleForDpi((int)Math.Round(value * 0.8));
         private static Color AdjustForMutedTheme(Color color, bool dark)
         {
             const double amount = 0.38;

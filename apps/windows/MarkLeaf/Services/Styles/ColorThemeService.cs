@@ -144,6 +144,9 @@ internal static partial class ColorThemeService
             && fileName.EndsWith(".css", StringComparison.OrdinalIgnoreCase);
     }
 
+    public static bool CanImport(string filePath) =>
+        IsColorThemeFile(filePath) && ParseColorTheme(filePath) is { } theme && !string.IsNullOrWhiteSpace(theme.Id);
+
     private static ColorTheme? ParseColorTheme(string filePath)
     {
         try

@@ -188,6 +188,7 @@ class MainActivity : ComponentActivity() {
     private val quietlyKeptRecoveryIds = mutableSetOf<String>()
     private val showOptionalFonts = mutableStateOf(false)
     // 可选字体的安装状态变过（装/卸）后自增：首选项里排版样式的「缺字体」提示据此重算
+    private val themeRevision = mutableStateOf(0)
     private val optionalFontsRevision = mutableStateOf(0)
     // 侧栏新建文件但未打开工作区：对齐桌面（桌面侧栏无工作区时只提供
     // 「打开文件夹」入口），弹窗引导用户先打开工作区文件夹。
@@ -794,7 +795,13 @@ SafDocumentSource.takePersistablePermission(this, uri)
                     prefs = editorPrefs.value,
                     styleIds = StyleAssets.TYPOGRAPHY_STYLES,
                     missingFontPacks = missingOptionalFontPacks(),
-                    colorThemes = StyleAssets.colorThemes(this@MainActivity),
+                    colorThemes = androidx.compose.runtime.remember(themeRevision.value) {
+                        StyleAssets.colorThemes(this@MainActivity)
+                    },
+                    onThemesChanged = {
+                        themeRevision.value++
+                        if (editorReadyState.value) applyStyles()
+                    },
                     activeColorThemeId = effectiveColorThemeId(),
                     onChange = ::updatePrefs,
                     onClearHistory = ::clearRecentHistory,

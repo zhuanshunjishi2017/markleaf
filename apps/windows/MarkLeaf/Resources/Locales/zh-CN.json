@@ -964,6 +964,7 @@
   "folder.themes": "主题样式文件夹",
   "folder.cache": "缓存目录",
   "folder.logs": "日志目录",
+  "error.invalidThemeFile": "无效的主题文件。请选择包含有效配色的 colors-*.css 文件。",
   "error.themeFolderNotFound": "未找到主题样式文件夹。",
   "error.copyThemeFailed": "无法复制主题文件：{0}",
   "error.fileAssociationFailed": "无法更新文件关联。",

@@ -962,6 +962,7 @@
   "folder.themes": "主題樣式資料夾",
   "folder.cache": "快取目錄",
   "folder.logs": "記錄目錄",
+  "error.invalidThemeFile": "無效的佈景主題檔案。請選擇包含有效配色的 colors-*.css 檔案。",
   "error.themeFolderNotFound": "找不到主題樣式資料夾。",
   "error.copyThemeFailed": "無法複製主題檔案：{0}",
   "error.fileAssociationFailed": "無法更新檔案關聯。",

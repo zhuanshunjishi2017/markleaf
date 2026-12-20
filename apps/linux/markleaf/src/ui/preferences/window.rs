@@ -281,12 +281,15 @@ fn appearance_page(lang: &str, owner: &Rc<AppWindow>, settings: &AppSettings) ->
 
     let themes: Vec<String> = catalog.color_themes.iter().map(|theme| tr(lang, &theme.display_name)).collect();
     let theme_ids = Rc::new(catalog.color_themes.iter().map(|theme| theme.id.clone()).collect::<Vec<_>>());
-    let selected_theme = catalog.color_themes.iter().position(|theme| theme.id == settings.color_theme).unwrap_or(0) as u32;
+    let rendered = owner.current_theme_id();
+    let selected_theme = catalog.color_themes.iter().position(|theme| Some(&theme.id) == rendered.as_ref()).unwrap_or(0) as u32;
     let owner_for_theme = owner.clone();
     let theme_row = tr_combo(lang, "颜色主题", &themes, selected_theme, move |index| {
+        if owner_for_theme.settings().borrow().follow_system_theme { return; }
         if let Some(id) = theme_ids.get(index as usize) {
             let handle = owner_for_theme.settings();
             let mut settings = handle.borrow_mut();
+            if settings.color_theme == *id { return; }
             settings.color_theme = id.clone();
             settings.follow_system_theme = false;
             drop(settings);
@@ -300,11 +303,26 @@ fn appearance_page(lang: &str, owner: &Rc<AppWindow>, settings: &AppSettings) ->
     let dark_ids = Rc::new(catalog.color_themes.iter().filter(|theme| theme.is_dark).map(|theme| theme.id.clone()).collect::<Vec<_>>());
     let light_labels: Vec<String> = catalog.color_themes.iter().filter(|theme| !theme.is_dark).map(|theme| tr(lang, &theme.display_name)).collect();
     let dark_labels: Vec<String> = catalog.color_themes.iter().filter(|theme| theme.is_dark).map(|theme| tr(lang, &theme.display_name)).collect();
+    let sync_rendered = {
+        let theme_row = theme_row.clone();
+        let owner = owner.clone();
+        move || {
+            if let Some(id) = owner.current_theme_id() {
+                let index = crate::export::styles::global().color_themes.iter().position(|t| t.id == id);
+                if let Some(index) = index {
+                    theme_row.set_selected(index as u32);
+                }
+            }
+        }
+    };
+    let sync_light = sync_rendered.clone();
+    let sync_dark = sync_rendered.clone();
     let owner_for_light = owner.clone();
     let light = tr_combo(lang, "默认浅色主题", &light_labels, light_ids.iter().position(|id| id == &settings.default_light_theme_id).unwrap_or(0) as u32, move |index| {
         if let Some(id) = light_ids.get(index as usize) {
             owner_for_light.settings().borrow_mut().default_light_theme_id = id.clone();
             commit(&owner_for_light);
+            sync_light();
         }
     });
     let owner_for_dark = owner.clone();
@@ -312,6 +330,7 @@ fn appearance_page(lang: &str, owner: &Rc<AppWindow>, settings: &AppSettings) ->
         if let Some(id) = dark_ids.get(index as usize) {
             owner_for_dark.settings().borrow_mut().default_dark_theme_id = id.clone();
             commit(&owner_for_dark);
+            sync_dark();
         }
     });
     light.set_sensitive(settings.follow_system_theme);
@@ -321,7 +340,11 @@ fn appearance_page(lang: &str, owner: &Rc<AppWindow>, settings: &AppSettings) ->
 
     let owner_for_follow = owner.clone();
     let follow = tr_switch(lang, "与操作系统同步", settings.follow_system_theme, move |on| {
-        owner_for_follow.settings().borrow_mut().follow_system_theme = on;
+        crate::ui::theme_settings::set_follow_system(&owner_for_follow, on);
+        theme_row.set_sensitive(!on);
+        light.set_sensitive(on);
+        dark.set_sensitive(on);
+        sync_rendered();
         commit(&owner_for_follow);
     });
     document.add(&follow);

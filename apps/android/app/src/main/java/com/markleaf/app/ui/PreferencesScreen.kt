@@ -48,6 +48,7 @@ fun PreferencesScreen(
     missingFontPacks: Map<String, List<String>>,
     colorThemes: List<StyleAssets.ColorTheme>,
     activeColorThemeId: String,
+    onThemesChanged: () -> Unit,
     onChange: (EditorPrefs) -> Unit,
     onClearHistory: () -> Unit,
     onOpenRecoveryList: () -> Unit,
@@ -59,8 +60,12 @@ fun PreferencesScreen(
     var showStatusBarSettings by remember { mutableStateOf(false) }
     var showClearHistoryConfirm by remember { mutableStateOf(false) }
     var showResetConfirm by remember { mutableStateOf(false) }
-    val lightThemes = colorThemes.filter { !it.isDark }
-    val darkThemes = colorThemes.filter { it.isDark }
+    var showThemes by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    if (showThemes) {
+        ThemeSettingsDialog(prefs, colorThemes, activeColorThemeId, styleIds, missingFontPacks, onChange, onThemesChanged) {
+            showThemes = false
+        }
+    }
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
         Column(modifier = Modifier.fillMaxSize()) {
             // 退出走系统返回手势（BackHandler 已接管），不再放页内返回按钮
@@ -163,49 +168,16 @@ fun PreferencesScreen(
                 // ===== 外观（对齐桌面「外观」页签「文档外观」组）=====
                 SectionTitle(L10n.t("外观"))
                 GroupHeader(L10n.t("文档外观"))
-                ChipRow(
-                    label = L10n.t("排版样式"),
-                    options = styleIds.map { L10n.t(it.second) },
-                    selected = L10n.t(styleIds.firstOrNull { it.first == prefs.styleId }?.second ?: ""),
-                    // 按样式 ID 查缺失的包：选项是本地化后的样式名，与 ID 一一对应
-                    notes = buildMap {
-                        styleIds.forEach { (id, name) ->
-                            if (!missingFontPacks[id].isNullOrEmpty()) put(L10n.t(name), L10n.t("缺字体"))
-                        }
-                    },
-                    onSelect = { display ->
-                        styleIds.firstOrNull { L10n.t(it.second) == display }
-                            ?.let { onChange(prefs.copy(styleId = it.first)) }
-                    },
-                )
-                // 与桌面一致：这里显示当前实际渲染的主题；开启系统同步时
-                // 该项只读，默认浅/深色主题分别由下面两行控制。
-                ThemeChipRow(
-                    label = L10n.t("颜色主题"),
-                    options = colorThemes,
-                    selectedId = activeColorThemeId,
-                    enabled = !prefs.followSystemTheme,
-                    onSelect = { id -> onChange(prefs.copy(colorTheme = id)) },
-                )
-                SwitchRow(
-                    label = L10n.t("与操作系统同步"),
-                    checked = prefs.followSystemTheme,
-                    onChange = { onChange(prefs.copy(followSystemTheme = it)) },
-                )
-                ThemeChipRow(
-                    label = L10n.t("默认浅色主题"),
-                    options = lightThemes,
-                    selectedId = prefs.defaultLightTheme,
-                    enabled = prefs.followSystemTheme,
-                    onSelect = { id -> onChange(prefs.copy(defaultLightTheme = id)) },
-                )
-                ThemeChipRow(
-                    label = L10n.t("默认深色主题"),
-                    options = darkThemes,
-                    selectedId = prefs.defaultDarkTheme,
-                    enabled = prefs.followSystemTheme,
-                    onSelect = { id -> onChange(prefs.copy(defaultDarkTheme = id)) },
-                )
+                val currentTheme = colorThemes.find { it.id == activeColorThemeId }?.name
+                val currentStyle = styleIds.find { it.first == prefs.styleId }?.second
+                Column(Modifier.fillMaxWidth().clickable { showThemes = true }.padding(vertical = 12.dp)) {
+                    Text(L10n.t("主题设置"), style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        listOfNotNull(currentTheme, currentStyle).joinToString(" · ") { L10n.t(it) },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 SwitchRow(
                     label = L10n.t("显示代码高亮"),
                     checked = prefs.codeHighlight,
@@ -641,50 +613,7 @@ private fun ChipRow(
 }
 
 @Composable
-private fun ThemeChipRow(
-    label: String,
-    options: List<StyleAssets.ColorTheme>,
-    selectedId: String,
-    onSelect: (String) -> Unit,
-    enabled: Boolean = true,
-) {
-    val compact = LocalConfiguration.current.screenWidthDp < 600
-    @Composable
-    fun Options() {
-        androidx.compose.foundation.layout.FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
-            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(2.dp),
-        ) {
-            options.forEach { option ->
-                FilterChip(
-                    selected = option.id == selectedId,
-                    onClick = { onSelect(option.id) },
-                    enabled = enabled,
-                    label = { Text(L10n.t(option.name), style = MaterialTheme.typography.labelMedium) },
-                )
-            }
-        }
-    }
-    if (compact) {
-        Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-            Text(label, style = MaterialTheme.typography.bodyLarge,
-                color = if (enabled) MaterialTheme.colorScheme.onSurface
-                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
-            Options()
-        }
-    } else {
-        Row(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge,
-                color = if (enabled) MaterialTheme.colorScheme.onSurface
-                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
-            androidx.compose.foundation.layout.Box(modifier = Modifier.weight(2.2f)) { Options() }
-        }
-    }
-}
-
-@Composable
-private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,

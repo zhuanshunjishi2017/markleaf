@@ -26,6 +26,7 @@ internal sealed partial class MainForm
     private void ToggleFollowSystemColorMode()
     {
         var follow = !_settings.Appearance.FollowSystemColorMode;
+        if (!follow) _settings.ColorTheme = _colorTheme;
         _settings.Appearance.FollowSystemColorMode = follow;
         ApplyEffectiveColorTheme();
         SaveSettings();
@@ -305,6 +306,12 @@ internal sealed partial class MainForm
         if (!File.Exists(sourceFile))
             return;
 
+        if (!ColorThemeService.CanImport(sourceFile))
+        {
+            ShowMessage(this, Loc.Get("error.invalidThemeFile"), "MarkLeaf",
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
         var destFile = Path.Combine(directory, Path.GetFileName(sourceFile));
         if (File.Exists(destFile))
         {

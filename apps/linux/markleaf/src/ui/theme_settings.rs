@@ -26,8 +26,8 @@ pub fn show(owner: Rc<AppWindow>) {
         .title(tr(&lang, "主题设置"))
         .transient_for(owner.gtk_window())
         .modal(true)
-        .default_width(680)
-        .default_height(620)
+        .default_width(640)
+        .default_height(480)
         .build();
     let header = gtk::HeaderBar::new();
     let done = gtk::Button::with_label(&tr(&lang, "完成"));
@@ -54,16 +54,18 @@ pub fn show(owner: Rc<AppWindow>) {
 
     fill_colors(&owner, &colors, &styles_box);
     fill_styles(&owner, &styles_box);
-    stack.add_titled(&scroll(&colors), Some("colors"), &tr(&lang, "颜色主题"));
-    stack.add_titled(&scroll(&styles_box), Some("styles"), &tr(&lang, "排版样式"));
+    stack.add_titled_with_icon(&scroll(&colors), Some("colors"), &tr(&lang, "颜色主题"), "color-select-symbolic");
+    stack.add_titled_with_icon(&scroll(&styles_box), Some("styles"), &tr(&lang, "排版样式"), "font-select-symbolic");
     stack.set_visible_child_name("colors");
 
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&header);
     toolbar.set_content(Some(&stack));
     window.set_content(Some(&toolbar));
-    let window_for_done = window.clone();
-    done.connect_clicked(move |_| window_for_done.close());
+    let window_for_done = window.downgrade();
+    done.connect_clicked(move |_| {
+        if let Some(window) = window_for_done.upgrade() { window.close(); }
+    });
     window.present();
 }
 
@@ -75,7 +77,19 @@ fn scroll(child: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
         .build()
 }
 
-/// 颜色页:浅色 / 深色两组主题、跟随系统与默认主题、导入主题的入口。
+/// 关闭系统同步时将当前有效配色保留为手动配色。
+pub(super) fn set_follow_system(owner: &AppWindow, enabled: bool) {
+    let rendered = owner.current_theme_id();
+    let handle = owner.settings();
+    let mut settings = handle.borrow_mut();
+    if settings.follow_system_theme && !enabled {
+        if let Some(id) = rendered {
+            settings.color_theme = id;
+        }
+    }
+    settings.follow_system_theme = enabled;
+}
+
 fn fill_colors(owner: &Rc<AppWindow>, container: &gtk::Box, styles_box: &gtk::Box) {
     while let Some(child) = container.first_child() {
         container.remove(&child);
@@ -87,16 +101,37 @@ fn fill_colors(owner: &Rc<AppWindow>, container: &gtk::Box, styles_box: &gtk::Bo
 
     let light_group = adw::PreferencesGroup::builder().title(tr(&lang, "浅色")).build();
     let dark_group = adw::PreferencesGroup::builder().title(tr(&lang, "深色")).build();
+    let grid = || gtk::FlowBox::builder()
+        .homogeneous(true)
+        .selection_mode(gtk::SelectionMode::None)
+        .min_children_per_line(1)
+        .max_children_per_line(4)
+        .column_spacing(6)
+        .row_spacing(6)
+        .build();
+    let light_grid = grid();
+    let dark_grid = grid();
+    light_group.add(&light_grid);
+    dark_group.add(&dark_grid);
     let mut light_count = 0;
+    let mut checks = Vec::new();
+    let mut rows = Vec::new();
     let mut dark_count = 0;
     for theme in &catalog.color_themes {
-        let group = if theme.is_dark { &dark_group } else { &light_group };
+        let grid = if theme.is_dark { &dark_grid } else { &light_grid };
         if theme.is_dark {
             dark_count += 1;
         } else {
             light_count += 1;
         }
-        group.add(&theme_row(owner, container, styles_box, theme, &lang, effective.as_deref(), !settings.follow_system_theme));
+        let (row, check) = theme_row(theme, &lang, effective.as_deref(), !settings.follow_system_theme);
+        checks.push((theme.id.clone(), check));
+        rows.push((theme.id.clone(), row.clone()));
+        let card = gtk::ListBox::new();
+        card.set_selection_mode(gtk::SelectionMode::None);
+        card.add_css_class("boxed-list");
+        card.append(&row);
+        grid.insert(&card, -1);
     }
     if light_count > 0 {
         container.append(&light_group);
@@ -105,7 +140,7 @@ fn fill_colors(owner: &Rc<AppWindow>, container: &gtk::Box, styles_box: &gtk::Bo
         container.append(&dark_group);
     }
 
-    // 跟随系统:打开时按系统深浅在默认浅色 / 深色主题之间切;关掉后回到手动选的主题。
+    // 跟随系统:打开时按系统深浅在默认浅色 / 深色主题之间切;关闭时保留当前配色。
     let system_group = adw::PreferencesGroup::builder().title(tr(&lang, "外观")).build();
     let follow = adw::SwitchRow::builder()
         .title(tr(&lang, "与操作系统同步"))
@@ -128,26 +163,60 @@ fn fill_colors(owner: &Rc<AppWindow>, container: &gtk::Box, styles_box: &gtk::Bo
     );
     light_combo.set_sensitive(settings.follow_system_theme);
     dark_combo.set_sensitive(settings.follow_system_theme);
+    light_combo.set_visible(settings.follow_system_theme);
+    dark_combo.set_visible(settings.follow_system_theme);
     system_group.add(&light_combo);
     system_group.add(&dark_combo);
-    container.append(&system_group);
+    container.prepend(&system_group);
 
-    {
+    let update_checks = {
         let owner = owner.clone();
-        let container = container.clone();
-        let styles_box = styles_box.clone();
-        follow.connect_active_notify(move |row| {
-            owner.settings().borrow_mut().follow_system_theme = row.is_active();
+        move || {
+            let current = owner.current_theme_id();
+            for (id, check) in &checks {
+                check.set_visible(current.as_ref() == Some(id));
+            }
+        }
+    };
+    for (id, row) in &rows {
+        let id = id.clone();
+        let owner = owner.clone();
+        let update_checks = update_checks.clone();
+        row.connect_activated(move |_| {
+            let handle = owner.settings();
+            if handle.borrow().follow_system_theme { return; }
+            handle.borrow_mut().color_theme = id.clone();
             persist_and_apply(&owner);
-            fill_colors(&owner, &container, &styles_box);
+            update_checks();
         });
     }
     {
         let owner = owner.clone();
+        let light = light_combo.clone();
+        let dark = dark_combo.clone();
+        let update_checks = update_checks.clone();
+        follow.connect_active_notify(move |switch| {
+            let enabled = switch.is_active();
+            set_follow_system(&owner, enabled);
+            for combo in [&light, &dark] {
+                combo.set_sensitive(enabled);
+                combo.set_visible(enabled);
+            }
+            for (_, row) in &rows {
+                row.set_sensitive(!enabled);
+            }
+            persist_and_apply(&owner);
+            update_checks();
+        });
+    }
+    {
+        let owner = owner.clone();
+        let update_checks = update_checks.clone();
         light_combo.connect_selected_notify(move |row| {
             if let Some((id, _)) = light_themes.get(row.selected() as usize) {
                 owner.settings().borrow_mut().default_light_theme_id = id.clone();
                 persist_and_apply(&owner);
+                update_checks();
             }
         });
     }
@@ -157,15 +226,17 @@ fn fill_colors(owner: &Rc<AppWindow>, container: &gtk::Box, styles_box: &gtk::Bo
             if let Some((id, _)) = dark_themes.get(row.selected() as usize) {
                 owner.settings().borrow_mut().default_dark_theme_id = id.clone();
                 persist_and_apply(&owner);
+                update_checks();
             }
         });
     }
 
     let actions = adw::PreferencesGroup::new();
     let owner_for_add = owner.clone();
-    let colors_for_add = container.clone();
+    let colors_for_add = container.downgrade();
     let styles_for_add = styles_box.clone();
     actions.add(&action_row(&tr(&lang, "添加主题…"), move || {
+        let Some(colors_for_add) = colors_for_add.upgrade() else { return };
         prompt_import(&owner_for_add, &colors_for_add, &styles_for_add);
     }));
     let owner_for_folder = owner.clone();
@@ -176,63 +247,62 @@ fn fill_colors(owner: &Rc<AppWindow>, container: &gtk::Box, styles_box: &gtk::Bo
 }
 
 fn theme_row(
-    owner: &Rc<AppWindow>,
-    container: &gtk::Box,
-    styles_box: &gtk::Box,
     theme: &ColorTheme,
     lang: &str,
     effective: Option<&str>,
     enabled: bool,
-) -> adw::ActionRow {
+) -> (adw::ActionRow, gtk::Image) {
     let row = adw::ActionRow::builder()
         .title(tr(lang, &theme.display_name))
         .activatable(true)
         .build();
     // 跟随系统时手动配色不可选(对齐 macOS:themeTable.isEnabled = !followsSystem)。
     row.set_sensitive(enabled);
+    row.set_title_lines(1);
+    row.set_tooltip_text(Some(&tr(lang, &theme.display_name)));
     row.add_prefix(&swatch(theme));
     let check = gtk::Image::from_icon_name("object-select-symbolic");
     check.set_visible(effective == Some(theme.id.as_str()));
     row.add_suffix(&check);
-    let owner = owner.clone();
-    let container = container.clone();
-    let styles_box = styles_box.clone();
-    let id = theme.id.clone();
-    row.connect_activated(move |_| {
-        {
-            let handle = owner.settings();
-            let mut settings = handle.borrow_mut();
-            settings.color_theme = id.clone();
-            // 显式选了一个配色:不再跟随系统。
-            settings.follow_system_theme = false;
-        }
-        persist_and_apply(&owner);
-        fill_colors(&owner, &container, &styles_box);
-    });
-    row
+    (row, check)
 }
 
-/// 主题的小色块:背景色 + 左侧强调色,边框随深浅取白/黑。
+/// 按主题的实际颜色绘制侧栏、标题和正文。
 fn swatch(theme: &ColorTheme) -> gtk::DrawingArea {
     let area = gtk::DrawingArea::new();
-    area.set_content_width(28);
-    area.set_content_height(18);
+    area.set_content_width(68);
+    area.set_content_height(36);
     area.set_valign(gtk::Align::Center);
     let background = styles::css_color(&theme.css, "--bg-primary").unwrap_or((1.0, 1.0, 1.0));
+    let sidebar = styles::css_color(&theme.css, "--bg-secondary").unwrap_or(background);
+    let text = styles::css_color(&theme.css, "--text-primary")
+        .unwrap_or(if theme.is_dark { (0.9, 0.9, 0.9) } else { (0.16, 0.16, 0.16) });
     let accent = styles::css_color(&theme.css, "--theme-light").unwrap_or((0.0, 0.47, 0.9));
     let border = if theme.is_dark { (1.0, 1.0, 1.0) } else { (0.0, 0.0, 0.0) };
     area.set_draw_func(move |_, cr, width, height| {
         let width = f64::from(width);
         let height = f64::from(height);
         rounded_rect(cr, 0.5, 0.5, width - 1.0, height - 1.0, 4.0);
-        cr.set_source_rgb(background.0, background.1, background.2);
-        let _ = cr.fill_preserve();
+        let _ = cr.save();
+        cr.clip();
+        for (color, x, y, w, h) in [
+            (background, 0.0, 0.0, width, height),
+            (sidebar, 0.0, 0.0, 20.0, height),
+            (accent, 5.0, 6.0, 10.0, 2.0),
+            (text, 26.0, 6.0, 21.0, 3.0),
+            (text, 26.0, 15.0, 36.0, 2.0),
+            (text, 26.0, 21.0, 32.0, 2.0),
+            (text, 26.0, 27.0, 24.0, 2.0),
+        ] {
+            cr.set_source_rgb(color.0, color.1, color.2);
+            cr.rectangle(x, y, w, h);
+            let _ = cr.fill();
+        }
+        let _ = cr.restore();
+        rounded_rect(cr, 0.5, 0.5, width - 1.0, height - 1.0, 4.0);
         cr.set_source_rgba(border.0, border.1, border.2, 0.3);
         cr.set_line_width(1.0);
         let _ = cr.stroke();
-        rounded_rect(cr, 3.0, 4.0, 4.0, height - 8.0, 2.0);
-        cr.set_source_rgb(accent.0, accent.1, accent.2);
-        let _ = cr.fill();
     });
     area
 }
@@ -276,6 +346,27 @@ fn fill_styles(owner: &Rc<AppWindow>, container: &gtk::Box) {
             .title(tr(&lang, &style.display_name))
             .activatable(true)
             .build();
+        let family = match style.id.as_str() {
+            "minimal" | "sans" => "Sans",
+            "notebook" => "LXGW WenKai,KaiTi,cursive",
+            "magazine" => "Georgia,DejaVu Serif,serif",
+            "latex" => "Latin Modern Roman,CMU Serif,Times New Roman,serif",
+            "retro-print" => "KingHwaOldSong,Huiwen-mincho,serif",
+            _ => "serif",
+        };
+        let preview = gtk::Label::builder()
+            .xalign(0.0)
+            .width_chars(27)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .lines(2)
+            .margin_top(10)
+            .margin_bottom(10)
+            .build();
+        preview.set_markup(&format!(
+            r#"<span font_family="{family}"><b><big>MarkLeaf</big></b>
+山川与湖泊 · Ink &amp; Paper</span>  <tt>x = 42</tt>"#
+        ));
+        row.add_suffix(&preview);
         if !missing.is_empty() {
             let families: Vec<&str> = missing.iter().flat_map(|families| families.iter().copied()).collect();
             let subtitle = owner.tr_fmt("缺少字体：%@", &[&families.join("、")]);
@@ -288,9 +379,10 @@ fn fill_styles(owner: &Rc<AppWindow>, container: &gtk::Box) {
         check.set_visible(style.id == settings.markdown_style);
         row.add_suffix(&check);
         let owner = owner.clone();
-        let container = container.clone();
+        let container = container.downgrade();
         let id = style.id.clone();
         row.connect_activated(move |_| {
+            let Some(container) = container.upgrade() else { return };
             owner.settings().borrow_mut().markdown_style = id.clone();
             persist_and_apply(&owner);
             fill_styles(&owner, &container);

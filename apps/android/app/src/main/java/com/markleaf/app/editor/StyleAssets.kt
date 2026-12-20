@@ -18,7 +18,13 @@ object StyleAssets {
     const val FALLBACK_DARK_THEME = "colors-dark"
 
     /** 颜色主题（@name 为 css 元数据原文名，展示时经 L10n；isDark 来自 @mode）。 */
-    data class ColorTheme(val id: String, val name: String, val isDark: Boolean)
+    data class ColorTheme(val id: String, val name: String, val isDark: Boolean, val preview: Map<String, Int> = emptyMap())
+
+    private val previewColor = Regex("""--(bg-primary|bg-secondary|text-primary|theme-light|icon)\s*:\s*#([0-9A-Fa-f]{6})\s*;""")
+
+    internal fun previewColors(css: String): Map<String, Int> = previewColor.findAll(css).associate {
+        it.groupValues[1] to (it.groupValues[2].toInt(16) or 0xff000000.toInt())
+    }
 
     /** 排版样式（id 对齐 styles 目录下同名排版 css 文件名）。
      *  第二项是显示名（简体原文，作 L10n 键），展示时经 L10n 翻译。 */
@@ -85,7 +91,7 @@ object StyleAssets {
     fun readBaseCss(context: Context): String = read(context, BASE_CSS)
 
     fun readColorThemeCss(context: Context, themeId: String): String =
-        read(context, "editor/styles/$themeId.css")
+        userThemes(context)[themeId]?.css ?: read(context, "editor/styles/$themeId.css")
 
     fun readTypographyCss(context: Context, styleId: String): String =
         read(context, "editor/styles/$styleId.css")
@@ -106,16 +112,35 @@ object StyleAssets {
     @Volatile
     private var cachedThemes: List<ColorTheme>? = null
 
-    /** 颜色主题目录（按文件名排序，缓存一次；与桌面 StyleManager 同构）。 */
+    @Volatile
+    private var imported: Map<String, UserThemes.Candidate>? = null
+
+    @Synchronized
+    private fun userThemes(context: Context): Map<String, UserThemes.Candidate> =
+        imported ?: UserThemes.load(context).associateBy { it.theme.id }.also { imported = it }
+
+    @Synchronized
+    internal fun install(context: Context, candidate: UserThemes.Candidate) {
+        UserThemes.save(context, candidate)
+        imported = userThemes(context) + (candidate.theme.id to candidate)
+    }
+
     fun colorThemes(context: Context): List<ColorTheme> {
+        val users = userThemes(context)
+        if (users.isEmpty()) return bundled(context)
+        return bundled(context).filterNot { it.id in users } + users.values.map { it.theme }
+    }
+
+    private fun bundled(context: Context): List<ColorTheme> {
         cachedThemes?.let { return it }
         val themes = context.assets.list("editor/styles").orEmpty()
             .filter { it.startsWith("colors-") && it.endsWith(".css") }
             .sorted()
             .map { fileName ->
                 val id = fileName.removeSuffix(".css")
-                val (name, isDark) = parseThemeMeta(read(context, "editor/styles/$fileName"))
-                ColorTheme(id, name.ifEmpty { id }, isDark)
+                val css = read(context, "editor/styles/$fileName")
+                val (name, isDark) = parseThemeMeta(css)
+                ColorTheme(id, name.ifEmpty { id }, isDark, previewColors(css))
             }
         cachedThemes = themes
         return themes

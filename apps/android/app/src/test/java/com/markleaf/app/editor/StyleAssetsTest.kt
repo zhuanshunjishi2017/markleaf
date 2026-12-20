@@ -181,6 +181,16 @@ class StyleAssetsBundledTest {
     private val context = ApplicationProvider.getApplicationContext<android.content.Context>()
 
     @Test
+    fun everyBundledThemeProvidesPreviewColors() {
+        val themes = StyleAssets.colorThemes(context)
+        assertTrue(themes.any { it.isDark } && themes.any { !it.isDark })
+        themes.forEach { theme ->
+            assertTrue(theme.id, theme.preview.keys.containsAll(listOf("bg-primary", "bg-secondary", "text-primary")))
+            assertTrue(theme.id, theme.preview["bg-primary"] != theme.preview["text-primary"])
+        }
+    }
+
+    @Test
     fun everyCatalogStyleIsBundledAsACssFile() {
         StyleAssets.CATALOG_STYLES.forEach { id ->
             val css = runCatching { StyleAssets.readTypographyCss(context, id) }.getOrNull()

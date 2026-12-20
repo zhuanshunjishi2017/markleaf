@@ -220,7 +220,9 @@ final class ThemeSettingsWindowController: NSWindowController, NSWindowDelegate,
         colorsPage.addSubview(actions)
         NSLayoutConstraint.activate([
             actions.trailingAnchor.constraint(equalTo: colorsPage.trailingAnchor),
-            actions.centerYAnchor.constraint(equalTo: defaults.centerYAnchor),
+            actions.centerYAnchor.constraint(equalTo: followCheck.centerYAnchor),
+            actions.leadingAnchor.constraint(greaterThanOrEqualTo: followCheck.trailingAnchor, constant: 12),
+            defaults.trailingAnchor.constraint(lessThanOrEqualTo: colorsPage.trailingAnchor),
         ])
         addThemeButton.target = self
         addThemeButton.action = #selector(addTheme)
@@ -233,7 +235,7 @@ final class ThemeSettingsWindowController: NSWindowController, NSWindowDelegate,
             styleTable,
             title: L10n.t("排版样式"),
             id: "theme-styles",
-            rowHeight: 28
+            rowHeight: 74
         )
         missingFontsLabel.textColor = .secondaryLabelColor
         fontsButton.target = self
@@ -363,7 +365,7 @@ final class ThemeSettingsWindowController: NSWindowController, NSWindowDelegate,
         if tableView === themeTable {
             return self.tableView(tableView, isGroupRow: row) ? 20 : 46
         }
-        return 28
+        return 74
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
@@ -429,10 +431,38 @@ final class ThemeSettingsWindowController: NSWindowController, NSWindowDelegate,
             trailing = badge.leadingAnchor
             trailingPadding = -6
         }
+        let families: [String]
+        switch style.id {
+        case "sans", "minimal": families = ["Helvetica Neue"]
+        case "notebook": families = ["LXGW WenKai", "Kaiti SC", "Chalkboard SE"]
+        case "magazine": families = ["Georgia"]
+        case "latex": families = ["Latin Modern Roman", "CMU Serif", "Times New Roman"]
+        case "retro-print": families = ["KingHwaOldSong", "Huiwen-mincho", "Songti SC"]
+        default: families = ["Times New Roman"]
+        }
+        let body = families.lazy.compactMap { NSFont(name: $0, size: 14) }.first ?? NSFont.systemFont(ofSize: 14)
+        let title = NSFontManager.shared.convert(body, toHaveTrait: .boldFontMask)
+        let sample = NSMutableAttributedString(string: "MarkLeaf\n", attributes: [
+            .font: NSFontManager.shared.convert(title, toSize: 17),
+        ])
+        sample.append(NSAttributedString(string: "山川与湖泊 · Ink & Paper   ", attributes: [.font: body]))
+        sample.append(NSAttributedString(string: "x = 42", attributes: [
+            .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular),
+        ]))
+        let preview = NSTextField(labelWithAttributedString: sample)
+        preview.maximumNumberOfLines = 2
+        preview.lineBreakMode = .byTruncatingTail
+        preview.translatesAutoresizingMaskIntoConstraints = false
+        preview.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        cell.addSubview(preview)
+        label.lineBreakMode = .byTruncatingTail
         NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 4),
+            label.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 6),
             label.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-            label.trailingAnchor.constraint(lessThanOrEqualTo: trailing, constant: trailingPadding),
+            label.widthAnchor.constraint(equalTo: cell.widthAnchor, multiplier: 0.28),
+            preview.leadingAnchor.constraint(equalTo: label.trailingAnchor, constant: 8),
+            preview.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+            preview.trailingAnchor.constraint(equalTo: trailing, constant: trailingPadding),
         ])
         return cell
     }
@@ -459,7 +489,7 @@ final class ThemeSettingsWindowController: NSWindowController, NSWindowDelegate,
         NSLayoutConstraint.activate([
             swatch.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 4),
             swatch.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-            swatch.widthAnchor.constraint(equalToConstant: 64),
+            swatch.widthAnchor.constraint(equalToConstant: 88),
             swatch.heightAnchor.constraint(equalToConstant: 36),
             label.leadingAnchor.constraint(equalTo: swatch.trailingAnchor, constant: 8),
             label.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4),
@@ -608,6 +638,7 @@ private struct StyleSnapshot: Equatable {
 /// 颜色主题预览缩略图：模拟一页文档（标题条 + 正文线 + 顶部强调色），
 /// 对应 Windows 配色方案对话框里的主题色块。
 final class ThemeSwatchView: NSView {
+    private let sidebar = NSView()
     private let accent = NSView()
     private let titleBar = NSView()
     private let line1 = NSView()
@@ -637,10 +668,13 @@ final class ThemeSwatchView: NSView {
             names: ["theme-light", "icon", "highlight"],
             fallback: .controlAccentColor
         )
-        for view in [accent, titleBar, line1, line2] {
+        for view in [sidebar, accent, titleBar, line1, line2] {
             view.wantsLayer = true
             addSubview(view)
         }
+        sidebar.layer?.backgroundColor = Self.color(
+            in: theme.css, names: ["bg-secondary"], fallback: text.withAlphaComponent(0.06)
+        ).cgColor
         accent.layer?.backgroundColor = highlight.cgColor
         titleBar.layer?.backgroundColor = text.cgColor
         line1.layer?.backgroundColor = secondary.cgColor
@@ -655,10 +689,11 @@ final class ThemeSwatchView: NSView {
         super.layout()
         let width = bounds.width
         let top = bounds.height - 5
-        accent.frame = NSRect(x: 6, y: top - 3, width: 12, height: 3)
-        titleBar.frame = NSRect(x: 6, y: top - 12, width: width * 0.46, height: 4)
-        line1.frame = NSRect(x: 6, y: top - 20, width: width * 0.74, height: 3)
-        line2.frame = NSRect(x: 6, y: top - 27, width: width * 0.58, height: 3)
+        sidebar.frame = NSRect(x: 0, y: 0, width: 24, height: bounds.height)
+        accent.frame = NSRect(x: 6, y: top - 4, width: 12, height: 3)
+        titleBar.frame = NSRect(x: 30, y: top - 5, width: width * 0.34, height: 4)
+        line1.frame = NSRect(x: 30, y: top - 15, width: width - 36, height: 3)
+        line2.frame = NSRect(x: 30, y: top - 22, width: width - 46, height: 3)
     }
 
     private static func color(in css: String, names: [String], fallback: NSColor) -> NSColor {

@@ -226,6 +226,22 @@ fn follow_system(session: &Rc<Session>, context: Rc<Context>) {
         return;
     };
     expect!(session, !row.is_sensitive(), "跟随系统时手动主题应置灰");
+    let is_dark = adw::StyleManager::default().is_dark();
+    let combo = if is_dark { &dark } else { &light };
+    let next = if combo.selected() == 0 { 1 } else { 0 };
+    let expected = markleaf::export::styles::global().color_themes.iter()
+        .filter(|theme| theme.is_dark == is_dark)
+        .nth(next as usize).expect("至少两项同模式配色").clone();
+    combo.set_selected(next);
+    let selected = find_row(&window, &tr("zh-Hans", &expected.display_name)).unwrap();
+    expect!(session, !find_all_matching(&selected, &|widget| {
+        widget.downcast_ref::<gtk::Image>().is_some_and(|image| {
+            image.icon_name().as_deref() == Some("object-select-symbolic") && image.is_visible()
+        })
+    }).is_empty(), "修改默认主题后未更新勾选");
+    let follow = find_switch(&window, &tr("zh-Hans", "与操作系统同步")).unwrap();
+    follow.set_active(false);
+    expect!(session, context.settings.borrow().color_theme == expected.id, "解除同步后应保留当前配色");
     styles_page(session, context, window);
 }
 
