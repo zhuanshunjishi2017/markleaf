@@ -3861,6 +3861,20 @@ impl AppWindow {
         let window = Rc::downgrade(self);
         let on_command: Rc<dyn Fn(&str)> = Rc::new(move |command: &str| {
             if let Some(window) = window.upgrade() {
+                // GTK 4.14 的嵌套菜单在 closed 后才归还焦点。等菜单摘除，
+                // 再让地址框记住编辑器作为关闭时的焦点目标。
+                if command == "insertImageFromUrl" {
+                    let Some(tab) = window.active_tab() else { return };
+                    gtk::glib::idle_add_local_once(move || {
+                        if window.active_tab().is_some_and(|active| Rc::ptr_eq(&active, &tab))
+                            && window.window.visible_dialog().is_none()
+                        {
+                            tab.webview.widget().grab_focus();
+                            window.dispatch_command("insertImageFromUrl");
+                        }
+                    });
+                    return;
+                }
                 window.dispatch_command(command);
             }
         });

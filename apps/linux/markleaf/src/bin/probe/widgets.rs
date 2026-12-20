@@ -746,7 +746,10 @@ pub fn wait_closed(
     next: impl FnOnce(&Rc<Session>) + 'static,
 ) {
     if attempts == 0 {
-        session.fail(format!("等待对话框关闭并恢复编辑器焦点超时;焦点在 {}", focused_name(window.gtk_window())));
+        session.fail(format!("等待对话框关闭并恢复编辑器焦点超时;焦点在 {}, 按钮={:?}, 对话框={:?}",
+            focused_name(window.gtk_window()),
+            focused(window.gtk_window()).and_then(|w| w.downcast::<gtk::Button>().ok()?.label()),
+            window.gtk_window().visible_dialog().map(|d| d.title())));
         return;
     }
     step(session, 200, move |session| {
