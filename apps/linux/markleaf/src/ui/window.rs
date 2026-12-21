@@ -5608,17 +5608,54 @@ impl AppWindow {
         // 条目旁的快捷键提示取自此刻的快捷键表(默认表经用户自定义覆盖之后的):菜单每次弹出
         // 都重建,改过快捷键之后再开菜单,提示就是新的。
         let shortcuts = crate::app::shortcuts(&self.settings.borrow());
-        let active = self.active_tab();
-        let kernel = active.as_ref().map(|tab| tab.command_state.borrow());
-        let model = menus::main_menu_model_with_state(kernel.as_deref(), &self.lang(), recent_files.as_deref(), recent_folders.as_deref(), &|command| {
+        let model = menus::main_menu_model(&self.lang(), recent_files.as_deref(), recent_folders.as_deref(), &|command| {
             shortcuts.accel_for(command)
         });
-        drop(kernel);
         for command in menus::model_commands(model.upcast_ref::<gio::MenuModel>()) {
             self.menu_action(&command);
         }
         self.refresh_menu_actions();
         model
+    }
+
+    // GTK ignores action state on submenu parents. Set the native model button
+    // indicator after building the popover, keeping its label and submenu intact.
+    fn mark_style_groups(self: &Rc<Self>, popover: &gtk::PopoverMenu) {
+        let active = self.active_tab();
+        let kernel = active.as_ref().map(|tab| tab.command_state.borrow());
+        let mut pending = vec![popover.clone().upcast::<gtk::Widget>()];
+        let groups = [
+            (self.tr_text("段落样式"), "paragraphStyleParent"),
+            (self.tr_text("标题"), "headingParent"),
+            (self.tr_text("列表"), "listParent"),
+        ];
+        while let Some(widget) = pending.pop() {
+            let mut child = widget.first_child();
+            while let Some(item) = child {
+                child = item.next_sibling();
+                pending.push(item);
+            }
+            if widget.type_().name() != "GtkModelButton" { continue; }
+            let Some(text) = widget.property::<Option<String>>("text") else { continue };
+            let Some((_, command)) = groups.iter().find(|(title, _)| title == &text) else { continue };
+            if !menu_model::parent_checked(command, kernel.as_deref()) { continue; }
+            let Some(role) = widget.find_property("role") else { continue };
+            let Some(roles) = glib::EnumClass::with_type(role.value_type()) else { continue };
+            if let Some(check) = roles.value_by_nick("check") {
+                widget.set_property_from_value("role", &check.to_value(&roles));
+                widget.set_property("active", true);
+                // A check role replaces GTK's trailing arrow. Keep the submenu affordance.
+                let arrow = gtk::Image::from_icon_name("go-next-symbolic");
+                arrow.set_can_target(false);
+                arrow.set_opacity(0.35);
+                arrow.set_parent(&widget);
+                widget.connect_destroy(move |_| {
+                    if arrow.parent().is_some() {
+                        arrow.unparent();
+                    }
+                });
+            }
+        }
     }
 
     /// 弹出前的那次重建:见 [`guard_main_menu`](Self::guard_main_menu)。
@@ -5638,6 +5675,7 @@ impl AppWindow {
         // 子浮层里的条目按下之后整个菜单收起,焦点照常交还编辑器。
         let popover = gtk::PopoverMenu::from_model_full(&model, gtk::PopoverMenuFlags::NESTED);
         menu_button.set_popover(Some(&popover));
+        self.mark_style_groups(&popover);
 
         // 看护与对话框、标签右键菜单是同一个(selection_guard):对着弹出那一刻的活动标签,
         // 关闭时把焦点真正交还给编辑器(只把 GTK 焦点给 WebView 是不够的,见 native-shim.js)。
@@ -5725,6 +5763,7 @@ impl AppWindow {
         let model = self.fresh_main_menu();
         let section = model.item_link(index as i32, "submenu");
         popover.set_menu_model(section.as_ref());
+        self.mark_style_groups(popover);
     }
 
     /// 菜单栏的一个顶层菜单收起了:收防,之后把焦点交还编辑器。关着的若不是看护所属的那个浮层

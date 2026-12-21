@@ -79,26 +79,6 @@ pub fn main_menu_model(
     recent_folders: Option<&[(String, String)]>,
     accel: &dyn Fn(&str) -> Option<String>,
 ) -> gio::Menu {
-    main_menu_model_with_state(None, lang, recent_files, recent_folders, accel)
-}
-
-pub fn main_menu_model_with_state(
-    kernel: Option<&crate::bridge::command_state::CommandState>,
-    lang: &str,
-    recent_files: Option<&[(String, String)]>,
-    recent_folders: Option<&[(String, String)]>,
-    accel: &dyn Fn(&str) -> Option<String>,
-) -> gio::Menu {
-    // GTK does not draw toggle indicators on submenu rows. Keep the native
-    // submenu action and arrow, and mark only the three style groups.
-    let style_group = |parent: &gio::Menu, title: String, command: &str, children: &gio::Menu| {
-        let text = if super::menu_model::parent_checked(command, kernel) {
-            format!("✓  {title}")
-        } else {
-            title
-        };
-        append_submenu(parent, &text, command, children);
-    };
     let menu = gio::Menu::new();
 
     // ---- 文件(对齐 macOS fileMenu / Windows BuildFileMenu) ----
@@ -229,11 +209,11 @@ pub fn main_menu_model_with_state(
     for level in 1..=6u8 {
         headings.append_item(&command_entry(&crate::l10n::heading_label(lang, level), &format!("setHeading{level}"), accel));
     }
-    style_group(&paragraph_style, label(lang, "标题"), "headingParent", &headings);
+    submenu(&paragraph_style, lang, "标题", "headingParent", &headings);
     let heading_level = section(&paragraph_style);
     command_item(&heading_level, lang, "提升标题级别", "promoteHeading", accel);
     command_item(&heading_level, lang, "降低标题级别", "demoteHeading", accel);
-    style_group(&format_paragraph, label(lang, "段落样式"), "paragraphStyleParent", &paragraph_style);
+    submenu(&format_paragraph, lang, "段落样式", "paragraphStyleParent", &paragraph_style);
     let lists = gio::Menu::new();
     command_item(&lists, lang, "无序列表", "toggleBulletList", accel);
     command_item(&lists, lang, "有序列表", "toggleOrderedList", accel);
@@ -241,7 +221,7 @@ pub fn main_menu_model_with_state(
     let list_indent = section(&lists);
     command_item(&list_indent, lang, "增加列表缩进", "indentListItem", accel);
     command_item(&list_indent, lang, "减少列表缩进", "outdentListItem", accel);
-    style_group(&format_paragraph, label(lang, "列表"), "listParent", &lists);
+    submenu(&format_paragraph, lang, "列表", "listParent", &lists);
     command_item(&format_paragraph, lang, "引用", "toggleBlockquote", accel);
     command_item(&format_paragraph, lang, "代码块", "toggleCodeBlock", accel);
     let alerts = gio::Menu::new();
