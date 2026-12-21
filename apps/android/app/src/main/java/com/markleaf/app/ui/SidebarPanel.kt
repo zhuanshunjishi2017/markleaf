@@ -3,8 +3,6 @@
 package com.markleaf.app.ui
 
 import com.markleaf.app.L10n
-import androidx.compose.ui.layout.onPlaced
-import androidx.compose.ui.layout.positionInParent
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.LaunchedEffect
@@ -29,8 +27,6 @@ import androidx.compose.ui.unit.dp
 import com.markleaf.app.documents.DocumentEntry
 
 /** 侧栏数据：工作区树（SAF 列表）+ 大纲条目（outlineChanged 消息缓存）。 */
-enum class SidebarTarget { Workspace, Outline, Current }
-
 data class OutlineItem(val position: Int, val level: Int, val text: String)
 
 /**
@@ -40,7 +36,7 @@ data class OutlineItem(val position: Int, val level: Int, val text: String)
 @Composable
 fun WorkspaceSidebar(
     entries: List<DocumentEntry>,
-    target: SidebarTarget,
+    locateCurrent: Boolean,
     current: DocumentEntry?,
     open: Boolean,
     outline: List<OutlineItem>,
@@ -52,21 +48,15 @@ fun WorkspaceSidebar(
     hasWorkspace: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    val scroll = rememberScrollState()
-    val outlineTop = remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val selectedFile = remember { BringIntoViewRequester() }
-    LaunchedEffect(open, target, current) {
-        if (open) when (target) {
-            SidebarTarget.Workspace -> scroll.scrollTo(0)
-            SidebarTarget.Outline -> scroll.scrollTo(outlineTop.intValue)
-            SidebarTarget.Current -> if (current != null) selectedFile.bringIntoView()
-        }
+    LaunchedEffect(open, locateCurrent, current) {
+        if (open && locateCurrent && current != null) selectedFile.bringIntoView()
     }
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surfaceContainer)
-            .verticalScroll(scroll)
+            .verticalScroll(rememberScrollState())
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
@@ -135,7 +125,7 @@ fun WorkspaceSidebar(
             text = L10n.t("大纲"),
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
-            modifier = Modifier.onPlaced { outlineTop.intValue = it.positionInParent().y.toInt() }.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
         )
         for (item in outline) {
             Text(

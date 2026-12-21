@@ -104,7 +104,6 @@ import com.markleaf.app.ui.TopMenuBar
 import com.markleaf.app.ui.TopMenuEntry
 import com.markleaf.app.ui.TopMenuSection
 import com.markleaf.app.ui.WorkspaceSidebar
-import com.markleaf.app.ui.SidebarTarget
 import com.markleaf.app.ui.markLeafColors
 import androidx.compose.ui.graphics.luminance
 import kotlinx.coroutines.launch
@@ -483,7 +482,7 @@ SafDocumentSource.takePersistablePermission(this, uri)
                     val currentEntry = remember(activeRef, sidebarEntries.value) {
                         currentWorkspaceEntry(activeRef)
                     }
-                    val sidebarTarget = remember { mutableStateOf(SidebarTarget.Workspace) }
+                    val locateCurrent = remember { mutableStateOf(false) }
                     androidx.activity.compose.BackHandler(enabled = minimalMode.value && drawerState.isClosed) {
                         minimalMode.value = false
                     }
@@ -504,7 +503,7 @@ SafDocumentSource.takePersistablePermission(this, uri)
                             ) {
                                 WorkspaceSidebar(
                                     entries = sidebarEntries.value,
-                                    target = sidebarTarget.value,
+                                    locateCurrent = locateCurrent.value,
                                     current = currentEntry,
                                     open = drawerState.isOpen,
                                     outline = outline.value,
@@ -568,12 +567,15 @@ SafDocumentSource.takePersistablePermission(this, uri)
                                 redoEnabled = editorActions.value["redo"]?.first == true,
                                 sections = topMenuSections(
                                     canLocate = currentEntry != null,
-                                    onOpenSidebar = { target ->
-                                        sidebarTarget.value = target
+                                    onLocateCurrent = {
+                                        locateCurrent.value = true
                                         scope.launch { drawerState.open() }
                                     },
                                 ),
-                                onOpenDrawer = { scope.launch { drawerState.open() } },
+                                onOpenDrawer = {
+                                    locateCurrent.value = false
+                                    scope.launch { drawerState.open() }
+                                },
                                 quickActions = buildQuickActions(
                                     onSave = { lifecycleScope.launch { saveActiveDocument() } },
                                     onUndo = { postCommand("undo") },
@@ -2508,7 +2510,7 @@ SafDocumentSource.takePersistablePermission(this, uri)
 
     private fun topMenuSections(
         canLocate: Boolean,
-        onOpenSidebar: (SidebarTarget) -> Unit,
+        onLocateCurrent: () -> Unit,
     ): List<TopMenuSection> {
         fun en(cmd: String) = editorActions.value[cmd]?.first == true
         fun ck(cmd: String): Boolean? = editorActions.value[cmd]?.second
@@ -2599,7 +2601,7 @@ SafDocumentSource.takePersistablePermission(this, uri)
                         styleId = editorPrefs.value.styleId, printFriendly = true))
                 })
                 add(host(L10n.t("在工作区定位"), enabled = canLocate, separator = true) {
-                    onOpenSidebar(SidebarTarget.Current)
+                    onLocateCurrent()
                 })
                 add(host(L10n.t("重命名…"), enabled = hasFile) {
                     renameDocInput = activeTitle.value
@@ -2746,8 +2748,6 @@ SafDocumentSource.takePersistablePermission(this, uri)
                 add(entry(L10n.t("清除格式"), "clearFormat", separator = true))
             }),
             TopMenuSection(L10n.t("视图"), listOf(
-                host(L10n.t("工作区")) { onOpenSidebar(SidebarTarget.Workspace) },
-                host(L10n.t("大纲")) { onOpenSidebar(SidebarTarget.Outline) },
                 host(L10n.t("显示状态栏"), checked = editorPrefs.value.statusBarVisible) {
                     updatePrefs(editorPrefs.value.copy(statusBarVisible = !editorPrefs.value.statusBarVisible))
                 },
