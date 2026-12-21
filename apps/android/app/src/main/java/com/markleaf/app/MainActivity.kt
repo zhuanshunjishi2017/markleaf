@@ -74,6 +74,7 @@ import com.markleaf.app.documents.DocumentRef
 import com.markleaf.app.documents.EncodingInfo
 import com.markleaf.app.documents.HelpResources
 import com.markleaf.app.documents.RecoveryStore
+import com.markleaf.app.documents.MarkdownShare
 import com.markleaf.app.documents.SafDocumentSource
 import com.markleaf.app.documents.SafDocumentPath
 import com.markleaf.app.documents.StartupDocumentPolicy
@@ -311,7 +312,7 @@ class MainActivity : ComponentActivity() {
     private val findTotalCount = mutableStateOf(0)
     private val findFocusRequester = androidx.compose.ui.focus.FocusRequester()
     private var lastKnownMarkdown = ""
-    private var pendingSnapshot: kotlinx.coroutines.CompletableDeferred<EditorMessage.Snapshot.SnapshotPayload>? = null
+    private val pendingSnapshots = mutableMapOf<String, kotlinx.coroutines.CompletableDeferred<EditorMessage.Snapshot.SnapshotPayload>>()
     private val pendingExportHtml = mutableMapOf<String, kotlinx.coroutines.CompletableDeferred<String>>()
     private var pendingHtmlExport: String? = null
     private var pendingPdfExport: java.io.File? = null
@@ -1557,25 +1558,46 @@ SafDocumentSource.takePersistablePermission(this, uri)
         }
     }
 
-    /** 顶栏快捷操作/文件菜单「分享」：以文本形式分享当前文档内容。 */
-    private fun shareActiveDocument() {
+    private fun shareActiveDocument() = withCurrentMarkdown("分享失败") { title, markdown ->
+        val file = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            MarkdownShare.write(cacheDir, title, markdown)
+        }
+        shareMarkdownUri(MarkdownShare.uri(this, file), file.name)
+    }
+
+    private fun withCurrentMarkdown(error: String, action: suspend (String, String) -> Unit) {
+        val id = session.documentId
+        val title = activeTitle.value
         lifecycleScope.launch {
-            val share = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(android.content.Intent.EXTRA_TEXT, requestSnapshotBlocking().markdown)
+            try {
+                val snapshot = kotlinx.coroutines.withTimeoutOrNull(10_000) { requestSnapshotBlocking() }
+                if (snapshot == null || session.documentId != id) {
+                    showToast(L10n.t(error))
+                    return@launch
+                }
+                action(title, snapshot.markdown)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, error, e)
+                showToast(L10n.t(error))
             }
-            startActivity(android.content.Intent.createChooser(share, activeTitle.value))
         }
     }
 
-    /** requestSnapshot → snapshot 回环（挂起等待宿主消息）。 */
+    // Sharing, recovery and save can request snapshots concurrently.
     private suspend fun requestSnapshotBlocking(): EditorMessage.Snapshot.SnapshotPayload {
+        val requestId = java.util.UUID.randomUUID().toString()
         val deferred = kotlinx.coroutines.CompletableDeferred<EditorMessage.Snapshot.SnapshotPayload>()
-        pendingSnapshot = deferred
-        bridge.post(
-            HostMessage.RequestSnapshot(documentId = session.documentId, revision = session.confirmedRevision),
-        )
-        return deferred.await()
+        pendingSnapshots[requestId] = deferred
+        try {
+            bridge.post(HostMessage.RequestSnapshot(
+                documentId = session.documentId, revision = session.confirmedRevision, requestId = requestId,
+            ))
+            return deferred.await()
+        } finally {
+            pendingSnapshots.remove(requestId)
+        }
     }
 
     private fun createExportWebView(context: android.content.Context): WebView =
@@ -1731,7 +1753,7 @@ SafDocumentSource.takePersistablePermission(this, uri)
                 "undo" -> com.markleaf.app.ui.QuickAction(id, L10n.t("撤销"), undoEnabled, onUndo)
                 "redo" -> com.markleaf.app.ui.QuickAction(id, L10n.t("重做"), redoEnabled, onRedo)
                 "save" -> com.markleaf.app.ui.QuickAction(id, L10n.t("保存"), hasDoc && !androidReadOnly.value, onSave)
-                "share" -> com.markleaf.app.ui.QuickAction(id, L10n.t("分享"), hasDoc && lastKnownMarkdown.isNotEmpty()) {
+                "share" -> com.markleaf.app.ui.QuickAction(id, L10n.t("分享"), hasDoc) {
                     shareActiveDocument()
                 }
                 "sourceToggle" -> com.markleaf.app.ui.QuickAction(
@@ -1967,8 +1989,7 @@ SafDocumentSource.takePersistablePermission(this, uri)
             }
             is EditorMessage.Snapshot -> {
                 lastKnownMarkdown = message.payload.markdown
-                pendingSnapshot?.complete(message.payload)
-                pendingSnapshot = null
+                pendingSnapshots.remove(message.requestId)?.complete(message.payload)
             }
             is EditorMessage.ExportContent -> {
                 val html = (message.payload as? kotlinx.serialization.json.JsonObject)
@@ -2294,7 +2315,7 @@ SafDocumentSource.takePersistablePermission(this, uri)
         }
     }
 
-    /** 取当前选区纯文本（请求-回包模式，对齐 pendingSnapshot）。 */
+    /** 取当前选区纯文本（请求-回包模式，对齐 pendingSnapshots）。 */
     /** 选区三格式导出（text/markdown/html）；失败返回 null。 */
     private suspend fun requestSelectionExport(): Triple<String, String, String>? {
         requestSelectionText()
@@ -2609,7 +2630,7 @@ SafDocumentSource.takePersistablePermission(this, uri)
                 })
                 add(host(L10n.t("删除"), enabled = hasFile) { deleteDocConfirm.value = true })
                 // 分享紧跟重命名/删除组（对齐桌面 File 菜单 shareActiveTab 的位置）
-                add(host(L10n.t("分享"), enabled = hasDoc && lastKnownMarkdown.isNotEmpty()) {
+                add(host(L10n.t("分享"), enabled = hasDoc) {
                     shareActiveDocument()
                 })
                 add(host(L10n.t("复制文件路径"), enabled = hasFile, separator = true) {
@@ -2618,11 +2639,10 @@ SafDocumentSource.takePersistablePermission(this, uri)
                         showToast(L10n.t("已复制文件 URI"))
                     }
                 })
-                add(host(L10n.t("复制文件内容"), enabled = hasDoc && lastKnownMarkdown.isNotEmpty()) {
-                    lifecycleScope.launch {
-                        clipboardManager().setPrimaryClip(
-                            android.content.ClipData.newPlainText("markdown", requestSnapshotBlocking().markdown),
-                        )
+                add(host(L10n.t("复制文件内容"), enabled = hasDoc) {
+                    withCurrentMarkdown("复制失败") { _, markdown ->
+                        if (markdown.isEmpty()) return@withCurrentMarkdown showToast(L10n.t("文档内容为空"))
+                        clipboardManager().setPrimaryClip(android.content.ClipData.newPlainText("markdown", markdown))
                         showToast(L10n.t("已复制文件内容"))
                     }
                 })
@@ -3441,14 +3461,17 @@ SafDocumentSource.takePersistablePermission(this, uri)
     /** 分享（对齐桌面 shareEntry）：以内容 URI 走系统分享面板。 */
     private fun shareEntry(entry: com.markleaf.app.documents.DocumentEntry) {
         val safUri = (entry.ref as? DocumentRef.Saf)?.uri ?: return
-        val uri = Uri.parse(safUri)
+        shareMarkdownUri(Uri.parse(safUri), entry.name)
+    }
+
+    private fun shareMarkdownUri(uri: Uri, name: String) {
         val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
             type = "text/markdown"
             putExtra(android.content.Intent.EXTRA_STREAM, uri)
-            clipData = android.content.ClipData.newRawUri(entry.name, uri)
+            clipData = android.content.ClipData.newRawUri(name, uri)
             addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        startActivity(android.content.Intent.createChooser(intent, entry.name))
+        startActivity(android.content.Intent.createChooser(intent, name))
     }
 
     /** 「复制文件内容」内容探测（对齐桌面 hasCopyableContent 的非空判定；

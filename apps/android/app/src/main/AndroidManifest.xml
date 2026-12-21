@@ -12,6 +12,16 @@
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:hardwareAccelerated="true">
 
+        <provider
+            android:name=".documents.MarkdownShareProvider"
+            android:authorities="${applicationId}.share"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/markdown_share_paths" />
+        </provider>
+
         <!-- 把更新缓存目录里的安装包交给系统安装器；路径范围见 xml/update_file_paths -->
         <provider
             android:name="androidx.core.content.FileProvider"
