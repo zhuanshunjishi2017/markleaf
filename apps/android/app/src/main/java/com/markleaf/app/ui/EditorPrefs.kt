@@ -69,6 +69,7 @@ data class EditorPrefs(
     // 桌面文件页「历史记录」：记录最近文件夹
     val recordRecentFolders: Boolean = true,
     // 桌面外观页「状态栏」自定义（对齐 StatusBarSettings；侧栏切换/命令状态为桌面专属字段）
+    val statusBarVisible: Boolean = true,
     val statusBarPosition: Boolean = true,
     val statusBarBlockType: Boolean = true,
     val statusBarEncoding: Boolean = true,
@@ -126,6 +127,7 @@ data class EditorPrefs(
             .putString(PREF_SOURCE_CJK_FONT_FAMILY, sourceCjkFontFamily)
             .putString(PREF_QUICK_ACTIONS, quickActions)
             .putBoolean(PREF_RECORD_RECENT_FOLDERS, recordRecentFolders)
+            .putBoolean(PREF_STATUS_BAR_VISIBLE, statusBarVisible)
             .putBoolean(PREF_STATUS_BAR_POSITION, statusBarPosition)
             .putBoolean(PREF_STATUS_BAR_BLOCK_TYPE, statusBarBlockType)
             .putBoolean(PREF_STATUS_BAR_ENCODING, statusBarEncoding)
@@ -186,6 +188,7 @@ data class EditorPrefs(
         private const val PREF_SOURCE_CJK_FONT_FAMILY = "sourceCjkFontFamily"
         private const val PREF_QUICK_ACTIONS = "quickActions"
         private const val PREF_RECORD_RECENT_FOLDERS = "recordRecentFolders"
+        private const val PREF_STATUS_BAR_VISIBLE = "statusBarVisible"
         private const val PREF_STATUS_BAR_POSITION = "statusBarPosition"
         private const val PREF_STATUS_BAR_BLOCK_TYPE = "statusBarBlockType"
         private const val PREF_STATUS_BAR_ENCODING = "statusBarEncoding"
@@ -350,6 +353,7 @@ data class EditorPrefs(
             sourceCjkFontFamily = sp.getString(PREF_SOURCE_CJK_FONT_FAMILY, "") ?: "",
             quickActions = sp.getString(PREF_QUICK_ACTIONS, QUICK_ACTION_DEFAULT) ?: QUICK_ACTION_DEFAULT,
             recordRecentFolders = sp.getBoolean(PREF_RECORD_RECENT_FOLDERS, true),
+            statusBarVisible = sp.getBoolean(PREF_STATUS_BAR_VISIBLE, true),
             statusBarPosition = sp.getBoolean(PREF_STATUS_BAR_POSITION, true),
             statusBarBlockType = sp.getBoolean(PREF_STATUS_BAR_BLOCK_TYPE, true),
             statusBarEncoding = sp.getBoolean(PREF_STATUS_BAR_ENCODING, true),

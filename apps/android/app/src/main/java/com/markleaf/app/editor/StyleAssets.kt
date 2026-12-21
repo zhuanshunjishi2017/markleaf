@@ -20,7 +20,7 @@ object StyleAssets {
     /** 颜色主题（@name 为 css 元数据原文名，展示时经 L10n；isDark 来自 @mode）。 */
     data class ColorTheme(val id: String, val name: String, val isDark: Boolean, val preview: Map<String, Int> = emptyMap())
 
-    private val previewColor = Regex("""--(bg-primary|bg-secondary|text-primary|theme-light|icon)\s*:\s*#([0-9A-Fa-f]{6})\s*;""")
+    private val previewColor = Regex("""--(bg-primary|bg-secondary|bg-selected|text-secondary|text-primary|theme-light|icon)\s*:\s*#([0-9A-Fa-f]{6})\s*;""")
 
     internal fun previewColors(css: String): Map<String, Int> = previewColor.findAll(css).associate {
         it.groupValues[1] to (it.groupValues[2].toInt(16) or 0xff000000.toInt())

@@ -104,6 +104,9 @@ import com.markleaf.app.ui.TopMenuBar
 import com.markleaf.app.ui.TopMenuEntry
 import com.markleaf.app.ui.TopMenuSection
 import com.markleaf.app.ui.WorkspaceSidebar
+import com.markleaf.app.ui.SidebarTarget
+import com.markleaf.app.ui.markLeafColors
+import androidx.compose.ui.graphics.luminance
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 
@@ -139,6 +142,7 @@ class MainActivity : ComponentActivity() {
     private val showEncodingDialog = mutableStateOf(false)
     private val showNewlineDialog = mutableStateOf(false)
     private val showZoomDialog = mutableStateOf(false)
+    private val showThemeSettings = mutableStateOf(false)
     private val showPreferences = mutableStateOf(false)
     private val showAbout = mutableStateOf(false)
     /** 启动恢复：待用户决策的快照（恢复 / 另存副本 / 丢弃）。 */
@@ -188,6 +192,9 @@ class MainActivity : ComponentActivity() {
     private val quietlyKeptRecoveryIds = mutableSetOf<String>()
     private val showOptionalFonts = mutableStateOf(false)
     // 可选字体的安装状态变过（装/卸）后自增：首选项里排版样式的「缺字体」提示据此重算
+    private val focusMode = mutableStateOf(false)
+    private val typewriterMode = mutableStateOf(false)
+    private val minimalMode = mutableStateOf(false)
     private val themeRevision = mutableStateOf(0)
     private val optionalFontsRevision = mutableStateOf(0)
     // 侧栏新建文件但未打开工作区：对齐桌面（桌面侧栏无工作区时只提供
@@ -450,24 +457,36 @@ SafDocumentSource.takePersistablePermission(this, uri)
         bridge.attach(webView)
 
         setContent {
-            // 壳层与编辑区文档都跟随系统外观；用户显式选择的颜色主题仍保持不变。
-            val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
+            val systemDark = isSystemInDarkTheme()
+            val prefs = editorPrefs.value
+            val colors = remember(systemDark, themeRevision.value, prefs.colorTheme, prefs.followSystemTheme,
+                prefs.defaultLightTheme, prefs.defaultDarkTheme) {
+                val id = effectiveColorThemeId()
+                markLeafColors(StyleAssets.colorThemes(this).find { it.id == id }, systemDark)
+            }
+            LaunchedEffect(colors.surface) {
+                val bars = androidx.activity.SystemBarStyle.auto(0, 0) { colors.surface.luminance() < .18f }
+                enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
+            }
             LaunchedEffect(systemDark, editorReadyState.value) {
-                // uiMode 由当前 Activity 接管，系统栏图标也需要随外观变化更新。
-                enableEdgeToEdge()
                 if (editorReadyState.value) applyStyles()
             }
             // 文档切换过渡：每开始一轮淡出（documentSwitchRun 加一）重跑一段
             // 淡出 → 下发新文档 → 淡入；上一段没跑完时从当前进度接着走。
             LaunchedEffect(documentSwitchRun.value) { animateDocumentSwitch() }
-            MaterialTheme(
-                colorScheme = if (systemDark) androidx.compose.material3.darkColorScheme()
-                else androidx.compose.material3.lightColorScheme(),
-            ) {
+            MaterialTheme(colorScheme = colors) {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     Box(modifier = Modifier.fillMaxSize()) {
                     val drawerState = rememberDrawerState(DrawerValue.Closed)
                     val scope = rememberCoroutineScope()
+                    val activeRef = controller?.activeRef
+                    val currentEntry = remember(activeRef, sidebarEntries.value) {
+                        currentWorkspaceEntry(activeRef)
+                    }
+                    val sidebarTarget = remember { mutableStateOf(SidebarTarget.Workspace) }
+                    androidx.activity.compose.BackHandler(enabled = minimalMode.value && drawerState.isClosed) {
+                        minimalMode.value = false
+                    }
                     ModalNavigationDrawer(
                         drawerState = drawerState,
                         // 打开时允许手势：点击遮罩/右滑即可关闭；
@@ -485,6 +504,9 @@ SafDocumentSource.takePersistablePermission(this, uri)
                             ) {
                                 WorkspaceSidebar(
                                     entries = sidebarEntries.value,
+                                    target = sidebarTarget.value,
+                                    current = currentEntry,
+                                    open = drawerState.isOpen,
                                     outline = outline.value,
                                     onOpenDocument = { entry ->
                                         scope.launch { drawerState.close() }
@@ -531,7 +553,12 @@ SafDocumentSource.takePersistablePermission(this, uri)
                                 // 键盘展开时整体收起到底栏上方：状态栏与编辑区可见
                                 .imePadding(),
                         ) {
-                            TopMenuBar(
+                            if (minimalMode.value) {
+                                androidx.compose.material3.TextButton(
+                                    modifier = Modifier.statusBarsPadding().align(Alignment.End),
+                                    onClick = { minimalMode.value = false },
+                                ) { Text(L10n.t("退出最简模式")) }
+                            } else TopMenuBar(
                                 active = activeTitle.value,
                                 dirty = dirty.value,
                                 readOnly = androidReadOnly.value,
@@ -540,10 +567,10 @@ SafDocumentSource.takePersistablePermission(this, uri)
                                 undoEnabled = editorActions.value["undo"]?.first == true,
                                 redoEnabled = editorActions.value["redo"]?.first == true,
                                 sections = topMenuSections(
-                                    onToggleSidebar = {
-                                        scope.launch {
-                                            if (drawerState.isClosed) drawerState.open() else drawerState.close()
-                                        }
+                                    canLocate = currentEntry != null,
+                                    onOpenSidebar = { target ->
+                                        sidebarTarget.value = target
+                                        scope.launch { drawerState.open() }
                                     },
                                 ),
                                 onOpenDrawer = { scope.launch { drawerState.open() } },
@@ -567,25 +594,30 @@ SafDocumentSource.takePersistablePermission(this, uri)
                                 switchProgress = { documentSwitchProgress.value },
                                 onPinch = ::onPinchZoom,
                             )
-                            StatusBarPlaceholder(
-                                status = editorStatus.value,
-                                encoding = documentEncoding.value,
-                                newline = documentNewline.value,
-                                zoom = zoomPercent.value,
-                                sourceMode = editorSourceMode.value,
-                                prefs = editorPrefs.value,
-                                onShowStatistics = { showStatisticsDialog.value = true },
-                                onEncoding = { showEncodingDialog.value = true },
-                                onNewline = { showNewlineDialog.value = true },
-                                onZoom = { showZoomDialog.value = true },
-                                onToggleMode = {
-                                    bridge.post(command("toggleSourceMode", ""))
-                                    editorSourceMode.value = !editorSourceMode.value
-                                    pendingSourceMode = editorSourceMode.value
-                                    sourceModeDisplayHandler.removeCallbacks(commitSourceModeRunnable)
-                                    sourceModeDisplayHandler.postDelayed(commitSourceModeRunnable, 150)
-                                },
-                            )
+                            if (editorPrefs.value.statusBarVisible && !minimalMode.value) {
+                                StatusBarPlaceholder(
+                                    status = editorStatus.value,
+                                    encoding = documentEncoding.value,
+                                    newline = documentNewline.value,
+                                    zoom = zoomPercent.value,
+                                    sourceMode = editorSourceMode.value,
+                                    prefs = editorPrefs.value,
+                                    onShowStatistics = { showStatisticsDialog.value = true },
+                                    onEncoding = { showEncodingDialog.value = true },
+                                    onNewline = { showNewlineDialog.value = true },
+                                    onZoom = { showZoomDialog.value = true },
+                                    onToggleMode = {
+                                        bridge.post(command("toggleSourceMode", ""))
+                                        editorSourceMode.value = !editorSourceMode.value
+                                        pendingSourceMode = editorSourceMode.value
+                                        sourceModeDisplayHandler.removeCallbacks(commitSourceModeRunnable)
+                                        sourceModeDisplayHandler.postDelayed(commitSourceModeRunnable, 150)
+                                    },
+                                )
+                            }
+                            if (minimalMode.value || !editorPrefs.value.statusBarVisible) {
+                                Box(Modifier.navigationBarsPadding())
+                            }
                             if (showStatisticsDialog.value) {
                                 DocumentStatisticsDialog(
                                     status = editorStatus.value,
@@ -779,6 +811,20 @@ SafDocumentSource.takePersistablePermission(this, uri)
                     },
                 )
             }
+            if (showThemeSettings.value) {
+                com.markleaf.app.ui.ThemeSettingsDialog(
+                    prefs = editorPrefs.value,
+                    themes = androidx.compose.runtime.remember(themeRevision.value) {
+                        StyleAssets.colorThemes(this@MainActivity)
+                    },
+                    activeId = effectiveColorThemeId(),
+                    styles = StyleAssets.TYPOGRAPHY_STYLES,
+                    missing = missingOptionalFontPacks(),
+                    onChange = ::updatePrefs,
+                    onThemesChanged = ::onColorThemesChanged,
+                    onDismiss = { showThemeSettings.value = false },
+                )
+            }
             // 首选项层：右滑入场的推页动画；系统返回先关首选项而不是退出应用
             androidx.compose.animation.AnimatedVisibility(
                 visible = showPreferences.value,
@@ -798,10 +844,7 @@ SafDocumentSource.takePersistablePermission(this, uri)
                     colorThemes = androidx.compose.runtime.remember(themeRevision.value) {
                         StyleAssets.colorThemes(this@MainActivity)
                     },
-                    onThemesChanged = {
-                        themeRevision.value++
-                        if (editorReadyState.value) applyStyles()
-                    },
+                    onThemesChanged = ::onColorThemesChanged,
                     activeColorThemeId = effectiveColorThemeId(),
                     onChange = ::updatePrefs,
                     onClearHistory = ::clearRecentHistory,
@@ -2163,6 +2206,8 @@ SafDocumentSource.takePersistablePermission(this, uri)
      *  编辑器语言（frontend 命令通道；崩溃重建后 DocumentLoaded 重放时一并恢复）。 */
     private fun applyEditorKernelSettings() {
         val prefs = editorPrefs.value
+        bridge.post(command("setEditorFocusMode", if (focusMode.value) "1" else "0"))
+        bridge.post(command("setEditorTypewriterMode", if (typewriterMode.value) "1" else "0"))
         bridge.post(command("setCodeHighlightVisible", if (prefs.codeHighlight) "1" else "0"))
         bridge.post(command("setBlockHandleVisible", if (prefs.blockHandle) "1" else "0"))
         bridge.post(command("setSourceIndent", prefs.sourceIndent.toString()))
@@ -2442,8 +2487,28 @@ SafDocumentSource.takePersistablePermission(this, uri)
         postCommand(if (all) "replaceAll" else "replaceOne", text)
     }
 
+    private fun onColorThemesChanged() {
+        themeRevision.value++
+        if (editorReadyState.value) applyStyles()
+    }
+
+    private fun currentWorkspaceEntry(active: DocumentRef.Saf?): com.markleaf.app.documents.DocumentEntry? {
+        if (active == null) return null
+        // The same SAF document may be opened through either a tree or a document URI.
+        fun identity(ref: DocumentRef.Saf) = runCatching {
+            val uri = android.net.Uri.parse(ref.uri)
+            uri.authority to android.provider.DocumentsContract.getDocumentId(uri)
+        }.getOrNull()
+        val id = identity(active)
+        return sidebarEntries.value.firstOrNull { entry ->
+            val ref = entry.ref as? DocumentRef.Saf
+            ref != null && !entry.isFolder && (ref == active || (id != null && identity(ref) == id))
+        }
+    }
+
     private fun topMenuSections(
-        onToggleSidebar: () -> Unit,
+        canLocate: Boolean,
+        onOpenSidebar: (SidebarTarget) -> Unit,
     ): List<TopMenuSection> {
         fun en(cmd: String) = editorActions.value[cmd]?.first == true
         fun ck(cmd: String): Boolean? = editorActions.value[cmd]?.second
@@ -2468,7 +2533,9 @@ SafDocumentSource.takePersistablePermission(this, uri)
         fun sub(title: String, enabled: Boolean = true, separator: Boolean = false, children: List<TopMenuEntry>) =
             TopMenuEntry(title, enabled, separator, children = children)
         fun cmdEntry(title: String, cmd: String, separator: Boolean = false, text: String? = null) =
-            TopMenuEntry(title, en(cmd), separator) { postCommand(cmd, text ?: "") }
+            entry(title, cmd, separator, text)
+        fun formatGroup(title: String, separator: Boolean = false, children: List<TopMenuEntry>) =
+            TopMenuEntry(title, true, separator, children.any { it.checked == true }, children)
         val hasDoc = documentLoaded.value
         val hasFile = controller?.activeRef != null
         return listOf(
@@ -2527,11 +2594,14 @@ SafDocumentSource.takePersistablePermission(this, uri)
                 add(host(L10n.t("保存"), separator = true, enabled = hasDoc && !androidReadOnly.value) { lifecycleScope.launch { saveActiveDocument() } })
                 add(host(L10n.t("另存为…"), enabled = hasDoc) { saveAsLauncher.launch(L10n.t("未命名.md")) })
                 add(host(L10n.t("导出…"), enabled = hasDoc) { showExport.value = true })
-                add(host(L10n.t("关闭当前文档"), enabled = hasDoc, separator = true) {
-                    if (dirty.value) showCloseConfirm.value = true else closeDocument()
+                add(host(L10n.t("打印…"), enabled = hasDoc) {
+                    openSystemPdfPreview(activeTitle.value, ExportOptions(ExportFormat.PDF,
+                        styleId = editorPrefs.value.styleId, printFriendly = true))
                 })
-                add(host(L10n.t("关闭工作区"), enabled = workspaceRoot != null) { closeWorkspace() })
-                add(host(L10n.t("重命名…"), enabled = hasFile, separator = true) {
+                add(host(L10n.t("在工作区定位"), enabled = canLocate, separator = true) {
+                    onOpenSidebar(SidebarTarget.Current)
+                })
+                add(host(L10n.t("重命名…"), enabled = hasFile) {
                     renameDocInput = activeTitle.value
                     renameDocDialog.value = true
                 })
@@ -2554,6 +2624,11 @@ SafDocumentSource.takePersistablePermission(this, uri)
                         showToast(L10n.t("已复制文件内容"))
                     }
                 })
+                add(host(L10n.t("首选项…"), separator = true) { showPreferences.value = true })
+                add(host(L10n.t("关闭当前文档"), enabled = hasDoc, separator = true) {
+                    if (dirty.value) showCloseConfirm.value = true else closeDocument()
+                })
+                add(host(L10n.t("关闭工作区"), enabled = workspaceRoot != null) { closeWorkspace() })
             }),
             // 顺序对齐桌面 editMenu()：撤销/重做 ─ 剪切/拷贝/复制为/粘贴/粘贴为纯文本 ─ 全选 ─ 查找与替换
             TopMenuSection(L10n.t("编辑"), listOf(
@@ -2608,7 +2683,7 @@ SafDocumentSource.takePersistablePermission(this, uri)
                 add(entry(L10n.t("删除线"), "toggleStrike"))
                 add(entry(L10n.t("高亮"), "toggleHighlight"))
                 add(entry(L10n.t("行内代码"), "toggleCode"))
-                add(sub(L10n.t("段落样式"), separator = true, children = listOf(
+                add(formatGroup(L10n.t("段落样式"), separator = true, children = listOf(
                     cmdEntry(L10n.t("正文"), "setParagraph"),
                     cmdEntry(L10n.t("一级标题"), "setHeading1"),
                     cmdEntry(L10n.t("二级标题"), "setHeading2"),
@@ -2616,8 +2691,10 @@ SafDocumentSource.takePersistablePermission(this, uri)
                     cmdEntry(L10n.t("四级标题"), "setHeading4"),
                     cmdEntry(L10n.t("五级标题"), "setHeading5"),
                     cmdEntry(L10n.t("六级标题"), "setHeading6"),
+                    cmdEntry(L10n.t("提升标题级别"), "promoteHeading", separator = true),
+                    cmdEntry(L10n.t("降低标题级别"), "demoteHeading"),
                 )))
-                add(sub(L10n.t("列表"), children = listOf(
+                add(formatGroup(L10n.t("列表"), children = listOf(
                     cmdEntry(L10n.t("无序列表"), "toggleBulletList"),
                     cmdEntry(L10n.t("有序列表"), "toggleOrderedList"),
                     cmdEntry(L10n.t("任务列表"), "toggleTaskList"),
@@ -2626,12 +2703,13 @@ SafDocumentSource.takePersistablePermission(this, uri)
                 )))
                 add(entry(L10n.t("引用"), "toggleBlockquote"))
                 add(entry(L10n.t("代码块"), "toggleCodeBlock"))
-                add(sub(L10n.t("提示框"), children = listOf(
+                add(formatGroup(L10n.t("提示框"), children = listOf(
                     cmdEntry(L10n.t("备注"), "insertAlertNote"),
                     cmdEntry(L10n.t("提示"), "insertAlertTip"),
                     cmdEntry(L10n.t("重要"), "insertAlertImportant"),
                     cmdEntry(L10n.t("警告"), "insertAlertWarning"),
                     cmdEntry(L10n.t("注意"), "insertAlertCaution"),
+                    cmdEntry(L10n.t("取消提示框"), "cancelAlert", separator = true),
                 )))
                 // 上下文相关区块：仅在语义上下文匹配时出现（光标在表格内 /
                 // 图片选中），替代永久置灰——与底部选择工具条同源
@@ -2668,23 +2746,42 @@ SafDocumentSource.takePersistablePermission(this, uri)
                 add(entry(L10n.t("清除格式"), "clearFormat", separator = true))
             }),
             TopMenuSection(L10n.t("视图"), listOf(
-                // 侧栏开关不设：侧栏是抽屉（☰ 打开/遮罩关闭），菜单项冗余；
-                // 专注/打字机不接入：手机视口小，淡化邻段收益低，且打字机的
-                // 强制滚动与触摸滚动、IME inset 处理相冲突（桌面滚轮习惯的
-                // 反模式）。
-                host(L10n.t("源码模式"), enabled = hasDoc, checked = editorSourceMode.value) { postCommand("toggleSourceMode") },
-                host(L10n.t("只读模式"), enabled = hasDoc, checked = androidReadOnly.value, separator = true) {
-                    toggleReadOnly()
+                host(L10n.t("工作区")) { onOpenSidebar(SidebarTarget.Workspace) },
+                host(L10n.t("大纲")) { onOpenSidebar(SidebarTarget.Outline) },
+                host(L10n.t("显示状态栏"), checked = editorPrefs.value.statusBarVisible) {
+                    updatePrefs(editorPrefs.value.copy(statusBarVisible = !editorPrefs.value.statusBarVisible))
                 },
-                host(L10n.t("放大"), enabled = hasDoc, separator = true) { applyZoom(zoomPercent.value + 10) },
-                host(L10n.t("缩小"), enabled = hasDoc) { applyZoom(zoomPercent.value - 10) },
-                host(L10n.t("重置 100%"), enabled = hasDoc) { applyZoom(100) },
+                host(L10n.t("源码模式"), separator = true, enabled = hasDoc, checked = editorSourceMode.value) {
+                    postCommand("toggleSourceMode")
+                },
+                host(L10n.t("只读模式"), enabled = hasDoc, checked = androidReadOnly.value) { toggleReadOnly() },
+                host(L10n.t("段落专注模式"), enabled = en("setEditorFocusMode"), separator = true, checked = focusMode.value) {
+                    focusMode.value = !focusMode.value
+                    postCommand("setEditorFocusMode", if (focusMode.value) "1" else "0")
+                },
+                host(L10n.t("打字机模式"), enabled = en("setEditorTypewriterMode"), checked = typewriterMode.value) {
+                    typewriterMode.value = !typewriterMode.value
+                    postCommand("setEditorTypewriterMode", if (typewriterMode.value) "1" else "0")
+                },
+                host(L10n.t("最简模式")) { minimalMode.value = true },
+                host(L10n.t("显示代码高亮"), checked = editorPrefs.value.codeHighlight, separator = true) {
+                    updatePrefs(editorPrefs.value.copy(codeHighlight = !editorPrefs.value.codeHighlight))
+                },
+                host(L10n.t("设置缩放…"), enabled = hasDoc, separator = true) { showZoomDialog.value = true },
+                host(L10n.t("放大"), enabled = hasDoc && zoomPercent.value < 200) { applyZoom(zoomPercent.value + 10) },
+                host(L10n.t("缩小"), enabled = hasDoc && zoomPercent.value > 50) { applyZoom(zoomPercent.value - 10) },
+                host(L10n.t("重置 100%"), enabled = hasDoc && zoomPercent.value != 100) { applyZoom(100) },
+                host(L10n.t("主题设置…"), separator = true) { showThemeSettings.value = true },
+                host(L10n.t("与操作系统同步"), checked = editorPrefs.value.followSystemTheme) {
+                    updatePrefs(editorPrefs.value.copy(followSystemTheme = !editorPrefs.value.followSystemTheme))
+                },
+                cmdEntry(L10n.t("重新渲染所有 Mermaid 图表"), "rerenderAllMermaid", separator = true),
             )),
-            // 顺序对齐桌面：帮助菜单的条目在前，应用菜单的「检查更新…/首选项…/关于」在后。
+            // 顺序对齐桌面：帮助菜单的条目在前，应用菜单的「检查更新…/关于」在后。
             // 桌面帮助菜单的「快捷键」在 Android 不提供（KeyboardShortcutPolicy 的
             // 8 个按键绑定无展示名，且触屏设备无键盘时不适用）；「代码格式化器…」也
             // 不提供：代码块由内置的 Prettier 格式化，桌面配置的外部工具在手机上无法调用。
-            TopMenuSection(L10n.t("更多"), listOf(
+            TopMenuSection(L10n.t("帮助"), listOf(
                 host(L10n.t("欢迎")) { openHelpDocument { openWelcomeDocument() } },
                 host(L10n.t("更新内容")) { openHelpDocument { openChangelogDocument() } },
                 sub(L10n.t("示例文档"), children = HelpResources.sampleIds.map { sampleId ->
@@ -2698,7 +2795,6 @@ SafDocumentSource.takePersistablePermission(this, uri)
                 },
                 host(L10n.t("安装可选字体…")) { showOptionalFonts.value = true },
                 host(L10n.t("检查更新…"), separator = true) { checkForUpdates(automatic = false) },
-                host(L10n.t("首选项…")) { showPreferences.value = true },
                 host(L10n.t("关于 MarkLeaf")) { showAbout.value = true },
             )),
         )

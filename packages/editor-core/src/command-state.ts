@@ -44,7 +44,9 @@ export function resolveEditorActions(state: Partial<EditorCommandState>, context
   add('clearFormat insertMathInline insertFootnote insertImage insertImages', editing)
   add('cancelAlert', block && !!state.alertType && state.paragraphOperationAvailable !== false)
   add('insertMathBlock insertHorizontalRule insertMermaid insertTable', block)
-  add('insertAlertNote insertAlertTip insertAlertImportant insertAlertWarning insertAlertCaution', block && state.canSetAlert !== false)
+  for (const type of ['Note', 'Tip', 'Important', 'Warning', 'Caution']) {
+    add(`insertAlert${type}`, block && state.canSetAlert !== false, state.alertType?.toUpperCase() === type.toUpperCase())
+  }
   add('showFrontMatter', editing)
   add('editMath convertMath deleteMath updateMath', editing && !!(state.mathInline || state.mathBlock))
   add('setMathNumber', editing && !!state.mathBlock)

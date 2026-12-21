@@ -9,6 +9,15 @@ describe('shared command availability', () => {
     expect(actions.paste?.enabled).toBe(true)
   })
 
+  it('tracks the active list and alert independently of editability', () => {
+    const actions = resolveEditorActions({ bulletList: true, alertType: 'TIP' }, { readOnly: true })
+    expect(actions.toggleBulletList).toEqual({ enabled: false, checked: true })
+    expect(actions.toggleOrderedList?.checked).toBe(false)
+    expect(actions.insertAlertTip).toEqual({ enabled: false, checked: true })
+    expect(actions.insertAlertNote?.checked).toBe(false)
+    expect(resolveEditorActions({}, { readOnly: false }).insertAlertTip?.checked).toBe(false)
+  })
+
   it('allows read-only selection export while disabling document mutations', () => {
     const actions = resolveEditorActions({ hasSelection: true, inTable: true, canUndo: true }, { readOnly: true })
     for (const command of ['copy', 'copyHtml', 'find', 'selectAll', 'exportDocument', 'setEditorFocusMode', 'setEditorTypewriterMode']) expect(actions[command]?.enabled).toBe(true)

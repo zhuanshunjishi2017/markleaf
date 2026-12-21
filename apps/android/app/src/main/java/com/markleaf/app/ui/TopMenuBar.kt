@@ -1,6 +1,10 @@
 package com.markleaf.app.ui
 
 import com.markleaf.app.L10n
+import com.markleaf.app.R
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
+import androidx.compose.ui.res.painterResource
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -60,20 +64,16 @@ data class TopMenuEntry(
 
 data class TopMenuSection(val title: String, val entries: List<TopMenuEntry>)
 
-/** 条目文字：可选内嵌 18dp 勾选列 + 标题。✓ 在列内右对齐（贴住文字，
- *  实际间距 ≈2dp），列宽保持 18dp 让有无勾选的条目文字仍对齐。 */
 @Composable
 private fun MenuEntryText(entry: TopMenuEntry) {
-    Row {
-        Box(
-            modifier = Modifier.width(18.dp),
-            contentAlignment = Alignment.CenterEnd,
-        ) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.width(28.dp), contentAlignment = Alignment.CenterStart) {
             if (entry.checked == true) {
-                Text(
-                    "✓",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
+                Icon(
+                    painter = painterResource(R.drawable.ic_menu_check),
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.primary,
                 )
             }
         }
@@ -386,16 +386,7 @@ fun TopMenuBar(
                                         }
                                         if (entry.children != null) {
                                             DropdownMenuItem(
-                                                text = {
-                                                    Row {
-                                                        Box(modifier = Modifier.width(18.dp))
-                                                        Text(
-                                                            entry.title,
-                                                            color = if (entry.enabled) MaterialTheme.colorScheme.onSurface
-                                                            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
-                                                        )
-                                                    }
-                                                },
+                                                text = { MenuEntryText(entry) },
                                                 trailingIcon = {
                                                     Text(
                                                         "›",
