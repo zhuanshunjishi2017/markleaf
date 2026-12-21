@@ -4,10 +4,10 @@
 
 ### New
 
-- The “More” menu now has the entries from the desktop Help menu: “Welcome”, “Changelog”, “Samples”, “Learn Markdown…”, “Online Help”, “Install Optional Fonts…” and “Check for Updates…”.
+- The “Help” menu now has the entries from the desktop Help menu: “Welcome”, “Changelog”, “Samples”, “Learn Markdown…”, “Online Help”, “Manage Optional Fonts…” and “Check for Updates…”.
 - The Welcome document and the changelog now open read-only. There are 12 sample documents, ordered from basic to advanced; they open as editable documents so you can practice directly in the sample.
 - Added “Check for Updates…”. If you turn on “Check for updates automatically” in Preferences, MarkLeaf checks silently once after each launch. When a new version is found, you can download and install it from within the app, or skip that version.
-- Added the “LaTeX” and “Print (Letterpress)” typography styles. Computer Modern, used by “LaTeX”, and LXGW WenKai, used by “Notebook”, can be downloaded and uninstalled with “Install Optional Fonts…”. These fonts work only inside MarkLeaf and are not installed system-wide. Until they are installed, the matching typography styles in Preferences are marked “Missing fonts”. The Huiwen/Zhaohua fonts required by “Print (Letterpress)” can be downloaded and uninstalled there as well.
+- Added the “LaTeX” and “Print (Letterpress)” typography styles. Computer Modern, used by “LaTeX”, and LXGW WenKai, used by “Notebook”, can be downloaded and uninstalled with “Manage Optional Fonts…”. These fonts work only inside MarkLeaf and are not installed system-wide. Until they are installed, the matching typography styles in Preferences are marked “Missing fonts”. The Huiwen/Zhaohua fonts required by “Print (Letterpress)” can be downloaded and uninstalled there as well.
 - Read-only documents now show a “Read-Only” marker to the right of the file name.
 - Switching documents now has a short transition animation: the old document fades out, the new one fades in once it has loaded, and the file name in the top bar changes with it.
 - You can now customize the page title when exporting HTML. By default, MarkLeaf uses the YAML `title`, the first level-one heading, or the filename, in that order. You can restore the automatic title with one click.
@@ -15,7 +15,7 @@
 
 ### Changed
 
-- “Close Current Document” now returns to a blank untitled document, the same as at startup. The Welcome document is now opened from the More menu.
+- “Close Current Document” now returns to a blank untitled document, the same as at startup. The Welcome document is now opened from the Help menu.
 - A long file name is now truncated in the top bar instead of pushing the quick actions on the right off the screen.
 - The “About MarkLeaf” dialog can now show the build number and adds links to the project website and the GitHub repository.
 - In Visual Settings, “Justify Latin Text” is now called “Adaptive Justification” and is off by default. If you never touched this switch, the line breaks and spacing of your paragraphs will change once after the upgrade.

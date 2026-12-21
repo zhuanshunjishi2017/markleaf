@@ -2813,7 +2813,7 @@ SafDocumentSource.takePersistablePermission(this, uri)
                 host(L10n.t("在线帮助")) {
                     openExternalUrl("https://github.com/zhuanshunjishi2017/markleaf/blob/main/README.md")
                 },
-                host(L10n.t("安装可选字体…"), separator = true) { showOptionalFonts.value = true },
+                host(L10n.t("管理可选字体…"), separator = true) { showOptionalFonts.value = true },
                 host(L10n.t("检查更新…"), separator = true) { checkForUpdates(automatic = false) },
                 host(L10n.t("关于 MarkLeaf"), separator = true) { showAbout.value = true },
             )),
