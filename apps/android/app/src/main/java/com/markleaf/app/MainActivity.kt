@@ -2567,9 +2567,9 @@ SafDocumentSource.takePersistablePermission(this, uri)
                     host(L10n.t("Markdown 文档")) { newDocument("markdown") },
                     host(L10n.t("纯文本")) { newDocument("plainText") },
                 )))
-                add(host(L10n.t("打开文件夹…"), separator = true) { openTreeLauncher.launch(null) })
                 add(host(L10n.t("打开文件…")) { pendingReadOnlyOpen = false; openFileLauncher.launch(arrayOf("text/markdown", "text/plain")) })
                 add(host(L10n.t("以只读方式打开…")) { pendingReadOnlyOpen = true; openFileLauncher.launch(arrayOf("text/markdown", "text/plain")) })
+                add(host(L10n.t("打开文件夹…")) { openTreeLauncher.launch(null) })
                 // 最近项目（对齐桌面「最近项目」子菜单：最近文件/最近文件夹
                 // 两组带编号列表；空组显示 (暂无)；双记录开关均关闭时显示
                 // (未启用记录)。组间以纯分隔线隔开。）
@@ -2608,7 +2608,7 @@ SafDocumentSource.takePersistablePermission(this, uri)
                         }
                     }
                 }))
-                add(host(L10n.t("恢复未保存的文档…"), separator = true, enabled = recoveryStore.pendingIds().isNotEmpty()) {
+                add(host(L10n.t("恢复未保存的文档…"), enabled = recoveryStore.pendingIds().isNotEmpty()) {
                     recoveryList.value = recoveryStore.pendingIds()
                         .mapNotNull { recoveryStore.consume(it) }
                         .sortedByDescending { it.savedAt }
@@ -2616,7 +2616,7 @@ SafDocumentSource.takePersistablePermission(this, uri)
                 })
                 add(host(L10n.t("保存"), separator = true, enabled = hasDoc && !androidReadOnly.value) { lifecycleScope.launch { saveActiveDocument() } })
                 add(host(L10n.t("另存为…"), enabled = hasDoc) { saveAsLauncher.launch(L10n.t("未命名.md")) })
-                add(host(L10n.t("导出…"), enabled = hasDoc) { showExport.value = true })
+                add(host(L10n.t("导出…"), separator = true, enabled = hasDoc) { showExport.value = true })
                 add(host(L10n.t("打印…"), enabled = hasDoc) {
                     openSystemPdfPreview(activeTitle.value, ExportOptions(ExportFormat.PDF,
                         styleId = editorPrefs.value.styleId, printFriendly = true))
@@ -2624,16 +2624,7 @@ SafDocumentSource.takePersistablePermission(this, uri)
                 add(host(L10n.t("在工作区定位"), enabled = canLocate, separator = true) {
                     onLocateCurrent()
                 })
-                add(host(L10n.t("重命名…"), enabled = hasFile) {
-                    renameDocInput = activeTitle.value
-                    renameDocDialog.value = true
-                })
-                add(host(L10n.t("删除"), enabled = hasFile) { deleteDocConfirm.value = true })
-                // 分享紧跟重命名/删除组（对齐桌面 File 菜单 shareActiveTab 的位置）
-                add(host(L10n.t("分享"), enabled = hasDoc) {
-                    shareActiveDocument()
-                })
-                add(host(L10n.t("复制文件路径"), enabled = hasFile, separator = true) {
+                add(host(L10n.t("复制文件路径"), enabled = hasFile) {
                     controller?.activeRef?.let {
                         clipboardManager().setPrimaryClip(android.content.ClipData.newPlainText("path", it.uri))
                         showToast(L10n.t("已复制文件 URI"))
@@ -2645,6 +2636,15 @@ SafDocumentSource.takePersistablePermission(this, uri)
                         clipboardManager().setPrimaryClip(android.content.ClipData.newPlainText("markdown", markdown))
                         showToast(L10n.t("已复制文件内容"))
                     }
+                })
+                add(host(L10n.t("重命名…"), enabled = hasFile) {
+                    renameDocInput = activeTitle.value
+                    renameDocDialog.value = true
+                })
+                add(host(L10n.t("删除"), enabled = hasFile) { deleteDocConfirm.value = true })
+                // 分享紧跟重命名/删除组（对齐桌面 File 菜单 shareActiveTab 的位置）
+                add(host(L10n.t("分享"), enabled = hasDoc) {
+                    shareActiveDocument()
                 })
                 add(host(L10n.t("首选项…"), separator = true) { showPreferences.value = true })
                 add(host(L10n.t("关闭当前文档"), enabled = hasDoc, separator = true) {
@@ -2733,34 +2733,34 @@ SafDocumentSource.takePersistablePermission(this, uri)
                     cmdEntry(L10n.t("注意"), "insertAlertCaution"),
                     cmdEntry(L10n.t("取消提示框"), "cancelAlert", separator = true),
                 )))
+                add(sub(L10n.t("段落操作"), separator = true, children = listOf(
+                    cmdEntry(L10n.t("段前插入行"), "insertLineBefore"),
+                    cmdEntry(L10n.t("段后插入行"), "insertLineAfter"),
+                    cmdEntry(L10n.t("重复该段"), "duplicateParagraph", separator = true),
+                    cmdEntry(L10n.t("删除该段"), "deleteParagraph"),
+                )))
                 // 上下文相关区块：仅在语义上下文匹配时出现（光标在表格内 /
                 // 图片选中），替代永久置灰——与底部选择工具条同源
                 // （CommandStateChanged.semanticContext）。
-                if (editorSemanticContext.value == "table") add(sub(L10n.t("表格"), enabled = en("addRowAfter"), separator = true, children = listOf(
+                if (editorSemanticContext.value == "table") add(sub(L10n.t("表格"), enabled = en("addRowAfter"), children = listOf(
                     cmdEntry(L10n.t("编辑表格标题"), "setTableCaption"),
-                    cmdEntry(L10n.t("上方插行"), "addRowBefore"),
+                    cmdEntry(L10n.t("上方插行"), "addRowBefore", separator = true),
                     cmdEntry(L10n.t("下方插行"), "addRowAfter"),
                     cmdEntry(L10n.t("删除当前行"), "deleteRow"),
-                    cmdEntry(L10n.t("左插列"), "addColumnBefore"),
+                    cmdEntry(L10n.t("左插列"), "addColumnBefore", separator = true),
                     cmdEntry(L10n.t("右插列"), "addColumnAfter"),
                     cmdEntry(L10n.t("删除当前列"), "deleteColumn"),
-                    cmdEntry(L10n.t("左对齐"), "alignTableLeft"),
+                    cmdEntry(L10n.t("左对齐"), "alignTableLeft", separator = true),
                     cmdEntry(L10n.t("居中对齐"), "alignTableCenter"),
                     cmdEntry(L10n.t("右对齐"), "alignTableRight"),
                     cmdEntry(L10n.t("删除表格"), "deleteTable", separator = true),
                 )))
-                if (editorSemanticContext.value == "image") add(sub(L10n.t("图片"), enabled = en("rotateImageClockwise"), separator = true, children = listOf(
+                if (editorSemanticContext.value == "image") add(sub(L10n.t("图片"), enabled = en("rotateImageClockwise"), children = listOf(
                     cmdEntry(L10n.t("顺时针旋转 90°"), "rotateImageClockwise"),
-                    cmdEntry(L10n.t("缩放 50%"), "resizeImage", text = "50"),
+                    cmdEntry(L10n.t("缩放 50%"), "resizeImage", separator = true, text = "50"),
                     cmdEntry(L10n.t("缩放 75%"), "resizeImage", text = "75"),
                     cmdEntry(L10n.t("缩放 90%"), "resizeImage", text = "90"),
                     cmdEntry(L10n.t("缩放 100%"), "resizeImage", text = "100"),
-                )))
-                add(sub(L10n.t("段落操作"), separator = true, children = listOf(
-                    cmdEntry(L10n.t("段前插入行"), "insertLineBefore"),
-                    cmdEntry(L10n.t("段后插入行"), "insertLineAfter"),
-                    cmdEntry(L10n.t("重复该段"), "duplicateParagraph"),
-                    cmdEntry(L10n.t("删除该段"), "deleteParagraph"),
                 )))
                 add(entry(L10n.t("格式刷"), "formatPainter", separator = true))
                 add(entry(L10n.t("应用格式刷"), "formatPainterApply"))
@@ -2803,19 +2803,19 @@ SafDocumentSource.takePersistablePermission(this, uri)
             // 不提供：代码块由内置的 Prettier 格式化，桌面配置的外部工具在手机上无法调用。
             TopMenuSection(L10n.t("帮助"), listOf(
                 host(L10n.t("欢迎")) { openHelpDocument { openWelcomeDocument() } },
-                host(L10n.t("更新内容")) { openHelpDocument { openChangelogDocument() } },
                 sub(L10n.t("示例文档"), children = HelpResources.sampleIds.map { sampleId ->
                     host(L10n.t(HelpResources.sampleTitleKey(sampleId))) { openHelpDocument { openSampleDocument(sampleId) } }
                 }),
-                host(L10n.t("学习 Markdown…"), separator = true) {
+                host(L10n.t("更新内容"), separator = true) { openHelpDocument { openChangelogDocument() } },
+                host(L10n.t("学习 Markdown…")) {
                     openExternalUrl("https://markdown.com.cn/basic-syntax/index.html")
                 },
                 host(L10n.t("在线帮助")) {
                     openExternalUrl("https://github.com/zhuanshunjishi2017/markleaf/blob/main/README.md")
                 },
-                host(L10n.t("安装可选字体…")) { showOptionalFonts.value = true },
+                host(L10n.t("安装可选字体…"), separator = true) { showOptionalFonts.value = true },
                 host(L10n.t("检查更新…"), separator = true) { checkForUpdates(automatic = false) },
-                host(L10n.t("关于 MarkLeaf")) { showAbout.value = true },
+                host(L10n.t("关于 MarkLeaf"), separator = true) { showAbout.value = true },
             )),
         )
     }
