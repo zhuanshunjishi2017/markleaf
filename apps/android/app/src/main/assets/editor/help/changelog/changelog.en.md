@@ -12,6 +12,10 @@
 - Switching documents now has a short transition animation: the old document fades out, the new one fades in once it has loaded, and the file name in the top bar changes with it.
 - You can now customize the page title when exporting HTML. By default, MarkLeaf uses the YAML `title`, the first level-one heading, or the filename, in that order. You can restore the automatic title with one click.
 - Documents that exceed the maximum image height are now split into sequentially numbered images. MarkLeaf tries to keep paragraphs, code blocks, tables, images, and equations intact and adds space on both sides of each break.
+- Added “Paragraph Focus Mode”, “Typewriter Mode”, “Minimal Mode” and “Theme Settings…” to the “View” menu.
+- You can now toggle syntax highlighting and theme syncing with the operating system directly from the “View” menu.
+- Added “Print…” and “Reveal in Workspace” to the “File” menu. You can print documents using the Android print service.
+- The “Format” menu now lets you raise or lower heading levels and remove alert formatting.
 
 ### Changed
 
@@ -20,6 +24,11 @@
 - The “About MarkLeaf” dialog can now show the build number and adds links to the project website and the GitHub repository.
 - In Visual Settings, “Justify Latin Text” is now called “Adaptive Justification” and is off by default. If you never touched this switch, the line breaks and spacing of your paragraphs will change once after the upgrade.
 - “Adaptive Justification” can now handle content wider than the available width, such as long URLs: an over-wide item takes a line of its own, the line before it may stay short, and the rest of the paragraph is still justified instead of the whole paragraph falling back to normal wrapping.
+- The top bar, sidebar, status bar, menus, dialogs and paragraph handles now follow the document’s color theme.
+- Regrouped and reordered some menu items.
+- Menu checkmarks now show the current paragraph style, list type, alert type and table alignment. Adjusted the spacing between checkmarks and labels.
+- “Share” now sends a Markdown file through the Android share sheet, including your latest unsaved changes.
+- In “Manage Optional Fonts”, you can now install or uninstall individual font packs or install all missing fonts at once.
 
 ### Fixed
 
@@ -30,6 +39,7 @@
 - Fixed the YAML front matter toggle icon showing up as an unrelated symbol.
 - Fixed some paragraphs being laid out again and again after their layout had finished.
 - Fixed an issue where code blocks lost their language labels and syntax highlighting when exported to HTML, PDF, or images or when printed.
+- Fixed an issue where “Share” and “Copy File Contents” could be disabled after creating, opening or restoring a document.
 
 ## 1.7.9 — 2026-11-30
 
