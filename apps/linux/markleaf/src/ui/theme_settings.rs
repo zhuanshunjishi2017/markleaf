@@ -174,7 +174,7 @@ fn fill_colors(owner: &Rc<AppWindow>, container: &gtk::Box, styles_box: &gtk::Bo
         move || {
             let current = owner.current_theme_id();
             for (id, check) in &checks {
-                check.set_visible(current.as_ref() == Some(id));
+                set_checked(check, current.as_ref() == Some(id));
             }
         }
     };
@@ -246,6 +246,11 @@ fn fill_colors(owner: &Rc<AppWindow>, container: &gtk::Box, styles_box: &gtk::Bo
     container.append(&actions);
 }
 
+// Keep the same requisition for every card, even when the longest title is checked.
+fn set_checked(check: &gtk::Image, selected: bool) {
+    check.set_opacity(if selected { 1.0 } else { 0.0 });
+}
+
 fn theme_row(
     theme: &ColorTheme,
     lang: &str,
@@ -262,7 +267,7 @@ fn theme_row(
     row.set_tooltip_text(Some(&tr(lang, &theme.display_name)));
     row.add_prefix(&swatch(theme));
     let check = gtk::Image::from_icon_name("object-select-symbolic");
-    check.set_visible(effective == Some(theme.id.as_str()));
+    set_checked(&check, effective == Some(theme.id.as_str()));
     row.add_suffix(&check);
     (row, check)
 }
@@ -270,8 +275,8 @@ fn theme_row(
 /// 按主题的实际颜色绘制侧栏、标题和正文。
 fn swatch(theme: &ColorTheme) -> gtk::DrawingArea {
     let area = gtk::DrawingArea::new();
-    area.set_content_width(68);
-    area.set_content_height(36);
+    area.set_content_width(50);
+    area.set_content_height(28);
     area.set_valign(gtk::Align::Center);
     let background = styles::css_color(&theme.css, "--bg-primary").unwrap_or((1.0, 1.0, 1.0));
     let sidebar = styles::css_color(&theme.css, "--bg-secondary").unwrap_or(background);
@@ -285,9 +290,10 @@ fn swatch(theme: &ColorTheme) -> gtk::DrawingArea {
         rounded_rect(cr, 0.5, 0.5, width - 1.0, height - 1.0, 4.0);
         let _ = cr.save();
         cr.clip();
+        cr.scale(width / 68.0, height / 36.0);
         for (color, x, y, w, h) in [
-            (background, 0.0, 0.0, width, height),
-            (sidebar, 0.0, 0.0, 20.0, height),
+            (background, 0.0, 0.0, 68.0, 36.0),
+            (sidebar, 0.0, 0.0, 20.0, 36.0),
             (accent, 5.0, 6.0, 10.0, 2.0),
             (text, 26.0, 6.0, 21.0, 3.0),
             (text, 26.0, 15.0, 36.0, 2.0),
@@ -340,12 +346,53 @@ fn fill_styles(owner: &Rc<AppWindow>, container: &gtk::Box) {
     let installed_check = |family: &str| installed.contains(&family.to_lowercase());
 
     let group = adw::PreferencesGroup::builder().title(tr(&lang, "排版样式")).build();
+    let list = gtk::ListBox::new();
+    list.set_selection_mode(gtk::SelectionMode::None);
+    list.add_css_class("boxed-list");
+    group.add(&list);
     for style in &catalog.styles {
         let missing = styles::missing_optional_fonts(&style.id, &installed_check);
-        let row = adw::ActionRow::builder()
-            .title(tr(&lang, &style.display_name))
-            .activatable(true)
-            .build();
+        let selected = style.id == settings.markdown_style;
+        let row = gtk::ListBoxRow::new();
+        let content = gtk::Box::builder()
+            .orientation(gtk::Orientation::Horizontal).spacing(12)
+            .margin_start(14).margin_end(14).height_request(72).build();
+        let grid = gtk::Grid::builder().column_homogeneous(true).hexpand(true)
+            .valign(gtk::Align::Center).build();
+        let info = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        info.set_valign(gtk::Align::Center);
+        info.set_margin_end(12);
+        let title = tr(&lang, &style.display_name);
+        let name = gtk::Label::builder().label(&title).xalign(0.0)
+            .ellipsize(gtk::pango::EllipsizeMode::End).build();
+        name.set_tooltip_text(Some(&title));
+        if selected {
+            name.add_css_class("heading");
+        }
+        info.append(&name);
+        if !missing.is_empty() {
+            let families: Vec<&str> = missing.iter().flat_map(|families| families.iter().copied()).collect();
+            let warning = gtk::Button::new();
+            warning.set_halign(gtk::Align::Start);
+            warning.add_css_class("flat");
+            warning.add_css_class("warning");
+            warning.set_tooltip_text(Some(&owner.tr_fmt("缺少字体：%@", &[&families.join("、")])));
+            let hint = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+            hint.append(&gtk::Image::from_icon_name("dialog-warning-symbolic"));
+            let caption = gtk::Label::new(Some(&tr(&lang, "缺少字体")));
+            caption.add_css_class("caption");
+            hint.append(&caption);
+            warning.set_child(Some(&hint));
+            let owner = owner.clone();
+            let container = container.downgrade();
+            warning.connect_clicked(move |_| {
+                if let Some(container) = container.upgrade() {
+                    manage_fonts(&owner, &container);
+                }
+            });
+            info.append(&warning);
+        }
+        grid.attach(&info, 0, 0, 2, 1);
         let family = match style.id.as_str() {
             "minimal" | "sans" => "Sans",
             "notebook" => "LXGW WenKai,KaiTi,cursive",
@@ -354,40 +401,36 @@ fn fill_styles(owner: &Rc<AppWindow>, container: &gtk::Box) {
             "retro-print" => "KingHwaOldSong,Huiwen-mincho,serif",
             _ => "serif",
         };
-        let preview = gtk::Label::builder()
-            .xalign(0.0)
-            .width_chars(27)
-            .ellipsize(gtk::pango::EllipsizeMode::End)
-            .lines(2)
-            .margin_top(10)
-            .margin_bottom(10)
-            .build();
-        preview.set_markup(&format!(
-            r#"<span font_family="{family}"><b><big>MarkLeaf</big></b>
-山川与湖泊 · Ink &amp; Paper</span>  <tt>x = 42</tt>"#
-        ));
-        row.add_suffix(&preview);
-        if !missing.is_empty() {
-            let families: Vec<&str> = missing.iter().flat_map(|families| families.iter().copied()).collect();
-            let subtitle = owner.tr_fmt("缺少字体：%@", &[&families.join("、")]);
-            row.set_subtitle(&subtitle);
-            let warning = gtk::Image::from_icon_name("dialog-warning-symbolic");
-            warning.set_tooltip_text(Some(&subtitle));
-            row.add_suffix(&warning);
+        let preview = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        preview.set_valign(gtk::Align::Center);
+        for markup in [
+            format!(r#"<span font_family="{family}"><b><big>MarkLeaf</big></b></span>"#),
+            format!(r#"<span font_family="{family}">山川与湖泊 · Ink &amp; Paper</span>  <tt>x = 42</tt>"#),
+        ] {
+            let line = gtk::Label::builder().xalign(0.0)
+                .ellipsize(gtk::pango::EllipsizeMode::End).build();
+            line.set_markup(&markup);
+            preview.append(&line);
         }
+        grid.attach(&preview, 2, 0, 3, 1);
+        content.append(&grid);
         let check = gtk::Image::from_icon_name("object-select-symbolic");
-        check.set_visible(style.id == settings.markdown_style);
-        row.add_suffix(&check);
+        check.add_css_class("accent");
+        set_checked(&check, selected);
+        content.append(&check);
+        row.set_child(Some(&content));
+        list.append(&row);
+    }
+    {
         let owner = owner.clone();
         let container = container.downgrade();
-        let id = style.id.clone();
-        row.connect_activated(move |_| {
+        list.connect_row_activated(move |_, row| {
             let Some(container) = container.upgrade() else { return };
-            owner.settings().borrow_mut().markdown_style = id.clone();
+            let Some(style) = catalog.styles.get(row.index() as usize) else { return };
+            owner.settings().borrow_mut().markdown_style = style.id.clone();
             persist_and_apply(&owner);
             fill_styles(&owner, &container);
         });
-        group.add(&row);
     }
     container.append(&group);
 
@@ -409,17 +452,22 @@ fn fill_styles(owner: &Rc<AppWindow>, container: &gtk::Box) {
     let container_ref = container.downgrade();
     manage.add(&action_row(&tr(&lang, "管理可选字体…"), move || {
         let Some(container) = container_ref.upgrade() else { return };
-        let parent = container.root().and_downcast::<gtk::Window>();
-        let parent = parent.as_ref().unwrap_or(owner.gtk_window().upcast_ref());
-        let container = container.downgrade();
-        let callback_owner = owner.clone();
-        super::optional_fonts::show(&owner, parent, move || {
-            if let Some(container) = container.upgrade() {
-                fill_styles(&callback_owner, &container);
-            }
-        });
+        manage_fonts(&owner, &container);
     }));
     container.append(&manage);
+}
+
+fn manage_fonts(owner: &Rc<AppWindow>, container: &gtk::Box) {
+    let parent = container.root().and_downcast::<gtk::Window>();
+    let parent = parent.as_ref().unwrap_or(owner.gtk_window().upcast_ref());
+    let container = container.downgrade();
+    let callback_owner = owner.clone();
+    super::optional_fonts::show(owner, parent, move || {
+        if let Some(container) = container.upgrade() {
+            fill_styles(&callback_owner, &container);
+        }
+    });
+
 }
 
 /// 已安装字体家族(小写);缺字体判定按 Pango 的字体现状来。

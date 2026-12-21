@@ -170,7 +170,19 @@ fn open_scene(session: &Rc<Session>, context: Rc<Context>) {
                 for title in ["添加主题…", "打开主题文件夹…"] {
                     expect!(session, find_row(&window, &tr("zh-Hans", title)).is_some(), "颜色页缺少「{title}」");
                 }
-                apply_theme(session, context, window);
+                let cyan = find_row(&window, "莫兰迪青").unwrap();
+                let contrast = find_row(&window, "浅色高对比").unwrap();
+                cyan.emit_activate();
+                step(session, 200, move |session| {
+                    let before = contrast.compute_bounds(&window).unwrap();
+                    contrast.emit_activate();
+                    step(session, 200, move |session| {
+                        let after = contrast.compute_bounds(&window).unwrap();
+                        println!("[probe] 浅色高对比 {before:?} -> {after:?}");
+                        expect!(session, before == after && after.width() > 0.0, "切换主题后卡片位置或大小改变");
+                        apply_theme(session, context, window);
+                    });
+                });
             });
         },
     );
@@ -236,7 +248,7 @@ fn follow_system(session: &Rc<Session>, context: Rc<Context>) {
     let selected = find_row(&window, &tr("zh-Hans", &expected.display_name)).unwrap();
     expect!(session, !find_all_matching(&selected, &|widget| {
         widget.downcast_ref::<gtk::Image>().is_some_and(|image| {
-            image.icon_name().as_deref() == Some("object-select-symbolic") && image.is_visible()
+            image.icon_name().as_deref() == Some("object-select-symbolic") && image.is_visible() && image.opacity() > 0.0
         })
     }).is_empty(), "修改默认主题后未更新勾选");
     let follow = find_switch(&window, &tr("zh-Hans", "与操作系统同步")).unwrap();
@@ -255,7 +267,30 @@ fn styles_page(session: &Rc<Session>, context: Rc<Context>, window: adw::Window)
         return;
     };
     stack.set_visible_child_name("styles");
-    let Some(row) = find_row(&window, &tr("zh-Hans", "杂志")) else {
+    // Xvfb may not deliver a frame after switching pages. Measure the page at the actual viewport size.
+    stack.visible_child().unwrap().allocate(stack.width(), stack.height(), -1, None);
+    step(session, 350, move |session| {
+        let samples = find_all_matching(&stack, &|widget| {
+            widget.downcast_ref::<gtk::Label>().is_some_and(|label| label.text().starts_with("山川与湖泊"))
+        });
+        expect!(session, samples.len() >= 2, "排版预览不足两项");
+        let mut starts = Vec::new();
+        for sample in samples {
+            let bounds = sample.compute_bounds(&window).unwrap();
+            expect!(session, bounds.width() > 0.0, "排版预览未布局");
+            starts.push(bounds.x());
+        }
+        println!("[probe] 排版预览起点 {starts:?}");
+        expect!(session, starts.iter().all(|x| *x == starts[0]), "排版预览未对齐");
+        apply_magazine(session, context, window);
+    });
+}
+
+fn apply_magazine(session: &Rc<Session>, context: Rc<Context>, window: adw::Window) {
+    let Some(row) = find_all_matching(&window, &|widget| {
+        widget.downcast_ref::<gtk::Label>().is_some_and(|label| label.text() == "杂志")
+    }).into_iter().find_map(|widget| widget.ancestor(gtk::ListBoxRow::static_type()))
+        .and_downcast::<gtk::ListBoxRow>() else {
         session.fail("找不到「杂志」");
         return;
     };
