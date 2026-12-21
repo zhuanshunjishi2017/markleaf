@@ -88,6 +88,23 @@ object StyleAssets {
         return sorted
     }
 
+    // Touch selection stays on the page palette even when imported desktop hover colors are neutral.
+    val blockInteractionCss = """
+        @supports (color: color-mix(in srgb, black, white)) {
+            .ml-block-handle.ml-block-handle-overlay {
+                background-color: color-mix(in srgb, var(--bg-primary) 90%, var(--text-primary));
+                color: color-mix(in srgb, var(--text-primary) 80%, var(--bg-primary));
+            }
+            .ml-block-handle.ml-block-handle-active {
+                background-color: color-mix(in srgb, var(--bg-primary) 78%, var(--text-primary));
+                color: var(--text-primary);
+            }
+            .markleaf-document .markleaf-block-active {
+                background-color: color-mix(in srgb, var(--bg-primary) 92%, var(--text-primary));
+            }
+        }
+    """.trimIndent()
+
     fun readBaseCss(context: Context): String = read(context, BASE_CSS)
 
     fun readColorThemeCss(context: Context, themeId: String): String =

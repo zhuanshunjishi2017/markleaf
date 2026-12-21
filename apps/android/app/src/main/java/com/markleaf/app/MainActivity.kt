@@ -2269,8 +2269,8 @@ SafDocumentSource.takePersistablePermission(this, uri)
     private fun baseCss(colorThemeId: String, styleId: String): String =
         StyleAssets.readBaseCss(this) + "\n" +
             StyleAssets.readColorThemeCss(this, colorThemeId) + "\n" +
-            StyleAssets.readTypographyCss(this, styleId) +
-            optionalFontFaces(this)
+            StyleAssets.readTypographyCss(this, styleId) + "\n" +
+            StyleAssets.blockInteractionCss + "\n" + optionalFontFaces(this)
 
     /** 各字体包当前的安装状态；key 为可选字体修订号，装/卸后重新读取。 */
     @androidx.compose.runtime.Composable
