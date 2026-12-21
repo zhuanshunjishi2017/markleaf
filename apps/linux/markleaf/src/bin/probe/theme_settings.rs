@@ -174,9 +174,12 @@ fn open_scene(session: &Rc<Session>, context: Rc<Context>) {
                 let contrast = find_row(&window, "浅色高对比").unwrap();
                 cyan.emit_activate();
                 step(session, 200, move |session| {
+                    let shell = window.style_context();
+                    expect!(session, shell.lookup_color("sidebar_bg_color").unwrap().to_string() == "rgb(239,243,241)", "莫兰迪青侧栏颜色未同步");
                     let before = contrast.compute_bounds(&window).unwrap();
                     contrast.emit_activate();
                     step(session, 200, move |session| {
+                        expect!(session, shell.lookup_color("sidebar_bg_color").unwrap().to_string() == "rgb(251,251,251)", "浅色高对比侧栏颜色未同步");
                         let after = contrast.compute_bounds(&window).unwrap();
                         println!("[probe] 浅色高对比 {before:?} -> {after:?}");
                         expect!(session, before == after && after.width() > 0.0, "切换主题后卡片位置或大小改变");
@@ -196,6 +199,13 @@ fn apply_theme(session: &Rc<Session>, context: Rc<Context>, window: adw::Window)
         return;
     };
     row.emit_activate();
+    let display = gtk::gdk::Display::default().unwrap();
+    expect!(session, adw::StyleManager::for_display(&display).is_dark(), "外壳未切换深色模式");
+    for widget in [window.upcast_ref::<gtk::Widget>(), context.window.gtk_window().upcast_ref()] {
+        let bg = widget.style_context().lookup_color("window_bg_color").unwrap();
+        println!("[probe] GTK window background {bg}");
+        expect!(session, bg.to_string() == "rgb(34,34,34)", "外壳未应用旧版深色背景");
+    }
     expect!(
         session,
         context.settings.borrow().color_theme == "colors-dark" && !context.settings.borrow().follow_system_theme,

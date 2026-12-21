@@ -8026,10 +8026,17 @@ impl AppWindow {
         dialog.present();
     }
 
+    fn apply_shell_theme(&self) {
+        let catalog = crate::export::styles::global();
+        super::shell_theme::apply(self.current_theme_id().as_deref().and_then(|id| catalog.theme(id)));
+    }
+
     fn follow_dark_mode(self: &Rc<Self>) {
+        self.apply_shell_theme();
         let style = adw::StyleManager::default();
-        let this = self.clone();
-        style.connect_color_scheme_notify(move |_style| {
+        let this = Rc::downgrade(self);
+        style.connect_dark_notify(move |_style| {
+            let Some(this) = this.upgrade() else { return };
             // 深浅切换:重新下发样式(跟随系统时配色主题随外观变化)。
             this.reapply_styles();
         });
@@ -8066,6 +8073,7 @@ impl AppWindow {
 
     /// 把当前样式目录与主题重新下发给所有标签(深浅切换时)。
     fn reapply_styles(self: &Rc<Self>) {
+        self.apply_shell_theme();
         let payload = self.apply_styles_payload();
         for state in self.tab_states.borrow().iter() {
             let document_id = state.document.borrow().document_id.clone();

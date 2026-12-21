@@ -24,3 +24,4 @@ mod placement;
 pub mod topmost;
 pub(crate) mod updates;
 pub mod window;
+mod shell_theme;
