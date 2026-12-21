@@ -367,7 +367,7 @@ pub fn main_menu_model_with_state(
     command_item(&help_links, lang, "学习 Markdown…", "learnMarkdown", accel);
     command_item(&help_links, lang, "在线帮助", "openHelp", accel);
     let help_tools = section(&help);
-    command_item(&help_tools, lang, "安装可选字体…", "installOptionalFonts", accel);
+    command_item(&help_tools, lang, "管理可选字体…", "installOptionalFonts", accel);
     command_item(&help_tools, lang, "代码格式化器…", "codeFormatterManager", accel);
     command_item(&section(&help), lang, "检查更新…", "checkForUpdates", accel);
     command_item(&section(&help), lang, "关于 MarkLeaf", "showAbout", accel);
@@ -526,7 +526,7 @@ mod tests {
             "win.menu-openSampleMermaidDiagrams", "win.menu-openSampleYamlBasic",
             "win.menu-openSampleYamlAdvanced", "win.menu-openSampleTypography",
         ]);
-        for title in ["欢迎", "快捷键", "更新内容", "学习 Markdown…", "在线帮助", "安装可选字体…", "代码格式化器…", "检查更新…", "关于 MarkLeaf"] {
+        for title in ["欢迎", "快捷键", "更新内容", "学习 Markdown…", "在线帮助", "管理可选字体…", "代码格式化器…", "检查更新…", "关于 MarkLeaf"] {
             assert!(entries.iter().any(|(path, _)| path == &format!("帮助 › {title}")), "{title}");
         }
     }
@@ -772,7 +772,7 @@ mod tests {
         assert_eq!(menu_groups(5), [
             vec!["欢迎", "示例文档"],
             vec!["快捷键", "更新内容", "学习 Markdown…", "在线帮助"],
-            vec!["安装可选字体…", "代码格式化器…"],
+            vec!["管理可选字体…", "代码格式化器…"],
             vec!["检查更新…"],
             vec!["关于 MarkLeaf"],
         ]);

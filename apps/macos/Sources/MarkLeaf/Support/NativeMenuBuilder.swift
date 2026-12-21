@@ -345,7 +345,7 @@ final class NativeMenuBuilder {
         menu.addItem(commandItem(L10n.t("学习 Markdown…"), "learnMarkdown"))
         menu.addItem(commandItem(L10n.t("在线帮助"), "openHelp"))
         menu.addItem(.separator())
-        menu.addItem(commandItem(L10n.t("安装可选字体…"), "installOptionalFonts"))
+        menu.addItem(commandItem(L10n.t("管理可选字体…"), "installOptionalFonts"))
         menu.addItem(commandItem(L10n.t("代码格式化器…"), "codeFormatterManager"))
         return menu
     }

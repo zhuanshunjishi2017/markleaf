@@ -12,7 +12,7 @@ pub(super) fn show(
     on_change: impl Fn() + 'static,
 ) {
     let window = adw::Window::builder()
-        .title(owner.tr_text("安装可选字体"))
+        .title(owner.tr_text("管理可选字体"))
         .transient_for(parent)
         .modal(true)
         .default_width(580)

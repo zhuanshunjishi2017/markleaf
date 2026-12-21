@@ -8,8 +8,8 @@ Updated: 2026-12-05
 
 - Expanded "Sample Documents" in the Help menu to cover Markdown basics, lists and tasks, tables, images, footnotes and links, alerts, code blocks, formulas, diagrams, YAML basics, YAML advanced, and a Chinese typesetting specimen.
 - Added three shortcuts: New Plain Text File (Ctrl+Alt+N), Export Document (Ctrl+Shift+E), and Apply Format Painter (Ctrl+Alt+V).
-- The "Install Optional Fonts" window adds "Uninstall Selected" and "View License". Before anything is downloaded, MarkLeaf lists the license of each selected font pack and asks you to confirm. Uninstalling removes only the fonts MarkLeaf installed; fonts that were already on the system are left alone.
-- When the current typography style is missing a font pack, the "Install Optional Fonts" window now points out which one.
+- The "Manage Optional Fonts" window adds "Uninstall Selected" and "View License". Before anything is downloaded, MarkLeaf lists the license of each selected font pack and asks you to confirm. Uninstalling removes only the fonts MarkLeaf installed; fonts that were already on the system are left alone.
+- When the current typography style is missing a font pack, the "Manage Optional Fonts" window now points out which one.
 - You can now customize the page title when exporting HTML. By default, MarkLeaf uses the YAML `title`, the first level-one heading, or the filename, in that order. You can restore the automatic title with one click.
 
 ### Changed
@@ -19,7 +19,7 @@ Updated: 2026-12-05
 - These default shortcuts changed: Paragraph Ctrl+Shift+0, Inline Code Ctrl+Alt+`, Inline Formula Ctrl+Alt+M, Source Mode Ctrl+Alt+U, Zoom In Ctrl+=, Zoom Out Ctrl+-, Reset Zoom Ctrl+0, Close Folder Ctrl+Alt+Q, Insert Footnote Ctrl+Alt+F, Promote Heading Ctrl+Alt+., Demote Heading Ctrl+Alt+,, Minimal Mode Ctrl+Shift+F.
 - With the "Use owner-drawn menu bar" style, clicking the menu bar now opens drop-down menus in the same modern style as "Show menu in tab bar".
 - Removed the "Owner-draw only in dark themes" menu style. Users who had selected it are switched to "Use owner-drawn menu bar"; other menu styles are unaffected.
-- The tables in the "Code Formatters", "MarkLeaf Keyboard Shortcuts" and "Install Optional Fonts" windows now share one style.
+- The tables in the "Code Formatters", "MarkLeaf Keyboard Shortcuts" and "Manage Optional Fonts" windows now share one style.
 - Font files that are still in use at uninstall time and cannot be removed right away are deleted the next time MarkLeaf starts.
 - The Welcome document now opens read-only.
 - When splitting long images, MarkLeaf tries to keep paragraphs, code blocks, tables, images, and equations intact and avoid leaving headings alone at the bottom. It adds space on both sides of each break.

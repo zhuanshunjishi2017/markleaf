@@ -91,7 +91,7 @@ fn remove_font(session: &Rc<Session>, window: Rc<AppWindow>) {
             .into_iter()
             .filter_map(|widget| widget.downcast::<adw::Window>().ok())
             .find(|window| {
-                window.is_visible() && window.title().as_deref() == Some("安装可选字体")
+                window.is_visible() && window.title().as_deref() == Some("管理可选字体")
             });
         let Some(dialog) = dialog else {
             session.fail("帮助命令没有打开字体管理窗口");

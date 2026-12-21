@@ -5,7 +5,7 @@
 ### New
 
 - Expanded “Samples” in the Help menu to cover Markdown basics, lists and tasks, tables, images, footnotes and links, alerts, code blocks, formulas, diagrams, YAML basics, YAML advanced, and a Chinese typesetting specimen.
-- “Install Optional Fonts…” can now install the Huiwen/Zhaohua fonts (“汇文/朝华字体”) used by “Print (Letterpress)”. The font pack does not include a license file; the license is the author's free commercial license published on huozi.cool, and the confirmation dialog before installing lists its name.
+- “Manage Optional Fonts…” can now install the Huiwen/Zhaohua fonts (“汇文/朝华字体”) used by “Print (Letterpress)”. The font pack does not include a license file; the license is the author's free commercial license published on huozi.cool, and the confirmation dialog before installing lists its name.
 - You can now customize the page title when exporting HTML. By default, MarkLeaf uses the YAML `title`, the first level-one heading, or the filename, in that order. You can restore the automatic title with one click.
 
 ### Changed

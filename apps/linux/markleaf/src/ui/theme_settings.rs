@@ -407,7 +407,7 @@ fn fill_styles(owner: &Rc<AppWindow>, container: &gtk::Box) {
     let manage = adw::PreferencesGroup::new();
     let owner = owner.clone();
     let container_ref = container.downgrade();
-    manage.add(&action_row(&tr(&lang, "安装可选字体…"), move || {
+    manage.add(&action_row(&tr(&lang, "管理可选字体…"), move || {
         let Some(container) = container_ref.upgrade() else { return };
         let parent = container.root().and_downcast::<gtk::Window>();
         let parent = parent.as_ref().unwrap_or(owner.gtk_window().upcast_ref());

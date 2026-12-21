@@ -37,7 +37,7 @@ final class OptionalFontsWindowController: NSWindowController, NSWindowDelegate,
             backing: .buffered,
             defer: false
         )
-        window.title = L10n.t("安装可选字体")
+        window.title = L10n.t("管理可选字体")
         window.isReleasedWhenClosed = false
         FloatingWindowChrome.configure(window, classification: .content)
         window.contentMinSize = NSSize(width: 680, height: 380)

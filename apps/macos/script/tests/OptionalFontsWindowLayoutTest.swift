@@ -40,7 +40,7 @@ guard let table = views.compactMap({ $0 as? NSTableView }).first else {
 }
 let buttonTitles = Set(views.compactMap { ($0 as? NSButton)?.title })
 
-expect(window.title == "安装可选字体", "window title should describe optional fonts")
+expect(window.title == "管理可选字体", "window title should describe optional fonts")
 expect(window.contentMinSize.width >= 680, "window must not collapse into a narrow strip")
 expect(table.numberOfColumns == 3, "table should expose style, pack, and status columns")
 expect(controller.numberOfRows(in: table) == OptionalFontCatalog.packs.count,

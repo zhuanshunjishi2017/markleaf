@@ -8,7 +8,7 @@ using MarkLeaf.UI.Dialogs;
 
 namespace MarkLeaf.Tests;
 
-/// <summary>「安装可选字体」窗口的内容：每个字体包一行，按钮跟着选中的行和它的状态走。</summary>
+/// <summary>「管理可选字体」窗口的内容：每个字体包一行，按钮跟着选中的行和它的状态走。</summary>
 [TestClass]
 public sealed class OptionalFontsDialogTests
 {

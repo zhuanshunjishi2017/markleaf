@@ -18,7 +18,7 @@ require_text() {
   grep -Fq "$text" "$target" || fail "missing '$text' in $target"
 }
 
-require_text "$MENU" 'commandItem(L10n.t("安装可选字体…"), "installOptionalFonts")'
+require_text "$MENU" 'commandItem(L10n.t("管理可选字体…"), "installOptionalFonts")'
 require_text "$MENU" '"installOptionalFonts"'
 require_text "$MENU" 'case "installOptionalFonts":'
 require_text "$MENU" 'AppWindowManager.shared.showOptionalFonts()'

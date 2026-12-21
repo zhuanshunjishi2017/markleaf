@@ -74,7 +74,7 @@ cd apps/android
 - 「代码格式化器」窗口在 Android 上不提供：代码块只能用 APK 内置的 Prettier 格式化（JS/TS/JSON/CSS/HTML/YAML/Markdown 等）；
   桌面支持的外部工具（black、clang-format、gofmt 等）需要本机可执行文件，Android 无法调用。其他语言的代码块没有格式化入口：
   选择工具条不列「格式化代码块」，「格式」菜单里为不可用
-- 「安装可选字体」下载到应用私有目录，只在 MarkLeaf 的编辑器和导出预览里生效，不安装到系统；
+- 「管理可选字体」下载到应用私有目录，只在 MarkLeaf 的编辑器和导出预览里生效，不安装到系统；
   导出的 HTML 在应用外打开时会回退为系统字体。三个字体包都可以安装：汇文/朝华包里没有随附许可证文件，
   授权依据是作者在活字库（huozi.cool）上的「字体授权」页，安装窗口里的「查看许可证」指向那里；
   这个包的条目名是 GBK 编码，由 `FontPackArchive` 解码，不能换成 `java.util.zip.ZipFile`

@@ -37,7 +37,7 @@ final class ThemeSettingsWindowController: NSWindowController, NSWindowDelegate,
     private let missingFontsLabel = NSTextField(wrappingLabelWithString: "")
     private let addThemeButton = NSButton(title: L10n.t("添加主题…"), target: nil, action: nil)
     private let openThemeFolderButton = NSButton(title: L10n.t("打开主题文件夹…"), target: nil, action: nil)
-    private let fontsButton = NSButton(title: L10n.t("安装可选字体…"), target: nil, action: nil)
+    private let fontsButton = NSButton(title: L10n.t("管理可选字体…"), target: nil, action: nil)
     private var isRefreshing = false
     /// 表格渲染内容快照：内容未变时不重载表格，保留列表的滚动位置。
     private var themeTableContent: ThemeTableContent?
