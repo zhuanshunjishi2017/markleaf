@@ -162,11 +162,11 @@ object StyleAssets {
         fun contains(id: String) = catalog.any { it.id == id }
         if (!followSystem && contains(selected)) return selected
         val preferred = if (systemDark) preferredDark else preferredLight
-        if (contains(preferred)) return preferred
         val builtIn = if (systemDark) FALLBACK_DARK_THEME else FALLBACK_LIGHT_THEME
-        if (contains(builtIn)) return builtIn
-        return if (systemDark) catalog.firstOrNull { it.isDark }?.id ?: catalog.firstOrNull()?.id ?: builtIn
-        else catalog.firstOrNull()?.id ?: builtIn
+        val matching = catalog.filter { it.isDark == systemDark }
+        return matching.firstOrNull { it.id == preferred }?.id
+            ?: matching.firstOrNull { it.id == builtIn }?.id
+            ?: matching.firstOrNull()?.id ?: catalog.firstOrNull()?.id ?: builtIn
     }
 
     private fun read(context: Context, path: String): String =

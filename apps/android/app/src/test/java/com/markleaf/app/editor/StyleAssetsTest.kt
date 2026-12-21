@@ -57,6 +57,16 @@ class StyleAssetsTest {
     }
 
     @Test
+    fun defaultsAreIndependentAndMustMatchAppearance() {
+        assertEquals("colors-morandi-cyan", resolve(followSystem = false, systemDark = false,
+            preferredLight = "colors-default-light", preferredDark = "colors-dark"))
+        assertEquals("colors-default-light", resolve(followSystem = true, systemDark = false,
+            preferredLight = "colors-apple-dark"))
+        assertEquals("colors-dark", resolve(followSystem = true, systemDark = true,
+            preferredDark = "colors-apple-blue"))
+    }
+
+    @Test
     fun followSystemIgnoresExplicitSelection() {
         assertEquals(
             "colors-apple-dark",

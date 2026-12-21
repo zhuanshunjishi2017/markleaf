@@ -8,6 +8,9 @@ import com.markleaf.app.fonts.OptionalFontStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
@@ -59,9 +62,27 @@ internal fun ThemeSettingsDialog(
                     }
                 }
                 if (tab == 0) {
-                    Box(Modifier.padding(horizontal = 16.dp)) {
-                        SwitchRow(L10n.t("与操作系统同步"), prefs.followSystemTheme) {
-                            onChange(prefs.copy(followSystemTheme = it))
+                    val compact = LocalConfiguration.current.screenHeightDp < 520
+                    val defaults = listOf(false, true).associateWith { dark ->
+                        StyleAssets.resolveColorThemeId(prefs.colorTheme, true, dark,
+                            prefs.defaultLightTheme, prefs.defaultDarkTheme, themes)
+                    }
+                    val controls: @Composable () -> Unit = {
+                        Column {
+                            HorizontalDivider()
+                            SwitchRow(L10n.t("与操作系统同步"), prefs.followSystemTheme) {
+                                onChange(prefs.copy(followSystemTheme = it))
+                            }
+                            for (dark in listOf(false, true)) {
+                                DefaultThemeRow(
+                                    label = L10n.t(if (dark) "默认深色主题" else "默认浅色主题"),
+                                    options = themes.filter { it.isDark == dark },
+                                    selectedId = defaults.getValue(dark),
+                                ) { id ->
+                                    onChange(if (dark) prefs.copy(defaultDarkTheme = id)
+                                        else prefs.copy(defaultLightTheme = id))
+                                }
+                            }
                         }
                     }
                     LazyVerticalGrid(
@@ -72,22 +93,14 @@ internal fun ThemeSettingsDialog(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
+                        if (compact) item(span = { GridItemSpan(maxLineSpan) }) { controls() }
                         for (dark in listOf(false, true)) {
                             val options = themes.filter { it.isDark == dark }
                             if (options.isEmpty()) continue
-                            val label = when {
-                                !prefs.followSystemTheme -> if (dark) "深色" else "浅色"
-                                dark -> "默认深色主题"
-                                else -> "默认浅色主题"
-                            }
                             item(span = { GridItemSpan(maxLineSpan) }) {
-                                Text(L10n.t(label), style = MaterialTheme.typography.titleSmall)
+                                Text(L10n.t(if (dark) "深色" else "浅色"), style = MaterialTheme.typography.titleSmall)
                             }
-                            val selected = when {
-                                !prefs.followSystemTheme -> activeId
-                                dark -> prefs.defaultDarkTheme
-                                else -> prefs.defaultLightTheme
-                            }
+                            val selected = if (prefs.followSystemTheme) defaults.getValue(dark) else activeId
                             items(options, key = { it.id }) { theme ->
                                 ThemeCard(theme, theme.id == selected, theme.id == activeId) {
                                     onChange(when {
@@ -99,6 +112,7 @@ internal fun ThemeSettingsDialog(
                             }
                         }
                     }
+                    if (!compact) Box(Modifier.padding(horizontal = 16.dp)) { controls() }
                 } else {
                     LazyVerticalGrid(
                         columns = GridCells.Adaptive(240.dp),
@@ -112,6 +126,47 @@ internal fun ThemeSettingsDialog(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DefaultThemeRow(
+    label: String,
+    options: List<StyleAssets.ColorTheme>,
+    selectedId: String,
+    onSelect: (String) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val current = options.firstOrNull { it.id == selectedId }
+    Row(
+        Modifier.fillMaxWidth().clickable(enabled = options.isNotEmpty(), role = Role.Button) {
+            expanded = true
+        }.heightIn(min = 48.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Box(Modifier.weight(1f)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(current?.let { L10n.t(it.name) } ?: "—", Modifier.weight(1f),
+                    textAlign = TextAlign.End, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+                ExposedDropdownMenuDefaults.TrailingIcon(expanded)
+            }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                options.forEach { theme ->
+                    DropdownMenuItem(
+                        text = { Text(L10n.t(theme.name)) },
+                        trailingIcon = {
+                            if (theme.id == selectedId) Icon(
+                                androidx.compose.ui.res.painterResource(com.markleaf.app.R.drawable.ic_menu_check),
+                                contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        },
+                        onClick = { expanded = false; onSelect(theme.id) },
+                    )
                 }
             }
         }
