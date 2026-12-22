@@ -1,6 +1,5 @@
 // All windows share one settings store and one GTK display.
 use crate::export::styles::{css_color, ColorTheme};
-use adw::prelude::*;
 
 fn palette(theme: &ColorTheme) -> String {
     let color = |key| {
