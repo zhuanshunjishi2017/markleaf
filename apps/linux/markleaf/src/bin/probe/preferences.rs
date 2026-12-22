@@ -335,6 +335,9 @@ fn visual_settings(session: &Rc<Session>, context: Rc<Context>) {
             session.fail("可视化窗口里找不到「行高」");
             return;
         };
+        expect!(session, gtk::prelude::GtkWindowExt::focus(&window).is_none(), "可视化设置不应有初始焦点");
+        expect!(session, window.child_focus(gtk::DirectionType::TabForward)
+            && gtk::prelude::GtkWindowExt::focus(&window).is_some(), "Tab 应能进入设置窗口");
         spin.set_value(2.5);
         click_done(session, &window);
         wait_settings(session, context.clone(), "\"visualLineHeight\": 2.5", "行高写入设置", |session, context| {

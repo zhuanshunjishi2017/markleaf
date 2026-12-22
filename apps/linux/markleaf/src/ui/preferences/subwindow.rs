@@ -43,6 +43,13 @@ pub(super) fn tr_dialog(
     toolbar.add_top_bar(&header);
     toolbar.set_content(Some(&scroll));
     window.set_content(Some(&toolbar));
+    // GTK 显示窗口时会自动聚焦首个控件。仅在首次显示时清除，不影响后续 Tab 导航。
+    let first_show = std::cell::Cell::new(true);
+    window.connect_show(move |window| {
+        if first_show.replace(false) {
+            gtk::prelude::GtkWindowExt::set_focus(window, None::<&gtk::Widget>);
+        }
+    });
 
     let close = window.clone();
     cancel.connect_clicked(move |_| close.close());
