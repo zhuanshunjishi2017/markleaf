@@ -42,7 +42,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libgtk-4-dev libadwaita-1-dev libwebkitgtk-6.0-dev \
             build-essential pkg-config xvfb xauth flatpak dbus-x11 xdg-desktop-portal poppler-utils \
-            appstream appstream-compose desktop-file-utils elfutils imagemagick squashfs-tools
+            appstream appstream-compose desktop-file-utils elfutils librsvg2-common imagemagick squashfs-tools
 
       - name: Prepare the Flatpak runtime
         run: |
