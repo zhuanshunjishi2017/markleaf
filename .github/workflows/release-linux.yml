@@ -1,4 +1,5 @@
 name: Linux Release
+run-name: Linux Release
 
 on:
   workflow_dispatch:
