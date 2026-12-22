@@ -11,7 +11,7 @@ enum WorkspaceSearchPolicy {
 }
 
 struct TestSettings {
-    var displayLanguage = "zh-Hans"
+    var resolvedDisplayLanguage = "zh-Hans"
 }
 
 final class SettingsService {

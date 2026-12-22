@@ -598,7 +598,7 @@ private struct ThemeTableContent: Equatable {
     init(_ model: ThemeSettingsModel, appearance: String) {
         rows = model.colorRows
         themes = model.themes.map(ColorThemeSnapshot.init)
-        language = SettingsService.shared.settings.displayLanguage
+        language = SettingsService.shared.settings.resolvedDisplayLanguage
         self.appearance = appearance
     }
 }

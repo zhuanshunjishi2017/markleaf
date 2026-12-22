@@ -701,7 +701,7 @@ final class AppWindowManager {
     func openChangelog() {
         guard let source = ChangelogResource.bundledURL(
             in: Bundle.main,
-            displayLanguage: SettingsService.shared.settings.displayLanguage
+            displayLanguage: SettingsService.shared.settings.resolvedDisplayLanguage
         ) else {
             activeSession?.statusText = L10n.t("无法打开更新内容")
             return
@@ -754,7 +754,7 @@ final class AppWindowManager {
     func openWelcome() {
         guard let source = WelcomeResource.bundledURL(
             in: Bundle.main,
-            displayLanguage: SettingsService.shared.settings.displayLanguage
+            displayLanguage: SettingsService.shared.settings.resolvedDisplayLanguage
         ) else {
             activeSession?.statusText = L10n.t("未找到欢迎文档")
             return

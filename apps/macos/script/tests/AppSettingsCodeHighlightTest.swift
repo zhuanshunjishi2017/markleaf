@@ -26,8 +26,14 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) {
 }
 
 let decoder = JSONDecoder()
+let automatic = try decoder.decode(AppSettings.self, from: Data("{}".utf8))
+expect(AppSettings().displayLanguage.isEmpty && automatic.displayLanguage.isEmpty, "missing language follows system")
+expect(automatic.resolvedDisplayLanguage == AppSettings.detectSystemLanguage(), "resolve the system language for display")
+let automaticRoundTrip = try decoder.decode(AppSettings.self, from: JSONEncoder().encode(automatic))
+expect(automaticRoundTrip.displayLanguage.isEmpty, "saving must not pin the current system language")
 let legacyJSON = Data(#"{"displayLanguage":"en","visualFontSize":19,"showParagraphBlockHandle":false}"#.utf8)
 let legacy = try decoder.decode(AppSettings.self, from: legacyJSON)
+expect(legacy.resolvedDisplayLanguage == "en", "explicit language wins")
 expect(legacy.visualLineHeight == 1.75, "new installs should use the Windows 1.7.1 line height")
 expect(legacy.autoHideScrollbars, "new installs should auto-hide scrollbars")
 expect(legacy.showCodeHighlight, "new installs should show code highlighting")

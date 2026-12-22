@@ -109,7 +109,7 @@ extension EditorSession {
 
     private static func headingLevelName(_ level: Int) -> String {
         // 与菜单栏一致：只返回数字词（“一”…“六”），由外层 “%@级标题” 拼成完整标题。
-        let lang = SettingsService.shared.settings.displayLanguage
+        let lang = SettingsService.shared.settings.resolvedDisplayLanguage
         if lang == "en" || lang == "ja" { return "\(level)" }
         return ["一", "二", "三", "四", "五", "六"][level - 1]
     }

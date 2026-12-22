@@ -75,6 +75,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate, N
     private let defaultDarkThemePopup = NSPopUpButton()
 
     // 通用
+    private static let languageCodes = ["", "zh-Hans", "zh-Hant", "en", "ja"]
     private let languagePopup = NSPopUpButton()
     private let associateMDCheck = NSButton(checkboxWithTitle: L10n.t("Markdown 文件 (.md / .markdown)"), target: nil, action: nil)
     private let associateTextCheck = NSButton(checkboxWithTitle: L10n.t("纯文本文件 (.txt)"), target: nil, action: nil)
@@ -111,8 +112,8 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate, N
         initialSelectedPageIndex: Int = 0
     ) {
         let settings = SettingsService.shared.settings
-        displayLanguage = settings.displayLanguage
-        layoutMetrics = PreferencesWindowLayout.metrics(for: settings.displayLanguage)
+        displayLanguage = settings.resolvedDisplayLanguage
+        layoutMetrics = PreferencesWindowLayout.metrics(for: settings.resolvedDisplayLanguage)
         cjkLanguageTag = settings.cjkLanguageTag
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 640, height: 590),
@@ -145,10 +146,10 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate, N
         startupPopup.addItems(withTitles: [L10n.t("新建空白文档"), L10n.t("恢复最后工作区"), L10n.t("恢复完整会话")])
         startupPopup.selectItem(at: settings.startupAction == .newDocument ? 0
                                 : settings.startupAction == .openLastWorkspace ? 1 : 2)
-        externalFileOpenModePopup.addItems(withTitles: ExternalFileOpenPreferenceModel.titles(language: settings.displayLanguage))
+        externalFileOpenModePopup.addItems(withTitles: ExternalFileOpenPreferenceModel.titles(language: settings.resolvedDisplayLanguage))
         externalFileOpenModePopup.autoenablesItems = false
         externalFileOpenModePopup.selectItem(at: ExternalFileOpenPreferenceModel.selectedIndex(for: settings.externalFileOpenMode))
-        workspaceOpenModePopup.addItems(withTitles: WorkspaceFileOpenPreferenceModel.titles(language: settings.displayLanguage))
+        workspaceOpenModePopup.addItems(withTitles: WorkspaceFileOpenPreferenceModel.titles(language: settings.resolvedDisplayLanguage))
         workspaceOpenModePopup.selectItem(at: WorkspaceFileOpenPreferenceModel.selectedIndex(opensInNewTab: settings.workspaceOpenInNewTab))
         multiTabCheck.state = settings.multiTabEnabled ? .on : .off
         autoSaveCheck.state = settings.autoSaveEnabled ? .on : .off
@@ -211,13 +212,13 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate, N
         defaultDarkThemePopup.isEnabled = settings.followSystemTheme
 
         // i18n：简体中文 / 繁體中文 / English
-        let currentLang = settings.displayLanguage
-        let languageCodes = ["zh-Hans", "zh-Hant", "en", "ja"]
+        let currentLang = settings.resolvedDisplayLanguage
+        let languageCodes = Self.languageCodes
         languagePopup.removeAllItems()
         for code in languageCodes {
             languagePopup.addItem(withTitle: L10n.langDisplayName(code, currentLang: currentLang))
         }
-        if let idx = languageCodes.firstIndex(of: currentLang) {
+        if let idx = languageCodes.firstIndex(of: settings.displayLanguage) {
             languagePopup.selectItem(at: idx)
         }
         associateMDCheck.state = settings.associateMarkdownFiles ? .on : .off
@@ -763,7 +764,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate, N
         settings.prefixRelativeWithDotSlash = prefixDotSlashCheck.state == .on
 
         // 显示语言（i18n）
-        let languageCodes = ["zh-Hans", "zh-Hant", "en", "ja"]
+        let languageCodes = Self.languageCodes
         if languagePopup.indexOfSelectedItem >= 0, languagePopup.indexOfSelectedItem < languageCodes.count {
             settings.displayLanguage = languageCodes[languagePopup.indexOfSelectedItem]
         }

@@ -3,7 +3,7 @@ import Foundation
 final class SettingsService {
     static let shared = SettingsService()
     // CompactOverlayScrollView 读取自动隐藏滚动条偏好。
-    struct Settings { var displayLanguage = "zh-Hans"; var autoHideScrollbars = true }
+    struct Settings { var resolvedDisplayLanguage = "zh-Hans"; var autoHideScrollbars = true }
     var settings = Settings()
 }
 func expect(_ value: @autoclosure () -> Bool, _ message: String) { if !value() { fputs("FAIL: \(message)\n", stderr); exit(1) } }
@@ -24,7 +24,7 @@ final class Session: ThemeSettingsSession {
 }
 _ = NSApplication.shared
 for language in ["zh-Hans", "zh-Hant", "en", "ja"] {
-SettingsService.shared.settings.displayLanguage = language
+SettingsService.shared.settings.resolvedDisplayLanguage = language
 for appearance: NSAppearance.Name in [.aqua, .darkAqua] {
 let first = Session(), second = Session()
 second.currentStyleId = "serif"; second.currentThemeId = "colors-default-light"

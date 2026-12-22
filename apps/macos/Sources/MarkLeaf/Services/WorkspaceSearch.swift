@@ -113,7 +113,7 @@ enum WorkspaceDocumentTimeFormatter {
     }
 
     private static var locale: Locale {
-        let code = SettingsService.shared.settings.displayLanguage
+        let code = SettingsService.shared.settings.resolvedDisplayLanguage
         let identifier: String
         switch code {
         case "zh-Hant": identifier = "zh_TW"

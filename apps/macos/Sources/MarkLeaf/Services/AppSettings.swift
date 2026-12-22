@@ -89,7 +89,7 @@ struct AppSettings: Codable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         schemaVersion = try container.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 3
-        displayLanguage = try container.decodeIfPresent(String.self, forKey: .displayLanguage) ?? Self.detectSystemLanguage()
+        displayLanguage = try container.decodeIfPresent(String.self, forKey: .displayLanguage) ?? ""
         autoCheckForUpdates = try container.decodeIfPresent(Bool.self, forKey: .autoCheckForUpdates) ?? true
         skippedUpdateVersion = try container.decodeIfPresent(String.self, forKey: .skippedUpdateVersion)
         lastChangelogShownVersion = try container.decodeIfPresent(String.self, forKey: .lastChangelogShownVersion)
@@ -185,8 +185,11 @@ struct AppSettings: Codable {
         sidebarTab = try container.decodeIfPresent(String.self, forKey: .sidebarTab) ?? "workspace"
     }
 
-    // 界面语言（i18n）：zh-Hans / zh-Hant / en
-    var displayLanguage = AppSettings.detectSystemLanguage()
+    // 空串表示跟随系统，持久化时保留用户的选择。
+    var displayLanguage = ""
+    var resolvedDisplayLanguage: String {
+        displayLanguage.isEmpty ? Self.detectSystemLanguage() : displayLanguage
+    }
 
     // 更新（对齐 Windows：启动时静默检查；被跳过的版本不再自动提醒）
     var autoCheckForUpdates = true

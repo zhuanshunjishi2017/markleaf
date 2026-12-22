@@ -28,7 +28,7 @@ final class RecoveryWindowController: NSWindowController, NSTableViewDataSource,
 
     init(
         snapshots: [RecoverySnapshot],
-        language: String = SettingsService.shared.settings.displayLanguage
+        language: String = SettingsService.shared.settings.resolvedDisplayLanguage
     ) {
         self.snapshots = snapshots
         self.language = language

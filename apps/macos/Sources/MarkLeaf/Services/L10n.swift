@@ -4,7 +4,7 @@ import Foundation
 /// 以简体中文为键：zh-Hans 直接返回原文；zh-Hant / en 查表翻译，缺失时回退简体中文。
 enum L10n {
     static func t(_ text: String) -> String {
-        translate(text, language: SettingsService.shared.settings.displayLanguage)
+        translate(text, language: SettingsService.shared.settings.resolvedDisplayLanguage)
     }
 
     /// 纯翻译（不依赖全局设置；zh-Hans 直接返回原文）。
@@ -47,6 +47,7 @@ enum L10n {
     /// 语言代码 → 界面显示名（按当前语言显示）。
     static func langDisplayName(_ code: String, currentLang: String) -> String {
         switch code {
+        case "": return translate("跟随系统", language: currentLang)
         case "zh-Hans":
             return currentLang == "en" ? "简体中文 (Simplified Chinese)" : "简体中文"
         case "zh-Hant":
@@ -464,6 +465,7 @@ enum L10n {
         "最大内容宽度": "最大コンテンツ幅",
         "默认缩进宽度": "既定インデント幅",
         "设置缩放": "ズームを設定",
+        "跟随系统": "システムに合わせる",
         "显示语言": "表示言語",
         "处理方式": "処理方法",
         "自动保存文件": "ファイルを自動保存",
@@ -1389,6 +1391,7 @@ enum L10n {
         "最大内容宽度": "最大內容寬度",
         "默认缩进宽度": "預設縮排寬度",
         "设置缩放": "設定縮放",
+        "跟随系统": "跟隨系統",
         "显示语言": "顯示語言",
         "处理方式": "處理方式",
         "自动保存文件": "自動儲存檔案",
@@ -2326,6 +2329,7 @@ enum L10n {
         "最大内容宽度": "Max Content Width",
         "默认缩进宽度": "Default Indent Width",
         "设置缩放": "Zoom",
+        "跟随系统": "Follow system",
         "显示语言": "Language",
         "处理方式": "Handling",
         "自动保存文件": "Auto-save Files",

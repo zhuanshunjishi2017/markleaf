@@ -1008,7 +1008,7 @@ final class EditorSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         applyMarkdownEditingSettings()
         applyCodeFormatterSettings()
         // 下发界面语言（前端查找栏等文案本地化）
-        execute("setLanguage", text: SettingsService.shared.settings.displayLanguage)
+        execute("setLanguage", text: SettingsService.shared.settings.resolvedDisplayLanguage)
         onStylesReady?()
     }
 
@@ -1836,7 +1836,7 @@ final class EditorSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     /// 界面语言切换：重译当前状态文案并下发前端。
     func applyLanguage() {
         statusText = L10n.t(L10n.canonicalize(statusText))
-        execute("setLanguage", text: SettingsService.shared.settings.displayLanguage)
+        execute("setLanguage", text: SettingsService.shared.settings.resolvedDisplayLanguage)
     }
 
     func applySourceIndent() {
