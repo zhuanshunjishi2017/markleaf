@@ -733,11 +733,9 @@ function sendOutlineSelectionFromCursor(): void {
 }
 
 function sendOutlineSelectionFromScroll(): void {
-  sendOutlineSelection(
-    sourceMode
-      ? sourceEditor?.getActiveSourceChapterPosition('scroll') ?? null
-      : getActiveOutlinePosition(editor, 'scroll'),
-  )
+  // Hiding the visual editor resets the window scroll. CodeMirror owns a
+  // separate scroller, so this event cannot identify its visible heading.
+  if (!sourceMode) sendOutlineSelection(getActiveOutlinePosition(editor, 'scroll'))
 }
 
 function sendCommandState(): void {
@@ -816,6 +814,7 @@ function bindEditorEvents(targetEditor: typeof editor): void {
     if (!transaction.docChanged) {
       return
     }
+    if (targetEditor === editor && !sourceMode) outlineJump = undefined
     // The projected lines can enter the DOM after the host's document-loaded
     // projection refresh. Re-run the post-layout pass once this view update
     // has actually painted.
@@ -837,6 +836,7 @@ function bindEditorEvents(targetEditor: typeof editor): void {
   })
 
   targetEditor.on('selectionUpdate', () => {
+    if (targetEditor === editor && !sourceMode) outlineJump = undefined
     updateEditorFocusLine()
     if (!suppressUpdate && targetEditor === editor) scrollEditorCursorToCenter()
     if (!compositionActive) {
@@ -873,6 +873,7 @@ function bindEditorEvents(targetEditor: typeof editor): void {
 bindEditorEvents(editor)
 function markSourceChanged(documentChanged: boolean): void {
   if (documentChanged) {
+    outlineJump = undefined
     if (sourceEditorStateFrame) {
       window.cancelAnimationFrame(sourceEditorStateFrame)
       sourceEditorStateFrame = 0
@@ -894,6 +895,7 @@ function markSourceChanged(documentChanged: boolean): void {
 }
 
 function sendSourceSelection(from: number, to: number): void {
+  if (from !== outlineJump || to !== from) outlineJump = undefined
   send('selectionChanged', { from, to, sourceMode: true })
 }
 
@@ -924,6 +926,23 @@ function getActiveMarkdown(): string {
   return sourceEditor?.getText() ?? getMarkdown(editor)
 }
 
+// ProseMirror positions and Markdown offsets are not interchangeable. Preserve
+// explicit outline navigation independently of the selection used for editing.
+type Heading = { level: number; text: string; position: number }
+let outlineJump: number | undefined
+
+function correspondingHeading(from: Heading[], to: Heading[], position: number | undefined): Heading | undefined {
+  if (position === undefined) return
+  const index = from.findIndex(h => h.position === position)
+  const heading = from[index]
+  if (!heading) return
+  const plain = (text: string) => text.replace(/[`*_~]+/g, '').replace(/\s+/g, ' ').trim()
+  const title = plain(heading.text)
+  const matches = (h: Heading) => h.level === heading.level && plain(h.text) === title
+  const occurrence = from.slice(0, index).filter(matches).length
+  return to.filter(matches)[occurrence]
+}
+
 function setSourceMode(enabled: boolean): void {
   if (documentType === 'plainText') return
   if (enabled === sourceMode) return
@@ -940,7 +959,14 @@ function setSourceMode(enabled: boolean): void {
     sourceMode = true
     updateEditorTypewriterMode()
     updateEditorFocusLine()
-    if (jumpTarget.type === 'tableEnd') {
+    const chapter = outlineJump === undefined ? undefined
+      : correspondingHeading(getDocumentOutline(editor), sourceEditor.getSourceChapters(), outlineJump)
+    outlineJump = undefined
+    if (chapter) {
+      sourceEditor.focus()
+      sourceEditor.gotoSourcePosition(chapter.position)
+      outlineJump = chapter.position
+    } else if (jumpTarget.type === 'tableEnd') {
       sourceEditor.setSelectionToTableEnd(jumpTarget.tableIndex, true)
     } else if (jumpTarget.type === 'afterTable') {
       sourceEditor.setSelectionAfterTableRenderedLines(jumpTarget.tableIndex, jumpTarget.lineOffset, true)
@@ -949,6 +975,8 @@ function setSourceMode(enabled: boolean): void {
     }
   } else {
     const markdown = sourceEditor?.getText() ?? getMarkdown(editor)
+    const sourceJump = outlineJump
+    const chapters = sourceJump === undefined ? [] : sourceEditor?.getSourceChapters() ?? []
     const visualSelection = visualSelectionBeforeSourceMode
     detachSourceScrollbarOverlay()
     sourceEditor?.destroy()
@@ -965,11 +993,23 @@ function setSourceMode(enabled: boolean): void {
     updateEditorTypewriterMode()
     if (editorFocusMode) setEditorFocusMode(editor, true)
     updateEditorFocusLine()
-    restoreVisualSelection(editor, visualSelection, true)
+    const heading = sourceJump === undefined ? undefined
+      : correspondingHeading(chapters, getDocumentOutline(editor), sourceJump)
+    outlineJump = undefined
+    if (heading) {
+      editor.commands.setTextSelection(heading.position + 1)
+      editor.view.focus()
+      executeEditorCommand(editor, 'scrollToPosition', String(heading.position))
+      outlineJump = heading.position
+    } else {
+      restoreVisualSelection(editor, visualSelection, true)
+    }
     lastVisualSelection = captureVisualSelection(editor)
-    scheduleOutline()
-    sendOutlineSelectionFromCursor()
   }
+  sendOutline()
+  lastOutlinePosition = undefined
+  if (outlineJump !== undefined) sendOutlineSelection(outlineJump)
+  else sendOutlineSelectionFromCursor()
   updateCaretVisibility()
   updateBlockHandleOverlay()
   updateTypographyProjection()
@@ -1606,6 +1646,7 @@ async function handleMessage(value: unknown): Promise<void> {
       break
     }
     case 'loadDocument': {
+      outlineJump = undefined
       try {
         interactions.cancel()
       updateFormatPainterCursor()
@@ -1726,6 +1767,7 @@ async function handleMessage(value: unknown): Promise<void> {
       break
     }
     case 'setDocumentType': {
+      outlineJump = undefined
       const payload = message.payload as { documentType?: unknown }
       const nextType = isPlainTextDocumentType(payload?.documentType) ? 'plainText' : 'markdown'
       if (nextType === documentType) break
@@ -2200,6 +2242,10 @@ async function handleMessage(value: unknown): Promise<void> {
               )
         if (message.requestId) {
           send('commandResult', { success, outcome: commandOutcome, error: commandError }, message.requestId)
+        }
+        if (success && (payload.command === 'scrollToPosition' || payload.command === 'scrollToSourceHeading')) {
+          outlineJump = sourceMode ? sourceEditor?.view.state.selection.main.from : Number.parseInt(commandText ?? '', 10)
+          if (outlineJump !== undefined && Number.isFinite(outlineJump)) sendOutlineSelection(outlineJump)
         }
         if (success && contextSelectionForCommand) {
           contextMenuSelection = null

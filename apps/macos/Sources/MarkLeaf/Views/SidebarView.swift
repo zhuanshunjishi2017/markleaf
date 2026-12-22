@@ -1641,8 +1641,13 @@ final class OutlineTreeView: NSOutlineView, NSOutlineViewDataSource, NSOutlineVi
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         let row = row(at: point)
-        if row >= 0, selectedRow != row {
-            selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        if row >= 0, !frameOfOutlineCell(atRow: row).contains(point) {
+            if selectedRow != row {
+                selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+            } else if event.clickCount == 1, let node = item(atRow: row) as? OutlineNode {
+                // AppKit does not send a selection change for the already selected row.
+                activateHeading(node.heading)
+            }
         }
         super.mouseDown(with: event)
     }
@@ -1702,6 +1707,10 @@ final class OutlineTreeView: NSOutlineView, NSOutlineViewDataSource, NSOutlineVi
               selectedRow >= 0,
               let heading = (item(atRow: selectedRow) as? OutlineNode)?.heading
         else { return }
+        activateHeading(heading)
+    }
+
+    private func activateHeading(_ heading: OutlineHeading) {
         // 点击标题会滚动编辑器，随后滚动位置会回同步一次；短暂抑制以避免覆盖本次高亮。
         suppressScrollSyncUntil = Date().addingTimeInterval(0.25)
         DispatchQueue.main.async { [weak self] in

@@ -271,3 +271,26 @@ it('retains an HTML-only native clipboard fallback', async () => {
     .toEqual({ success: true, outcome: 'formatted' })
   expect(harness.editorDom().querySelector('strong')?.textContent).toBe('HTML only')
 })
+
+it('keeps the selected heading across mode changes even when the caret is elsewhere', async () => {
+  const harness = await createHarness('# Start\n\n## Duplicate\n\n**Text**\n\n## Duplicate\n\nEnd')
+  function current() {
+    const headings = harness.messages.filter(m => m.type === 'outlineChanged').at(-1)!.payload as {
+      headings: { position: number; text: string }[]
+    }
+    const selected = harness.messages.filter(m => m.type === 'outlineSelectionChanged').at(-1)!.payload as {
+      position: number
+    }
+    return { headings: headings.headings, selected: selected.position }
+  }
+  const target = current().headings[2]!
+  harness.send('command', { command: 'scrollToPosition', text: target.position + '\tDuplicate' })
+  expect(current().selected).toBe(target.position)
+  harness.send('command', { command: 'toggleSourceMode' })
+  const source = current()
+  expect(source.headings[2]!.position).not.toBe(target.position)
+  expect(source.selected).toBe(source.headings[2]!.position)
+  harness.send('command', { command: 'toggleSourceMode' })
+  expect(current().selected).toBe(target.position)
+  expect(harness.editorDom().querySelectorAll('h2')[1]!.classList.contains('markleaf-outline-highlight')).toBe(true)
+})
