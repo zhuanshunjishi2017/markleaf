@@ -417,6 +417,13 @@ fn images_directory(session: &Rc<Session>, context: Rc<Context>) {
         session.fail("图片页里找不到「默认目录」");
         return;
     };
+    let default = AppSettings::default().clipboard_image_default_directory();
+    expect!(session, row.text().as_str() == default.to_string_lossy(), "未自定义时应显示实际图片目录");
+    expect!(session, find_action(&window, "将窗口置于顶层").is_none()
+        && find_switch(&window, "将窗口置于顶层").is_none(), "外观页不应显示置顶项");
+    row.set_text("");
+    row.emit_by_name::<()>("apply", &[]);
+    expect!(session, row.text().as_str() == default.to_string_lossy(), "清空后应显示默认路径");
     let pictures = context.pictures.to_string_lossy().into_owned();
     row.set_text(&pictures);
     row.emit_by_name::<()>("apply", &[]);

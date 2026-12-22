@@ -13,6 +13,17 @@ use crate::ui::window::AppWindow;
 
 fn directory_row(lang: &str, owner: &Rc<AppWindow>, path: String, changed: impl Fn(String) + 'static) -> adw::EntryRow {
     let row = tr_entry(lang, "默认目录", &path, changed);
+    row.set_show_apply_button(true);
+    row.set_tooltip_text(Some(&path));
+    let refresh = |row: &adw::EntryRow| {
+        if row.text().trim().is_empty() {
+            let default = AppSettings::default().clipboard_image_default_directory();
+            row.set_text(&default.to_string_lossy());
+        }
+        row.set_tooltip_text(Some(row.text().trim()));
+    };
+    row.connect_apply(refresh);
+    row.connect_entry_activated(refresh);
     let browse = gtk::Button::builder().label(tr(lang, "浏览…")).has_frame(false).build();
     let owner_for_browse = owner.clone();
     let row_for_browse = row.clone();
@@ -24,7 +35,7 @@ fn directory_row(lang: &str, owner: &Rc<AppWindow>, path: String, changed: impl 
         dialog.select_folder(Some(owner.gtk_window()), None::<&gio::Cancellable>, move |result| {
             if let Some(path) = result.ok().and_then(|file| file.path()) {
                 row.set_text(&path.to_string_lossy());
-                row.activate();
+                row.emit_by_name::<()>("apply", &[]);
             }
         });
     });
@@ -371,20 +382,6 @@ fn appearance_page(lang: &str, owner: &Rc<AppWindow>, settings: &AppSettings) ->
         owner_for_menu.settings().borrow_mut().menu_bar_visible = on;
         commit(&owner_for_menu);
     }));
-    if crate::ui::topmost::supported(&gtk::prelude::WidgetExt::display(owner.gtk_window())) {
-        let owner_for_top = owner.clone();
-        window.add(&tr_switch(lang, "将窗口置于顶层", settings.top_most_window, move |on| {
-            owner_for_top.settings().borrow_mut().top_most_window = on;
-            commit(&owner_for_top);
-        }));
-    } else {
-        // The compositor owns this state. A disabled switch would imply it is off.
-        let row = adw::ActionRow::builder()
-            .title(tr(lang, "将窗口置于顶层"))
-            .subtitle(tr(lang, "右键单击主窗口标题栏，在系统窗口菜单中查找置顶选项。是否可用取决于桌面环境。"))
-            .build();
-        window.add(&row);
-    }
     page.add(&window);
 
     let status = tr_group(lang, "状态栏");
@@ -473,7 +470,7 @@ fn images_page(lang: &str, owner: &Rc<AppWindow>, settings: &AppSettings) -> adw
 
     let directory = tr_group(lang, "默认目录");
     let owner_for_directory = owner.clone();
-    directory.add(&directory_row(lang, owner, settings.image_default_directory.clone(), move |path| {
+    directory.add(&directory_row(lang, owner, settings.clipboard_image_default_directory().to_string_lossy().into_owned(), move |path| {
         owner_for_directory.settings().borrow_mut().image_default_directory = path.trim().to_string();
         commit(&owner_for_directory);
     }));
