@@ -49,7 +49,7 @@ export type WebviewMessage =
   | { type: 'requestDocument' }
   | { type: 'releaseImages'; paths: string[] }
   | { type: 'resolveImages'; paths: string[] }
-  | { type: 'flushed'; requestId: number; success: boolean }
+  | { type: 'flushed'; requestId: number; success: boolean; headingLine?: number }
   | { type: 'recoverDraft' | 'preserveDraft'; markdown: string }
   | { type: 'editing'; enabled: boolean }
   | { type: 'copy'; text: string }
@@ -73,7 +73,8 @@ export type ExtensionMessage = DocumentSnapshot
   | { type: 'actionFinished' }
   | { type: 'accepted'; sequence: number; version: number }
   | { type: 'rejected'; sequence: number; document: DocumentSnapshot; error: string }
-  | { type: 'flush'; requestId: number }
+  | { type: 'flush'; requestId: number; navigation?: boolean }
+  | { type: 'revealHeading'; line: number }
   | { type: 'images'; urls: Record<string, string> }
   | { type: 'command'; command: string; text?: string }
   | { type: 'settings'; settings: MarkLeafSettings; customCss?: string; language?: string; shortcuts?: ShortcutSettings }
@@ -110,7 +111,7 @@ export function isWebviewMessage(value: unknown): value is WebviewMessage {
     case 'updateShortcut': return integer(message.requestId) && isFormatCommand(message.command) && typeof message.binding === 'string'
     case 'openShortcutSettings': return true
     case 'releaseImages': case 'resolveImages': return Array.isArray(message.paths) && message.paths.every(p => typeof p === 'string')
-    case 'flushed': return integer(message.requestId) && typeof message.success === 'boolean'
+    case 'flushed': return (message.headingLine === undefined || integer(message.headingLine)) && integer(message.requestId) && typeof message.success === 'boolean'
     case 'editing': return typeof message.enabled === 'boolean'
     case 'preserveDraft':
     case 'recoverDraft': return typeof message.markdown === 'string'

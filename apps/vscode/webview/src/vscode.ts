@@ -14,6 +14,7 @@ import { createExportDialog } from './vscode-export-dialog'
 import { monitorRendering, largeDocument } from './vscode-loading'
 import { exportStrings } from './vscode-export-strings'
 import { createFindBar } from './vscode-find'
+import { headingLines } from './vscode-heading-lines'
 import { createReadingView } from './vscode-reading'
 import { defaultSettings, type MarkLeafSettings } from './vscode-settings'
 import { applyPlainSourceEdit, sourceForPlainEdit } from './vscode-plain-blocks'
@@ -149,8 +150,15 @@ function canEditDocument(): boolean {
   return writable && mode === 'edit' && !sync.conflict && !renderingFailed
 }
 
+const navigationRequests = new Set<number>()
 const sync = new TextDocumentSync({
-  post,
+  post(message) {
+    if (message.type === 'flushed' && navigationRequests.delete(message.requestId) && message.success && editor) {
+      const position = reading?.visibleJump()
+      if (position !== undefined) message.headingLine = headingLines(editor, renderSource).find(h => h.position === position)?.line
+    }
+    post(message)
+  },
   render(document) {
     let restoreScroll: number | undefined
     writable = document.writable
@@ -734,7 +742,18 @@ function receive(message: ExtensionMessage) {
       case 'actionFinished': actionInFlight = false; actionState = undefined; interactions?.clearHighlight(); runNextAction(); break
       case 'accepted': sync.accept(message.sequence, message.version); break
       case 'rejected': sync.reject(message.sequence, message.error); break
-      case 'flush': flushWhenSettled(message.requestId); break
+      case 'flush':
+        if (message.navigation) navigationRequests.add(message.requestId)
+        flushWhenSettled(message.requestId)
+        break
+      case 'revealHeading': {
+        const heading = editor && headingLines(editor, renderSource).find(h => h.line === message.line)
+        const doc = editor?.state.doc
+        if (heading) requestAnimationFrame(() => {
+          if (editor?.state.doc === doc) reading?.revealHeading(heading.position)
+        })
+        break
+      }
       case 'command': command(message.command, message.text, true); break
       case 'images':
         for (const [path, url] of Object.entries(message.urls)) {

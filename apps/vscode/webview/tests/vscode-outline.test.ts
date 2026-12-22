@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { createEditor, getDocumentOutline } from '@markleaf/editor-core'
+import { headingLines } from '../src/vscode-heading-lines'
 import { createOutlineView } from '../src/vscode-outline'
 
 const cleanup: Array<() => void> = []
@@ -144,4 +145,43 @@ it('retains collapsed rows and their keyboard focus across body and heading edit
   editor.commands.insertContentAt(editor.state.doc.content.size, { type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: 'New' }] })
   expect(rows()[0]?.getAttribute('aria-expanded')).toBe('false')
   expect(rows().at(-1)?.title).toBe('New')
+})
+
+it('repeats the jump when clicking the active heading after scrolling away', () => {
+  vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(0)
+  const { editor, rows } = setup()
+  const heading = editor.view.dom.querySelector('h4')!
+  const rect = heading.getBoundingClientRect()
+  vi.spyOn(heading, 'getBoundingClientRect').mockImplementation(() => ({
+    ...rect, top: 800 - document.documentElement.scrollTop,
+  }))
+  rows()[1]!.click()
+  const first = document.documentElement.scrollTop
+  expect(first).toBeGreaterThan(0)
+  document.documentElement.scrollTop = first + 300
+  rows()[1]!.click()
+  expect(document.documentElement.scrollTop).toBe(first)
+})
+
+it('maps repeated headings to their own source lines across code fences and CRLF', () => {
+  const source = '# Root\r\n\r\n## Same\r\n\r\n~~~md\r\n## Same\r\n~~~\r\n\r\n## **Same**\r\n'
+  const { editor } = setup(source)
+  expect(headingLines(editor, source)).toEqual(getDocumentOutline(editor).map((heading, index) =>
+    ({ ...heading, line: [0, 2, 8][index] })))
+  expect(headingLines(editor, source + '\n## Extra')).toEqual([])
+})
+
+it('drops the navigation target once the heading scrolls out of view or the cursor moves', () => {
+  const { editor, outline, rows } = setup()
+  const position = getDocumentOutline(editor)[1]!.position
+  const node = editor.view.nodeDOM(position) as HTMLElement
+  const box = vi.spyOn(node, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 60, 100, 32))
+  rows()[1]!.querySelector<HTMLElement>('.outline-label')!.click()
+  expect(outline.visibleJump()).toBe(position)
+  box.mockReturnValue(new DOMRect(0, -100, 100, 32))
+  expect(outline.visibleJump()).toBeUndefined()
+  box.mockReturnValue(new DOMRect(0, 60, 100, 32))
+  editor.commands.setTextSelection(7)
+  outline.updateCurrent('cursor')
+  expect(outline.visibleJump()).toBeUndefined()
 })

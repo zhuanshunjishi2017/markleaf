@@ -41,7 +41,8 @@ class EditorPanel implements vscode.Disposable {
   private mac = false
   private disposed = false
   private flushId = 0
-  private readonly flushes = new Map<number, { resolve(success: boolean): void; timer?: ReturnType<typeof setTimeout> }>()
+  private pendingHeading?: number
+  private readonly flushes = new Map<number, { navigation?: { line?: number }; resolve(success: boolean): void; timer?: ReturnType<typeof setTimeout> }>()
 
   constructor(private readonly session: DocumentSession, readonly document: vscode.TextDocument, readonly panel: vscode.WebviewPanel, private readonly updateFocus: () => void, state: vscode.Memento, private readonly extensionId: string, private readonly assets: vscode.Uri) {
     this.observedVersion = document.version
@@ -198,7 +199,7 @@ class EditorPanel implements vscode.Disposable {
     this.watching.set(parent.toString(), watcher)
   }
 
-  flush(reason: 'save' | 'action' | 'images' = 'action'): Promise<boolean> {
+  flush(reason: 'save' | 'action' | 'images' = 'action', navigation?: { line?: number }): Promise<boolean> {
     if (!this.ready || this.disposed) return Promise.resolve(false)
     return new Promise(resolve => {
       const requestId = ++this.flushId
@@ -210,16 +211,31 @@ class EditorPanel implements vscode.Disposable {
         if (reason === 'save') this.deferredSave = requestId
         resolve(false)
       }, 900)
-      this.flushes.set(requestId, { resolve, timer })
-      this.post({ type: 'flush', requestId })
+      this.flushes.set(requestId, { resolve, timer, navigation })
+      this.post({ type: 'flush', requestId, navigation: !!navigation })
     })
   }
 
+  revealHeading(line: number): void {
+    if (!this.ready) this.pendingHeading = line
+    else {
+      this.sendChanges()
+      this.post({ type: 'revealHeading', line })
+    }
+  }
+
   async openSource(beside: boolean): Promise<void> {
-    if (!await this.flush()) throw new Error('未同步的内容仍在 MarkLeaf 中，请先完成输入或打开冲突草稿。')
+    const navigation: { line?: number } = {}
+    if (!await this.flush('action', navigation)) throw new Error('未同步的内容仍在 MarkLeaf 中，请先完成输入或打开冲突草稿。')
     await vscode.commands.executeCommand('vscode.openWith', this.document.uri, 'default', {
       viewColumn: beside ? vscode.ViewColumn.Beside : this.panel.viewColumn,
     })
+    const source = vscode.window.activeTextEditor
+    const line = navigation.line
+    if (source?.document === this.document && line !== undefined && line < this.document.lineCount) {
+      source.selection = new vscode.Selection(line, 0, line, 0)
+      source.revealRange(source.selection, vscode.TextEditorRevealType.AtTop)
+    }
   }
 
   private async edit(message: EditMessage): Promise<void> {
@@ -343,7 +359,12 @@ class EditorPanel implements vscode.Disposable {
         this.ready = this.editing = false
         this.mac = message.mac === true
         try { await Promise.all([this.session.refreshPermissions(), this.settings()]) }
-        finally { this.ready = true; this.post(this.snapshot()) }
+        finally {
+          this.ready = true
+          this.post(this.snapshot())
+          if (this.pendingHeading !== undefined) this.revealHeading(this.pendingHeading)
+          this.pendingHeading = undefined
+        }
         break
       }
       case 'focus': this.focus = this.panel.active ? message.target : null; this.updateFocus(); break
@@ -372,7 +393,12 @@ class EditorPanel implements vscode.Disposable {
       case 'openShortcutSettings': await vscode.commands.executeCommand('workbench.action.openSettings', 'markleaf.shortcuts'); break
       case 'flushed': {
         const pending = this.flushes.get(message.requestId)
-        if (pending) { clearTimeout(pending.timer); this.flushes.delete(message.requestId); pending.resolve(message.success) }
+        if (pending) {
+          clearTimeout(pending.timer)
+          this.flushes.delete(message.requestId)
+          if (pending.navigation) pending.navigation.line = message.headingLine
+          pending.resolve(message.success)
+        }
         if (this.deferredSave === message.requestId) {
           this.deferredSave = undefined
           if (message.success && !this.document.isClosed && this.document.isDirty && !await this.document.save()) {
@@ -439,6 +465,12 @@ export function activate(context: vscode.ExtensionContext): void {
       ? matches.find(item => item.panel.viewColumn === vscode.window.tabGroups.activeTabGroup.viewColumn) ?? matches[0]
       : undefined)
   }
+  async function openVisual(document: vscode.TextDocument): Promise<void> {
+    const source = vscode.window.activeTextEditor
+    const line = source?.document === document ? source.selection?.active.line : undefined
+    await vscode.commands.executeCommand('vscode.openWith', document.uri, viewType)
+    if (line !== undefined) active(document.uri)?.revealHeading(line)
+  }
   // An active editor tab can remain active while the terminal or sidebar has
   // keyboard focus. The webview reports its own focus, including input fields.
   const updateFocus = (): void => { void vscode.commands.executeCommand('setContext', 'markleaf.focus', active()?.focus ?? null) }
@@ -475,7 +507,7 @@ export function activate(context: vscode.ExtensionContext): void {
       const resource = uri ?? activeResource()
       if (!resource) { void vscode.window.showInformationMessage('请先打开或选择一个文件。'); return }
       const document = await vscode.workspace.openTextDocument(resource)
-      if (document.languageId === 'markdown') await vscode.commands.executeCommand('vscode.openWith', resource, viewType)
+      if (document.languageId === 'markdown') await openVisual(document)
       else await vscode.window.showTextDocument(document)
     }),
     ...(['saveMermaidSvg', 'saveMermaidPng', 'exportDocument', 'exportPdf', 'exportHtml', 'exportImage', 'print', 'exportLast', 'format', 'insertImage', 'insertImageUrl', 'image', 'find', 'replace', 'copyMarkdown', 'copyPlainText', 'copyHtml', 'pastePlainText',
@@ -489,7 +521,7 @@ export function activate(context: vscode.ExtensionContext): void {
         if (visual) await visual.openSource(false)
         else {
           const document = vscode.window.activeTextEditor?.document
-          if (document?.languageId === 'markdown') await vscode.commands.executeCommand('vscode.openWith', document.uri, viewType)
+          if (document?.languageId === 'markdown') await openVisual(document)
         }
       } catch (error) {
         void vscode.window.showErrorMessage(`MarkLeaf: ${error instanceof Error ? error.message : String(error)}`)

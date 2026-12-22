@@ -39,6 +39,38 @@ exports.run = async () => {
       })
       return { frame, doc: await vscode.workspace.openTextDocument(file) }
     }
+    // Exercise the real custom editor and native text editor, including a
+    // return to an already-created webview with a different source heading.
+    {
+      const text = '# Root\n\n' + 'Start\n\n'.repeat(100) + '## First\n\n'
+        + 'Middle\n\n'.repeat(100) + '## Second\n\n' + 'End\n\n'.repeat(100)
+      const { frame, doc } = await open('outline-navigation', text)
+      if (await frame.evaluate(() => !document.querySelector('#outline')?.offsetWidth)) {
+        await vscode.commands.executeCommand('markleaf.toggleOutline')
+      }
+      await frame.waitForSelector('.outline-label', { visible: true })
+      await frame.evaluate(() => [...document.querySelectorAll('.outline-label')].find(el => el.textContent === 'First').click())
+      await frame.waitForFunction(() => document.querySelector('.tiptap h2').getBoundingClientRect().top < innerHeight)
+      await vscode.commands.executeCommand('markleaf.toggleEditor')
+      const source = await until('source heading', () => {
+        const editor = vscode.window.activeTextEditor
+        return editor?.document === doc && editor.selection.active.line === 202 && editor
+      })
+      source.selection = new vscode.Selection(404, 0, 404, 0)
+      source.revealRange(source.selection)
+      await vscode.commands.executeCommand('markleaf.toggleEditor')
+      await until('second heading in visual viewport', async () => {
+        for (const candidate of page.frames()) {
+          if (await candidate.evaluate(() => {
+            const top = document.querySelectorAll('.tiptap h2')[1]?.getBoundingClientRect().top
+            return top >= 0 && top < innerHeight
+          }).catch(() => false)) return true
+        }
+      })
+      assert.equal(doc.isDirty, false)
+      assert.equal(doc.getText(), text)
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+    }
     const mixed = 'Hello\n\n~~~js\na\\_b\n~~~\n\n$a+b$\n\n~~~mermaid\ngraph LR\nA --> B\n~~~\n\nA <!-- retain --> note\n\nAfter code\n\n[r]: https://example.org\n'
     const { frame, doc } = await open('mixed', mixed)
     await frame.waitForSelector('.katex')

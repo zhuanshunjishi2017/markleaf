@@ -37,6 +37,7 @@ export function createOutlineView(editor: Editor, topInset: () => number) {
   let items: OutlineItem[] = []
   let byPosition = new Map<number, OutlineItem>()
   let visibleItems: OutlineItem[] = []
+  let jumped: OutlineHeading | undefined
   let activePosition: number | null = null
   let focusedItem: OutlineItem | undefined
   let currentItem: OutlineItem | undefined
@@ -92,6 +93,7 @@ export function createOutlineView(editor: Editor, topInset: () => number) {
   }
 
   function updateCurrent(source: 'cursor' | 'scroll'): void {
+    if (source === 'cursor') jumped = undefined
     if (element.hidden) return
     const position = getActiveOutlinePosition(editor, source, source === 'scroll' ? topInset() : 0)
     // Like the Windows host, keep the clicked item selected while the editor's
@@ -171,6 +173,7 @@ export function createOutlineView(editor: Editor, topInset: () => number) {
 
   function activate(item: OutlineItem): void {
     if (!scrollToOutlineHeading(editor, item.heading.position, topInset(), item.heading.text)) return
+    jumped = item.heading
     pendingPosition = activePosition = item.heading.position
     pendingUntil = performance.now() + 750
     // Desktop search results return to the hierarchy after a heading is opened.
@@ -236,6 +239,16 @@ export function createOutlineView(editor: Editor, topInset: () => number) {
 
   return {
     element, refresh, updateCurrent,
+    visibleJump() {
+      const { $from } = editor.state.selection
+      const position = jumped && outlineDocument === editor.state.doc ? jumped.position
+        : $from.parent.type.name === 'heading' ? $from.before() : undefined
+      if (position === undefined) return
+      const node = editor.view.nodeDOM(position)
+      if (!(node instanceof HTMLElement)) return
+      const rect = node.getBoundingClientRect()
+      if (rect.bottom > topInset() && rect.top < window.innerHeight) return position
+    },
     setLanguage(value: string): void {
       if (value === language) return
       language = value

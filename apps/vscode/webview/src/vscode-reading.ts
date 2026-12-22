@@ -1,7 +1,7 @@
 import { chromeLabel } from './vscode-chrome-strings'
 import type { Editor } from '@markleaf/editor-core'
 import {
-  createTypographyCoordinator, createTypographyMeasurementService, setTableLayoutEnabled,
+  scrollToOutlineHeading, createTypographyCoordinator, createTypographyMeasurementService, setTableLayoutEnabled,
   createReadingBehavior, getEditorStatus, refitBlockMath, rerenderMermaidElements, setAutoConvertUnsafeEmphasis, setBlockHandleVisible,
   setBlockTypeLabels, setCodeHighlightVisible, setEditorFocusMode, setEditorSharedStrings,
   setMarkdownEditingSettings, setMermaidStrings, sharedEditorStrings,
@@ -61,7 +61,11 @@ export function createReadingView(editor: Editor, mount: HTMLElement, count: HTM
   }
   editor.on('selectionUpdate', cursorMoved)
   return {
-    update, rebuildOutline: outline.refresh,
+    update, rebuildOutline: outline.refresh, visibleJump: outline.visibleJump,
+    revealHeading(position: number) {
+      editor.commands.setTextSelection(position + 1)
+      scrollToOutlineHeading(editor, position, headerBottom())
+    },
     apply(next: MarkLeafSettings, customCss = '', language = 'zh-Hans'): void {
       const diagramStyleChanged = applied && (settings.fontFamily !== next.fontFamily
         || settings.typography !== next.typography || settings.colorTheme !== next.colorTheme
