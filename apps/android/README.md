@@ -1,18 +1,14 @@
 # MarkLeaf for Android
 
-MarkLeaf 的 Android 宿主（第四端）：查看 + 轻编辑 + 导出的 Markdown 编辑器，
-复用桌面端的 `editor-web` 渲染内核（ProseMirror 可视化编辑 + CodeMirror 源码模式）。
+Android 版可通过系统文件选择器打开 Markdown 文件或授权一个工作区文件夹。通过左上角的侧栏切换文件和大纲。一次编辑一篇文档，可在可视化和源码模式之间切换。
 
 ## 架构
 
 - **Kotlin + Jetpack Compose 壳**：顶栏菜单、侧栏抽屉（工作区/大纲）、状态栏、首选项、导出对话框
-- **单个 WebView**：装载 `packages/editor-web/dist`（与 macOS/Windows/VS Code 逐字节同源）；一次只显示一篇文档，打开即替换
+- **单个 WebView**：装载 `packages/editor-web/dist`（与 macOS/Windows/Linux 逐字节同源）；一次只显示一篇文档，打开即替换
 - **EditorBridge**：`protocol.ts` JSON 消息协议的 Kotlin 实现（`window.postMessage` 注入 + `markleafHost` JS 接口回传）
 - **SAF 文档源**：单文件 + 授权文件夹（`DocumentSource` 抽象，远程源预留接口）
-- **导出**：HTML（前端 export-html 分包）+ PDF（专用 WebView 打印适配器分页、PdfRenderer 预览、SAF 保存同一份 PDF）；系统打印预览作为兼容回退。
-
-设计文档：`docs/superpowers/specs/2026-10-27-android-host-design.md`
-实现计划：`docs/superpowers/plans/2026-10-27-android-host.md`
+- **导出与分享**：支持 HTML、PDF 和长图导出。通过系统打印服务打印，或通过分享面板发送包含最新修改的 Markdown 文件。
 
 ## 构建顺序（先内核后壳）
 
@@ -23,7 +19,7 @@ corepack pnpm --dir packages/editor-web install --frozen-lockfile
 corepack pnpm --dir packages/editor-core build:renderer
 corepack pnpm --dir packages/editor-web build
 
-# 2. 构建 Android（需要 JDK 17+ 与 Android SDK，见 local.properties / ANDROID_HOME）
+# 2. 构建 Android（需要 JDK 21 与 Android SDK，见 local.properties / ANDROID_HOME）
 cd apps/android
 ./gradlew assembleDebug          # 产物 app/build/outputs/apk/debug/app-debug.apk
 ./gradlew testDebugUnitTest      # JVM 单测（Robolectric）
@@ -66,7 +62,7 @@ cd apps/android
 - 签名机密：`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_PASSWORD`，密钥别名固定为 `markleaf`
 - `.github/workflows/android.yml` 在相关路径的 push 和 pull request 上构建调试 APK 并运行单测。调试 APK 只作为本次运行的测试产物保留。
 
-## 已知限制（第一版）
+## 平台差异与使用说明
 
 - PDF 页眉/页脚沿用桌面端预设，支持标题、页码、页码/总页数和自定义内容
 - 远程文档源（SMB/WebDAV）未实现（`DocumentSource` 接口已预留）

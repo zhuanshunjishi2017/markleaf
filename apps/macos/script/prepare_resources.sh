@@ -157,15 +157,15 @@ ICNS_EOF
 
 if [ -f "$ROOT_DIR/appicon.png" ]; then
   build_icns "$ROOT_DIR/appicon.png" "$RESOURCES_DIR/AppIcon.icns"
-elif [ -f "$REPO_DIR/appicon.png" ]; then
-  build_icns "$REPO_DIR/appicon.png" "$RESOURCES_DIR/AppIcon.icns"
+elif [ -f "$REPO_DIR/packages/branding/appicon.png" ]; then
+  build_icns "$REPO_DIR/packages/branding/appicon.png" "$RESOURCES_DIR/AppIcon.icns"
 fi
 
 # 文档类型图标（Finder 中 .md/.txt 的图标）
 if [ -f "$ROOT_DIR/fileicon.png" ]; then
   build_icns "$ROOT_DIR/fileicon.png" "$RESOURCES_DIR/FileIcon.icns"
-elif [ -f "$REPO_DIR/fileicon.png" ]; then
-  build_icns "$REPO_DIR/fileicon.png" "$RESOURCES_DIR/FileIcon.icns"
+elif [ -f "$REPO_DIR/packages/branding/fileicon.png" ]; then
+  build_icns "$REPO_DIR/packages/branding/fileicon.png" "$RESOURCES_DIR/FileIcon.icns"
 fi
 
 echo "[prepare] 资源准备完成"

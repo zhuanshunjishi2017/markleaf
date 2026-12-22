@@ -20,7 +20,7 @@ for size in 16 24 32 48 64 128 256 512; do
   install -Dm644 "$resources/icon/markleaf-$size.png" "$icons/${size}x${size}/apps/$id.png"
 done
 mkdir -p "$icons/256x256/mimetypes"
-convert "$repo/fileicon.png" -resize 256x256 "$icons/256x256/mimetypes/$id-markdown.png"
+convert "$repo/packages/branding/fileicon.png" -resize 256x256 "$icons/256x256/mimetypes/$id-markdown.png"
 
 mkdir -p "$prefix/share/markleaf"
 cp -a "$resources/editor" "$resources/styles" "$resources/help" "$prefix/share/markleaf/"

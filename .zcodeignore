@@ -65,7 +65,7 @@ apps/windows/MarkLeaf/Resources/App/*
 !apps/windows/MarkLeaf/Resources/App/App.png
 !apps/windows/MarkLeaf/Resources/App/fileicon.ico
 
-# Root icon files (keep only appicon.png)
+# Legacy root icon files
 /App.png
 /appicon.ico
 /fileicon.ico

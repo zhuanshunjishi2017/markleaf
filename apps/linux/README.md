@@ -1,8 +1,8 @@
 # MarkLeaf Linux 宿主
 
-GTK4 + libadwaita + WebKitGTK 6.0 原生壳,与 Windows/macOS/Android/VS Code 端共享同一编辑内核(`packages/editor-web` dist 逐字节同源)。
+Linux 版使用 Rust、GTK4、libadwaita 和 WebKitGTK 6.0，与其他平台共享编辑内核(`packages/editor-web` dist 逐字节同源)。
 
-## 功能(第一版)
+## 功能
 
 - 可视化编辑与源码模式、工作区侧栏(树/搜索)、大纲、状态栏
 - 多窗口 + 多标签(每标签常驻 WebView)、会话恢复、崩溃恢复(`.recovery.json` 共享格式)
