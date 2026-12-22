@@ -28,7 +28,7 @@ data class EditorPrefs(
     val exitBlockOnEmptyEnter: Boolean = false,
     val useShiftEnterHardBreak: Boolean = true,
     val snapshotInterval: Int = 30,
-    val displayLanguage: String = detectDisplayLanguage(),
+    val displayLanguage: String = "",
     val recordRecent: Boolean = true,
     // 桌面「启动」组「启动操作」：新建空白文档 / 恢复最后工作区 / 恢复完整会话。
     // Android 单窗口无多会话标签，restoreSession 行为与 openLastWorkspace 一致
@@ -82,6 +82,8 @@ data class EditorPrefs(
     // 用户点过「跳过此版本」的版本号；只对自动检查生效，手动检查不受影响
     val skippedUpdateVersion: String = "",
 ) {
+    val resolvedDisplayLanguage: String get() = displayLanguage.ifEmpty { detectDisplayLanguage() }
+
     fun save(sp: SharedPreferences) {
         sp.edit()
             .putInt(PREF_FONT_SIZE, fontSize)
@@ -281,6 +283,7 @@ data class EditorPrefs(
 
         /** 显示语言（对齐桌面 displayLanguage；驱动宿主 L10n 与编辑器内核）。 */
         val DISPLAY_LANGUAGES = listOf(
+            "" to "跟随系统",
             "zh-Hans" to "简体中文",
             "zh-Hant" to "繁體中文",
             "en" to "English",
@@ -332,7 +335,7 @@ data class EditorPrefs(
             exitBlockOnEmptyEnter = sp.getBoolean(PREF_EXIT_BLOCK_ON_EMPTY_ENTER, false),
             useShiftEnterHardBreak = sp.getBoolean(PREF_USE_SHIFT_ENTER_HARD_BREAK, true),
             snapshotInterval = sp.getInt(PREF_SNAPSHOT_INTERVAL, 30).coerceIn(10, 300),
-            displayLanguage = sp.getString(PREF_DISPLAY_LANGUAGE, null) ?: detectDisplayLanguage(),
+            displayLanguage = sp.getString(PREF_DISPLAY_LANGUAGE, null).orEmpty(),
             recordRecent = sp.getBoolean(PREF_RECORD_RECENT, true),
             startupAction = sp.getString(PREF_STARTUP_ACTION, "newDocument") ?: "newDocument",
             autoSave = sp.getBoolean(PREF_AUTO_SAVE, false),

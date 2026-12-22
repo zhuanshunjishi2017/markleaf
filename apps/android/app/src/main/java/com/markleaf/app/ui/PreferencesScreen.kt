@@ -191,15 +191,16 @@ fun PreferencesScreen(
                 // ===== 通用（对齐桌面「通用」页签「显示」组）=====
                 SectionTitle(L10n.t("通用"))
                 GroupHeader(L10n.t("显示"))
+                val languages = EditorPrefs.DISPLAY_LANGUAGES.map { (code, name) ->
+                    code to if (code.isEmpty()) L10n.t(name) else name
+                }
                 ChipRow(
                     label = L10n.t("显示语言"),
-                    options = EditorPrefs.DISPLAY_LANGUAGES.map { it.second },
-                    selected = EditorPrefs.DISPLAY_LANGUAGES
-                        .firstOrNull { it.first == prefs.displayLanguage }?.second ?: "",
+                    options = languages.map { it.second },
+                    selected = languages.firstOrNull { it.first == prefs.displayLanguage }?.second ?: languages.first().second,
                     onSelect = { display ->
-                        EditorPrefs.DISPLAY_LANGUAGES
-                            .firstOrNull { it.second == display }
-                            ?.let { onChange(prefs.copy(displayLanguage = it.first)) }
+                        val code = languages.first { it.second == display }.first
+                        onChange(prefs.copy(displayLanguage = code))
                     },
                 )
 

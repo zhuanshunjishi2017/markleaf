@@ -446,7 +446,7 @@ SafDocumentSource.takePersistablePermission(this, uri)
         recoveryStore = RecoveryStore(this)
         prefsStore = getSharedPreferences("markleaf-settings", MODE_PRIVATE)
         editorPrefs.value = com.markleaf.app.ui.EditorPrefs.load(prefsStore)
-        L10n.language = editorPrefs.value.displayLanguage
+        L10n.language = editorPrefs.value.resolvedDisplayLanguage
         activeTitle.value = L10n.t("未命名")
         // 对齐桌面 WindowSession：关闭「打开时还原上次的缩放比例」则会话从 100% 起步
         zoomPercent.value = if (editorPrefs.value.restoreZoomOnOpen) editorPrefs.value.zoom else 100
@@ -2208,8 +2208,8 @@ SafDocumentSource.takePersistablePermission(this, uri)
                 postCommand("setSourceIndent", normalizedPrefs.sourceIndent.toString())
             }
             if (normalizedPrefs.displayLanguage != old.displayLanguage) {
-                L10n.language = normalizedPrefs.displayLanguage
-                postCommand("setLanguage", normalizedPrefs.displayLanguage)
+                L10n.language = normalizedPrefs.resolvedDisplayLanguage
+                postCommand("setLanguage", normalizedPrefs.resolvedDisplayLanguage)
             }
             if (normalizedPrefs.codeFence != old.codeFence || normalizedPrefs.emphasisMarker != old.emphasisMarker ||
                 normalizedPrefs.bulletMarker != old.bulletMarker ||
@@ -2234,7 +2234,7 @@ SafDocumentSource.takePersistablePermission(this, uri)
         bridge.post(command("setCodeHighlightVisible", if (prefs.codeHighlight) "1" else "0"))
         bridge.post(command("setBlockHandleVisible", if (prefs.blockHandle) "1" else "0"))
         bridge.post(command("setSourceIndent", prefs.sourceIndent.toString()))
-        bridge.post(command("setLanguage", prefs.displayLanguage))
+        bridge.post(command("setLanguage", prefs.resolvedDisplayLanguage))
         // 字段集合与桌面 EditorSession.applyMarkdownEditingSettings 相同
         val markdownSettings = "{" +
             "\"exitBlockOnEmptyEnter\":${prefs.exitBlockOnEmptyEnter}," +
