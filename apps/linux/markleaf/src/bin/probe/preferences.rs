@@ -232,6 +232,8 @@ fn toggle_autosave(session: &Rc<Session>, context: Rc<Context>) {
     let mode = find_combo(&window, "外部文件打开方式").expect("文件页外部文件打开方式");
     expect!(session, mode.selected() == 0, "默认应在新窗口中打开");
     let multi = find_switch(&window, "启用多标签页").expect("多标签开关");
+    let page = multi.ancestor(adw::PreferencesPage::static_type()).and_downcast::<adw::PreferencesPage>();
+    expect!(session, page.and_then(|page| page.name()).as_deref() == Some("editor"), "多标签开关应在编辑器页");
     let workspace = find_combo(&window, "工作区文件打开方式").expect("工作区打开方式");
     expect!(session, multi.is_active() && workspace.selected() == 0, "默认应启用多标签和工作区新标签");
     workspace.set_selected(1);

@@ -65,7 +65,7 @@ fn reset_row(lang: &str, owner: &Rc<AppWindow>, window: &adw::PreferencesWindow)
     row
 }
 
-fn file_page(lang: &str, owner: &Rc<AppWindow>, settings: &AppSettings) -> adw::PreferencesPage {
+fn file_page(lang: &str, owner: &Rc<AppWindow>, settings: &AppSettings) -> (adw::PreferencesPage, impl Fn(&AppSettings)) {
     let page = tr_page(lang, "file", "文件", "document-open-symbolic");
     let startup = tr_group(lang, "启动");
     let owner_for_startup = owner.clone();
@@ -123,12 +123,6 @@ fn file_page(lang: &str, owner: &Rc<AppWindow>, settings: &AppSettings) -> adw::
         updating.set(false);
     };
     refresh(settings);
-    let target = owner.clone();
-    startup.add(&tr_switch(lang, "启用多标签页", settings.multi_tab_enabled, move |on| {
-        target.settings().borrow_mut().multi_tab_enabled = on;
-        commit(&target);
-        refresh(&target.settings().borrow());
-    }));
     page.add(&startup);
 
     let save = tr_group(lang, "保存选项");
@@ -205,12 +199,23 @@ fn file_page(lang: &str, owner: &Rc<AppWindow>, settings: &AppSettings) -> adw::
         });
     }));
     page.add(&history);
-    page
+    (page, refresh)
 }
 
-fn editor_page(lang: &str, owner: &Rc<AppWindow>, settings: &AppSettings) -> adw::PreferencesPage {
+fn editor_page(
+    lang: &str,
+    owner: &Rc<AppWindow>,
+    settings: &AppSettings,
+    refresh_open_modes: impl Fn(&AppSettings) + 'static,
+) -> adw::PreferencesPage {
     let page = tr_page(lang, "editor", "编辑器", "accessories-text-editor-symbolic");
     let document = tr_group(lang, "文档与标签");
+    let target = owner.clone();
+    document.add(&tr_switch(lang, "启用多标签页", settings.multi_tab_enabled, move |on| {
+        target.settings().borrow_mut().multi_tab_enabled = on;
+        commit(&target);
+        refresh_open_modes(&target.settings().borrow());
+    }));
     let owner_for_width = owner.clone();
     document.add(&tr_switch(lang, "无视最大宽度限制", settings.visual_ignore_max_width, move |on| {
         owner_for_width.settings().borrow_mut().visual_ignore_max_width = on;
@@ -513,9 +518,10 @@ pub fn show(owner: Rc<AppWindow>, selected: usize) -> adw::PreferencesWindow {
         .default_height(650)
         .search_enabled(true)
         .build();
+    let (file, refresh_open_modes) = file_page(&lang, &owner, &settings);
     let pages = [
-        file_page(&lang, &owner, &settings),
-        editor_page(&lang, &owner, &settings),
+        file,
+        editor_page(&lang, &owner, &settings, refresh_open_modes),
         appearance_page(&lang, &owner, &settings),
         general_page(&lang, &owner, &settings),
         images_page(&lang, &owner, &settings),

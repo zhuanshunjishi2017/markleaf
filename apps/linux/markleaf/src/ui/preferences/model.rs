@@ -40,7 +40,6 @@ pub fn restore_page_defaults(settings: &mut AppSettings, page: PreferencesPage) 
         PreferencesPage::File => {
             settings.startup_action = defaults.startup_action;
             settings.external_file_open_mode = defaults.external_file_open_mode;
-            settings.multi_tab_enabled = defaults.multi_tab_enabled;
             settings.workspace_open_in_new_tab = defaults.workspace_open_in_new_tab;
             settings.auto_save_enabled = defaults.auto_save_enabled;
             settings.save_on_document_switch = defaults.save_on_document_switch;
@@ -51,6 +50,7 @@ pub fn restore_page_defaults(settings: &mut AppSettings, page: PreferencesPage) 
             settings.record_recent_folders = defaults.record_recent_folders;
         }
         PreferencesPage::Editor => {
+            settings.multi_tab_enabled = defaults.multi_tab_enabled;
             settings.visual_line_height = defaults.visual_line_height;
             settings.visual_font_size = defaults.visual_font_size;
             settings.visual_max_content_width = defaults.visual_max_content_width;
@@ -199,7 +199,7 @@ mod tests {
         };
         restore_page_defaults(&mut settings, PreferencesPage::File);
         assert_eq!(settings.startup_action, StartupAction::RestoreSession);
-        assert!(settings.multi_tab_enabled && settings.workspace_open_in_new_tab);
+        assert!(!settings.multi_tab_enabled && settings.workspace_open_in_new_tab);
         assert!(!settings.auto_save_enabled);
         assert!(settings.save_on_document_switch);
         assert_eq!(settings.snapshot_interval_seconds, 30);
@@ -211,6 +211,8 @@ mod tests {
         assert_eq!(settings.shortcuts["save"], "<Control><Shift>s");
         assert!(!settings.show_code_highlight);
         assert_eq!(settings.visual_font_size, 22);
+        restore_page_defaults(&mut settings, PreferencesPage::Editor);
+        assert!(settings.multi_tab_enabled);
     }
 
     #[test]
