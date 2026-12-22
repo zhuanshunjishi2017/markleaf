@@ -287,7 +287,8 @@ fn styles_page(session: &Rc<Session>, context: Rc<Context>, window: adw::Window)
         let mut starts = Vec::new();
         for sample in samples {
             let bounds = sample.compute_bounds(&window).unwrap();
-            expect!(session, bounds.width() > 0.0, "排版预览未布局");
+            let preview_has_width = bounds.width() > 0.0;
+            expect!(session, preview_has_width, "排版预览未布局");
             starts.push(bounds.x());
         }
         println!("[probe] 排版预览起点 {starts:?}");
