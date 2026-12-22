@@ -2,7 +2,7 @@
 
 ## Version: v1.7.10
 
-Updated: 2026-12-05
+Updated: 2026-12-22
 
 ### New
 
@@ -11,6 +11,8 @@ Updated: 2026-12-05
 - The "Manage Optional Fonts" window adds "Uninstall Selected" and "View License". Before anything is downloaded, MarkLeaf lists the license of each selected font pack and asks you to confirm. Uninstalling removes only the fonts MarkLeaf installed; fonts that were already on the system are left alone.
 - When the current typography style is missing a font pack, the "Manage Optional Fonts" window now points out which one.
 - You can now customize the page title when exporting HTML. By default, MarkLeaf uses the YAML `title`, the first level-one heading, or the filename, in that order. You can restore the automatic title with one click.
+- Added “Follow system” as the default language option.
+- You can now choose separate default light and dark themes in “Theme Settings”.
 
 ### Changed
 
@@ -23,6 +25,10 @@ Updated: 2026-12-05
 - Font files that are still in use at uninstall time and cannot be removed right away are deleted the next time MarkLeaf starts.
 - The Welcome document now opens read-only.
 - When splitting long images, MarkLeaf tries to keep paragraphs, code blocks, tables, images, and equations intact and avoid leaving headings alone at the bottom. It adds space on both sides of each break.
+- Improved the layout and typography previews in the “Theme Settings” window.
+- Turning off “Follow system color mode” now keeps the current color theme.
+- Standardized the names of the options in the “Copy As” submenu.
+- Large documents open faster because MarkLeaf now processes syntax highlighting, equations, and Mermaid diagrams in batches.
 
 ### Fixed
 
@@ -31,6 +37,8 @@ Updated: 2026-12-05
 - Fixed the missing-font marks on the typography styles in "Theme Settings" not updating after installing or uninstalling fonts from that window, until "Theme Settings" was reopened.
 - Fixed an issue where code blocks lost their language labels and syntax highlighting when exported to HTML, PDF, or images.
 - Fixed an issue where the sidebar could open too narrow on high-DPI displays instead of restoring its saved width.
+- Fixed an issue where automatic updates could switch between installers with and without the bundled .NET runtime.
+- Fixed a missing warning when importing an invalid color theme file.
 
 ## Version: v1.7.9
 

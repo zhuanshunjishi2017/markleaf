@@ -2,7 +2,7 @@
 
 All notable changes to the MarkLeaf VS Code extension are documented here.
 
-## [0.3.2] - 2026-12-13
+## [0.3.2] - 2026-12-22
 
 - Show a localized loading status and an early preview for large plain documents. Defer expensive code, math and diagram rendering and adapt the layout to narrow views.
 - Preserve source text around paragraph edits, synchronize pending changes on save and recover edits when the underlying document changes.

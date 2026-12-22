@@ -1,6 +1,6 @@
 # What's New in MarkLeaf for Linux
 
-## 1.7.10
+## 1.7.10 — 2026-12-22
 
 - Expanded the editing menus and improved image import, clipboard support, and drag and drop. Documents can be opened read-only, and the save dialog offers options when a file has changed on disk.
 - Improved tab management and session restoration. The main menu can appear as a menu bar or a hamburger menu.

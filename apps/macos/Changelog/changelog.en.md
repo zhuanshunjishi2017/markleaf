@@ -1,12 +1,13 @@
 # MarkLeaf Changelog
 
-## 1.7.10 — 2026-12-01
+## 1.7.10 — 2026-12-22
 
 ### New
 
 - Expanded “Samples” in the Help menu to cover Markdown basics, lists and tasks, tables, images, footnotes and links, alerts, code blocks, formulas, diagrams, YAML basics, YAML advanced, and a Chinese typesetting specimen.
 - “Manage Optional Fonts…” can now install the Huiwen/Zhaohua fonts (“汇文/朝华字体”) used by “Print (Letterpress)”. The font pack does not include a license file; the license is the author's free commercial license published on huozi.cool, and the confirmation dialog before installing lists its name.
 - You can now customize the page title when exporting HTML. By default, MarkLeaf uses the YAML `title`, the first level-one heading, or the filename, in that order. You can restore the automatic title with one click.
+- Added “Follow system” as the default language option.
 
 ### Changed
 
@@ -16,6 +17,9 @@
 - PDF exports now include the document title in the PDF properties.
 - When splitting long images, MarkLeaf tries to keep paragraphs, code blocks, tables, images, and equations intact and avoid leaving headings alone at the bottom. It adds space on both sides of each break.
 - Quick Look previews now show full paths for local documents and folders and URLs for web links so you can copy them. Click an internal link to jump to the corresponding heading.
+- Improved the layout and typography previews in the “Theme Settings” window.
+- Turning off theme syncing with the operating system now keeps the current color theme.
+- Large documents open faster because MarkLeaf now processes syntax highlighting, equations, and Mermaid diagrams in batches.
 
 ### Fixed
 
@@ -28,6 +32,7 @@
 - Fixed an issue that prevented Chinese IME candidates from being committed after backspacing from plain text to the end of bold text.
 - Fixed an issue where code blocks lost their language labels and syntax highlighting when exported to HTML, PDF, or images or when printed.
 - Fixed an issue that reversed the order of images when exporting a long document.
+- Fixed some table, image, and heading menu items that still appeared in Simplified Chinese in the Traditional Chinese, English, and Japanese interfaces.
 
 ## 1.7.9 — 2026-11-30
 

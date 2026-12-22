@@ -1,6 +1,6 @@
 # MarkLeaf Changelog
 
-## 1.7.10 — 2026-12-07
+## 1.7.10 — 2026-12-22
 
 ### New
 
@@ -16,12 +16,15 @@
 - You can now toggle syntax highlighting and theme syncing with the operating system directly from the “View” menu.
 - Added “Print…” and “Reveal in Workspace” to the “File” menu. You can print documents using the Android print service.
 - The “Format” menu now lets you raise or lower heading levels and remove alert formatting.
+- Added “Follow system” as the default language option.
+- You can now import custom CSS color themes.
+- You can now choose separate default light and dark themes in “Theme Settings”.
 
 ### Changed
 
 - “Close Current Document” now returns to a blank untitled document, the same as at startup. The Welcome document is now opened from the Help menu.
 - A long file name is now truncated in the top bar instead of pushing the quick actions on the right off the screen.
-- The “About MarkLeaf” dialog can now show the build number and adds links to the project website and the GitHub repository.
+- Updated the “About MarkLeaf” dialog layout to show the version, build number, authors, and a link to the GitHub repository.
 - In Visual Settings, “Justify Latin Text” is now called “Adaptive Justification” and is off by default. If you never touched this switch, the line breaks and spacing of your paragraphs will change once after the upgrade.
 - “Adaptive Justification” can now handle content wider than the available width, such as long URLs: an over-wide item takes a line of its own, the line before it may stay short, and the rest of the paragraph is still justified instead of the whole paragraph falling back to normal wrapping.
 - The top bar, sidebar, status bar, menus, dialogs and paragraph handles now follow the document’s color theme.
@@ -29,6 +32,9 @@
 - Menu checkmarks now show the current paragraph style, list type, alert type and table alignment. Adjusted the spacing between checkmarks and labels.
 - “Share” now sends a Markdown file through the Android share sheet, including your latest unsaved changes.
 - In “Manage Optional Fonts”, you can now install or uninstall individual font packs or install all missing fonts at once.
+- Improved previews of color themes and typography styles.
+- Moved “Preferences” from the “More” menu to the “File” menu.
+- Large documents open faster because MarkLeaf now processes syntax highlighting, equations, and Mermaid diagrams in batches.
 
 ### Fixed
 
