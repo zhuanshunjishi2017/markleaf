@@ -358,8 +358,6 @@ fn appearance_page(lang: &str, owner: &Rc<AppWindow>, settings: &AppSettings) ->
         owner_for_highlight.settings().borrow_mut().show_code_highlight = on;
         commit(&owner_for_highlight);
     }));
-    let owner_for_theme_settings = owner.clone();
-    document.add(&tr_action(lang, "主题设置…", move || owner_for_theme_settings.show_style_settings_dialog()));
     page.add(&document);
 
     let window = tr_group(lang, "窗口设置");
