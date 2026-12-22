@@ -6,6 +6,10 @@ MarkLeaf は Windows、macOS、Linux、Android、VS Code で使える Markdown �
 
 [最新版をダウンロード](https://github.com/zhuanshunjishi2017/markleaf/releases/latest) · [デモ動画](../../docs/media/MarkLeaf-功能演示.mp4) · [VS Code](../../apps/vscode/README.md)
 
+## スクリーンショット
+
+![MarkLeaf のライトテーマと組版スタイルの比較](../media/screenshot-light.png)
+
 ## 機能紹介
 
 - **執筆**　アウトラインで長文を移動し、表、脚注、アラート、LaTeX 数式、Mermaid 図を編集できます。

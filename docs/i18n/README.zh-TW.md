@@ -6,6 +6,10 @@ MarkLeaf 是一款 Markdown 編輯器。以視覺化模式寫作，隨時切換�
 
 [下載穩定版](https://github.com/zhuanshunjishi2017/markleaf/releases/latest) · [功能示範](../../docs/media/MarkLeaf-功能演示.mp4) · [VS Code](../../apps/vscode/README.md)
 
+## 應用程式截圖
+
+![MarkLeaf 淺色主題下的多種排版樣式](../media/screenshot-light.png)
+
 ## 功能介紹
 
 - **寫作**　透過大綱瀏覽長文，編輯表格、註腳、提示框、LaTeX 公式及 Mermaid 圖表。

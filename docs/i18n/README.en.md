@@ -6,6 +6,10 @@ MarkLeaf is a Markdown editor for Windows, macOS, Linux, Android and VS Code. Wr
 
 [Latest release](https://github.com/zhuanshunjishi2017/markleaf/releases/latest) · [Demo](../../docs/media/MarkLeaf-功能演示.mp4) · [VS Code](../../apps/vscode/README.md)
 
+## Screenshot
+
+![MarkLeaf showing several typography styles in light mode](../media/screenshot-light.png)
+
 ## Features
 
 - **Write** with an outline, tables, footnotes, alerts, LaTeX equations and Mermaid diagrams.
