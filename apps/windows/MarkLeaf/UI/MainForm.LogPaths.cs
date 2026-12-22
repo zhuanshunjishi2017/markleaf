@@ -29,9 +29,7 @@ internal sealed partial class MainForm
 
     private string GetFrontendLanguage()
     {
-        return string.IsNullOrWhiteSpace(_settings.General.UiLanguage)
-            ? CultureInfo.CurrentUICulture.Name
-            : _settings.General.UiLanguage;
+        return Loc.ResolveLanguage(_settings.General.UiLanguage);
     }
 
     private void ApplyFileAssociations()

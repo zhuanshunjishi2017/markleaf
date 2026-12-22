@@ -201,11 +201,7 @@ internal sealed partial class MainForm
 
     private async Task ShowWelcomeAsync()
     {
-        var culture = _settings.General.UiLanguage;
-        if (string.IsNullOrWhiteSpace(culture))
-        {
-            culture = System.Globalization.CultureInfo.CurrentUICulture.Name;
-        }
+        var culture = Loc.ResolveLanguage(_settings.General.UiLanguage);
 
         var welcomeFileName = culture switch
         {

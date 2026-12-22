@@ -203,6 +203,7 @@ internal sealed class PreferencesDialog : Form
         _onClearHistory = onClearHistory;
         _onCheckForUpdates = onCheckForUpdates;
 
+        _languageCombo.Items.Add(Loc.Get("language.system"));
         _languageCombo.Items.Add(Loc.Get("language.zh-CN"));
         _languageCombo.Items.Add(Loc.Get("language.zh-TW"));
         _languageCombo.Items.Add(Loc.Get("language.en-US"));
@@ -1472,7 +1473,7 @@ internal sealed class PreferencesDialog : Form
         return value >= 0 && value < combo.Items.Count ? value : 0;
     }
 
-    private static readonly string[] LocaleCodes = ["zh-CN", "zh-TW", "en-US", "ja-JP"];
+    private static readonly string[] LocaleCodes = ["", "zh-CN", "zh-TW", "en-US", "ja-JP"];
 
     private static int LanguageToIndex(string code)
     {
@@ -1482,7 +1483,7 @@ internal sealed class PreferencesDialog : Form
 
     private static string IndexToLanguage(int index)
     {
-        return index >= 0 && index < LocaleCodes.Length ? LocaleCodes[index] : "zh-CN";
+        return index >= 0 && index < LocaleCodes.Length ? LocaleCodes[index] : "";
     }
 
     private int FindStyleIndex(string styleId)

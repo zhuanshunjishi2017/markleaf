@@ -9,10 +9,23 @@ internal static class Loc
     private static readonly ConcurrentDictionary<string, string> _strings = new();
     private static readonly ConcurrentDictionary<string, string> _fallback = new();
 
+    public static string ResolveLanguage(string? language)
+    {
+        if (!string.IsNullOrWhiteSpace(language)) return language;
+        var culture = CultureInfo.CurrentUICulture;
+        return culture.TwoLetterISOLanguageName switch
+        {
+            "en" => "en-US",
+            "ja" => "ja-JP",
+            "zh" when culture.Name.StartsWith("zh-Hant", StringComparison.OrdinalIgnoreCase)
+                || culture.Name is "zh-TW" or "zh-HK" or "zh-MO" => "zh-TW",
+            _ => "zh-CN",
+        };
+    }
+
     public static void Initialize(string localesDirectory, string culture = "")
     {
-        if (string.IsNullOrWhiteSpace(culture))
-            culture = CultureInfo.CurrentUICulture.Name;
+        culture = ResolveLanguage(culture);
 
         _strings.Clear();
         _fallback.Clear();
