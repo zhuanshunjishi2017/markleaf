@@ -10,7 +10,7 @@ pub(super) fn tr(lang: &str, key: &str) -> String {
 }
 
 pub(super) fn tr_group(lang: &str, title: &str) -> adw::PreferencesGroup {
-    adw::PreferencesGroup::builder().title(tr(lang, title)).build()
+    adw::PreferencesGroup::builder().title(gtk::glib::markup_escape_text(&tr(lang, title))).build()
 }
 
 pub(super) fn tr_page(lang: &str, name: &str, title: &str, icon: &str) -> adw::PreferencesPage {

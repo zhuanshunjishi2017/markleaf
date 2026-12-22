@@ -639,8 +639,20 @@ fn switch_language_in_window(session: &Rc<Session>, window: adw::PreferencesWind
                 .map(|page| page.title().to_string())
                 .unwrap_or_default();
             expect_eq!(session, page_title, "General", "页面标题是英文");
-            println!("[probe] 偏好设置:全部通过");
-            session.finish(Ok(()));
+            let language = find_combo(&window, "Language").expect("英文界面语言选项");
+            expect!(session, language.selected() == 3, "英文选项应保留");
+            language.set_selected(0);
+            wait_for(session, "回到跟随系统并保留通用页", 80, || {
+                preferences_window().is_some_and(|window| {
+                    visible_page_name(&window) == "general"
+                        && find_combo(&window, "显示语言").is_some_and(|combo| combo.selected() == 0)
+                })
+            }, move |session| {
+                expect!(session, markleaf::data::settings::load_settings(&context.settings_path).display_language.is_empty(),
+                    "跟随系统应保存为空串");
+                println!("[probe] 偏好设置:全部通过");
+                session.finish(Ok(()));
+            });
         });
     });
 }

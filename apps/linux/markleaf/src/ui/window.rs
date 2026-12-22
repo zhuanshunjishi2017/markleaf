@@ -1810,9 +1810,10 @@ impl AppWindow {
             self.all_tabs_button.set_tooltip_text(Some(&all_tabs_label));
             self.all_tabs_button.update_property(&[gtk::accessible::Property::Label(&all_tabs_label)]);
             self.rebuild_menu_bar();
-            if let Some(window) = self.preferences_window.borrow_mut().take().and_then(|weak| weak.upgrade()) {
-                window.close();
-            }
+            // close() may synchronously call preferences_closed(), which borrows the same cell.
+            let previous = self.preferences_window.borrow_mut().take().and_then(|weak| weak.upgrade());
+            let Some(window) = previous.filter(gtk::prelude::WidgetExt::is_visible) else { return };
+            window.close();
             let this = self.clone();
             gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(80), move || {
                 this.show_preferences(page);
