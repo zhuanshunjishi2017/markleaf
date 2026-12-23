@@ -37,6 +37,7 @@
 - Fixed an issue where Web (Serif) displayed body text in a sans-serif font.
 - Fixed an issue where clicking the selected outline heading again did not return to that heading.
 - Fixed an issue where switching between source and visual modes after navigating via the outline could change the scroll position and select the wrong heading.
+- Fixed an issue where syntax highlighting in code blocks disappeared when switching from source mode back to visual mode.
 
 ## 1.7.9 — 2026-11-30
 

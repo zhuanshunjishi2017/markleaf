@@ -48,6 +48,7 @@
 - Fixed an issue where code blocks lost their language labels and syntax highlighting when exported to HTML, PDF, or images or when printed.
 - Fixed an issue where “Share” and “Copy File Contents” could be disabled after creating, opening or restoring a document.
 - Fixed an issue where switching between source and visual modes after navigating via the outline could change the scroll position and select the wrong heading.
+- Fixed an issue where syntax highlighting in code blocks disappeared when switching from source mode back to visual mode.
 
 ## 1.7.9 — 2026-11-30
 

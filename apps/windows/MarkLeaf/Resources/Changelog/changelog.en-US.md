@@ -41,6 +41,7 @@ Updated: 2026-12-22
 - Fixed an issue where automatic updates could switch between installers with and without the bundled .NET runtime.
 - Fixed a missing warning when importing an invalid color theme file.
 - Fixed an issue where switching between source and visual modes after navigating via the outline could change the scroll position and select the wrong heading.
+- Fixed an issue where syntax highlighting in code blocks disappeared when switching from source mode back to visual mode.
 
 ## Version: v1.7.9
 
