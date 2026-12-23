@@ -324,6 +324,12 @@ internal sealed class NativeFormatMenuSession : IDisposable
     {
         if (_toolbar is null) return;
         using (var background = new SolidBrush(_theme.Background)) graphics.FillRectangle(background, row);
+        var highlight = _toolbar.ButtonBounds(row, 4);
+        var painter = _toolbar.ButtonBounds(row, 5);
+        var dividerX = (highlight.Right + painter.Left) / 2;
+        var inset = (int)Math.Round(painter.Height * 0.2);
+        using (var divider = new Pen(_theme.Separator))
+            graphics.DrawLine(divider, dividerX, painter.Top + inset, dividerX, painter.Bottom - inset);
         using var font = new Font(
             SystemIconProvider.IconFontName,
             Math.Max(12f, 14f * _metrics.ToolbarButtonSize / 32f),

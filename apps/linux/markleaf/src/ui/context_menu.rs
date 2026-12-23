@@ -299,12 +299,12 @@ pub struct CommonActions {
 }
 
 const FORMATS: &[(&str, &str, &str)] = &[
-    ("加粗", "toggleBold", "format-text-bold-symbolic"),
-    ("斜体", "toggleItalic", "format-text-italic-symbolic"),
-    ("下划线", "toggleUnderline", "format-text-underline-symbolic"),
-    ("删除线", "toggleStrike", "format-text-strikethrough-symbolic"),
+    ("加粗", "toggleBold", "<b>B</b>"),
+    ("斜体", "toggleItalic", "<i>I</i>"),
+    ("下划线", "toggleUnderline", "<u>U</u>"),
+    ("删除线", "toggleStrike", "<s>S</s>"),
     ("高亮", "toggleHighlight", "color-select-symbolic"),
-    ("格式刷", "formatPainter", "format-text-rich-symbolic"),
+    ("格式刷", "formatPainter", "paint-roller"),
     ("清除格式", "clearFormat", "edit-clear-symbolic"),
 ];
 
@@ -411,9 +411,16 @@ fn popup_menu(entries: &[Entry], checked: &[&str], on_command: std::rc::Rc<dyn F
         }
         on_command(command);
     });
-    let model = menu_model(entries, &actions, &dispatch, checked, &mut 0, inline);
+    let toolbar = inline.then(|| {
+        gtk::Box::builder().orientation(gtk::Orientation::Horizontal)
+            .spacing(2).margin_top(2).margin_bottom(2).hexpand(true).build()
+    });
+    let model = menu_model(entries, &actions, &dispatch, checked, &mut 0, toolbar.as_ref());
     menu.set_menu_model(Some(&model));
     menu.insert_action_group("popup", Some(&actions));
+    if let Some(toolbar) = toolbar {
+        menu.add_child(&toolbar, "common-formats");
+    }
     if nested {
         watch_submenus(menu.upcast_ref());
     }
@@ -473,35 +480,55 @@ fn pointer_inside(row: &gtk::Widget) -> bool {
         .is_some_and(|hit| hit == *row || hit.is_ancestor(row))
 }
 
+// 系统富文本图标通常是字母 A。自绘滚刷，跟随按钮前景色和屏幕缩放。
+fn paint_roller() -> gtk::DrawingArea {
+    let icon = gtk::DrawingArea::builder().content_width(16).content_height(16)
+        .halign(gtk::Align::Center).valign(gtk::Align::Center).build();
+    icon.set_draw_func(|area, cr, _, _| {
+        let ink = area.color();
+        cr.set_source_rgba(ink.red().into(), ink.green().into(), ink.blue().into(), ink.alpha().into());
+        cr.set_line_join(gtk::cairo::LineJoin::Round);
+        cr.set_line_width(1.5);
+        cr.move_to(11.0, 3.5);
+        cr.line_to(14.5, 3.5);
+        cr.line_to(14.5, 7.0);
+        cr.line_to(7.0, 9.0);
+        cr.line_to(7.0, 11.0);
+        let _ = cr.stroke();
+        cr.rectangle(1.0, 1.0, 11.0, 5.0);
+        cr.rectangle(5.5, 10.0, 3.0, 5.0);
+        let _ = cr.fill();
+    });
+    icon
+}
+
 fn menu_model(
     entries: &[Entry],
     actions: &gio::SimpleActionGroup,
     on_command: &std::rc::Rc<dyn Fn(&str)>,
     checked: &[&str],
     next: &mut usize,
-    mut inline: bool,
+    mut toolbar: Option<&gtk::Box>,
 ) -> gio::Menu {
     let model = gio::Menu::new();
     let mut section = gio::Menu::new();
     for entry in entries {
         match entry {
             Entry::Separator => {
-                if section.n_items() > 0 {
-                    if inline {
-                        let row = gio::MenuItem::new_section(None, &section);
-                        row.set_attribute_value("display-hint", Some(&"horizontal-buttons".to_variant()));
-                        model.append_item(&row);
-                        inline = false;
-                    } else {
-                        model.append_section(None, &section);
-                    }
+                if toolbar.take().is_some() {
+                    let row = gio::MenuItem::new(None, None);
+                    row.set_attribute_value("custom", Some(&"common-formats".to_variant()));
+                    model.append_item(&row);
+                } else if section.n_items() > 0 {
+                    model.append_section(None, &section);
                     section = gio::Menu::new();
                 }
             }
             Entry::Item { label, command, enabled, shortcut } => {
                 let name = format!("item{next}");
                 *next += 1;
-                let action = if checked.contains(&command.as_str()) {
+                let active = checked.contains(&command.as_str());
+                let action = if active {
                     gio::SimpleAction::new_stateful(&name, None, &true.to_variant())
                 } else {
                     gio::SimpleAction::new(&name, None)
@@ -511,20 +538,40 @@ fn menu_model(
                 let dispatch = on_command.clone();
                 action.connect_activate(move |_, _| dispatch(&target));
                 actions.add_action(&action);
-                let item = gio::MenuItem::new(Some(&label.replace('_', "__")), Some(&format!("popup.{name}")));
-                if inline {
-                    if let Some((_, _, icon)) = FORMATS.iter().find(|(_, id, _)| *id == command.as_str()) {
-                        let icon = gio::ThemedIcon::new(icon);
-                        item.set_icon(&icon);
-                        item.set_attribute_value("verb-icon", icon.serialize().as_ref());
+                if let Some(bar) = toolbar {
+                    if command == "formatPainter" {
+                        bar.append(&gtk::Separator::builder().orientation(gtk::Orientation::Vertical)
+                            .margin_top(1).margin_bottom(1).margin_start(3).margin_end(3).build());
                     }
-                } else if let Some(accel) = shortcut {
+                    let button = gtk::Button::builder().hexpand(true).has_frame(active).action_name(format!("popup.{name}"))
+                        .tooltip_text(label).build();
+                    button.add_css_class("circular");
+                    button.update_property(&[gtk::accessible::Property::Label(label)]);
+                    if active {
+                        button.add_css_class("suggested-action");
+                    }
+                    if let Some((_, _, symbol)) = FORMATS.iter().find(|(_, id, _)| *id == command.as_str()) {
+                        if *symbol == "paint-roller" {
+                            button.set_child(Some(&paint_roller()));
+                        } else if symbol.starts_with('<') {
+                            let glyph = gtk::Label::new(None);
+                            glyph.set_markup(&format!("<span font_family='Sans' size='larger'>{symbol}</span>"));
+                            button.set_child(Some(&glyph));
+                        } else {
+                            button.set_icon_name(symbol);
+                        }
+                    }
+                    bar.append(&button);
+                    continue;
+                }
+                let item = gio::MenuItem::new(Some(&label.replace('_', "__")), Some(&format!("popup.{name}")));
+                if let Some(accel) = shortcut {
                     item.set_attribute_value("accel", Some(&accel.to_variant()));
                 }
                 section.append_item(&item);
             }
             Entry::Submenu { label, children } => {
-                section.append_submenu(Some(&label.replace('_', "__")), &menu_model(children, actions, on_command, checked, next, false));
+                section.append_submenu(Some(&label.replace('_', "__")), &menu_model(children, actions, on_command, checked, next, None));
             }
         }
     }
