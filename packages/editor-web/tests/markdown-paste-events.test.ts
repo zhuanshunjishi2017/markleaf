@@ -294,3 +294,28 @@ it('keeps the selected heading across mode changes even when the caret is elsewh
   expect(current().selected).toBe(target.position)
   expect(harness.editorDom().querySelectorAll('h2')[1]!.classList.contains('markleaf-outline-highlight')).toBe(true)
 })
+
+it('keeps Python highlighting across visual editor replacements and honors changes in source mode', async () => {
+  const markdown = '```python\ndef example():\n    return 42\n```'
+  const harness = await createHarness(markdown)
+  const toggle = () => harness.send('command', { command: 'toggleSourceMode' })
+  const highlight = (text: string) => harness.send('command', { command: 'setCodeHighlightVisible', text })
+  const keyword = () => harness.editorDom().querySelector('.ml-code-keyword')?.textContent
+  highlight('1')
+  expect(keyword()).toBe('def')
+  for (let i = 0; i < 3; i++) {
+    toggle()
+    toggle()
+    expect(keyword()).toBe('def')
+  }
+  toggle()
+  highlight('0')
+  toggle()
+  expect(keyword()).toBeUndefined()
+  toggle()
+  highlight('1')
+  toggle()
+  expect(keyword()).toBe('def')
+  harness.send('loadDocument', { markdown })
+  expect(keyword()).toBe('def')
+})

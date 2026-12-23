@@ -284,9 +284,10 @@ describe('shared editor in a VS Code text host', () => {
     receive({ type: 'actionFinished' })
 
     document.querySelector<HTMLButtonElement>('[data-action="format"]')!.click()
-    receive({ type: 'document', markdown: 'Changed in source', version: 9, writable: true })
+    receive({ type: 'document', markdown: '```python\ndef example():\n    return 42\n```', version: 9, writable: true })
     receive({ type: 'command', command: 'deleteParagraph' })
-    expect(instance.state.doc.textContent).toBe('Changed in source')
+    expect(instance.state.doc.textContent).toContain('return 42')
+    expect(instance.view.dom.querySelector('.ml-code-keyword')?.textContent).toBe('def')
     expect(document.querySelector('#notice-text')?.textContent).toContain('文档已改变')
     receive({ type: 'actionFinished' })
     // Complete settings are display-only, including Markdown marker choices.

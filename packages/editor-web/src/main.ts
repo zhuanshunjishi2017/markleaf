@@ -46,6 +46,7 @@ import {
   setBlockHandleVisible,
   setBlockTypeLabels,
   setCodeBlockControlHandlers,
+  setCodeHighlightVisible,
   setExternalCodeFormatter,
   setEditorSharedStrings,
   restoreVisualSelection,
@@ -172,6 +173,7 @@ setExternalCodeFormatter({
 
 let tableColumnResizePreferred = true
 const editorCreationOptions = {
+  codeHighlightVisible: false,
   allowTableColumnResize: true,
   spellCheck: !isAndroidHost,
   suppressTouchFocus: isAndroidHost,
@@ -2033,6 +2035,13 @@ async function handleMessage(value: unknown): Promise<void> {
         }
         if (payload.command === 'setReadOnly') {
           setReadOnly(payload.text === '1')
+          if (message.requestId) send('commandResult', { success: true }, message.requestId)
+          break
+        }
+        if (payload.command === 'setCodeHighlightVisible') {
+          // Returning from source mode replaces the visual editor instance.
+          editorCreationOptions.codeHighlightVisible = payload.text === '1'
+          if (!sourceMode) setCodeHighlightVisible(editor, editorCreationOptions.codeHighlightVisible)
           if (message.requestId) send('commandResult', { success: true }, message.requestId)
           break
         }
