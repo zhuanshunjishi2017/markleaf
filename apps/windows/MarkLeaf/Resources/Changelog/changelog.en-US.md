@@ -30,6 +30,7 @@ Updated: 2026-12-22
 - Standardized the names of the options in the “Copy As” submenu.
 - Large documents open faster because MarkLeaf now processes syntax highlighting, equations, and Mermaid diagrams in batches.
 - Redesigned Web (Minimal) with a narrower text column, more space between lines and paragraphs, clearer heading levels, and simpler styling for block quotes, tables, and code blocks.
+- Added a vertical divider to group related buttons in the context menu’s quick actions toolbar.
 
 ### Fixed
 
