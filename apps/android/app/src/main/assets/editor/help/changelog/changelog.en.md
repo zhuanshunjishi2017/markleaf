@@ -35,7 +35,7 @@
 - Improved previews of color themes and typography styles.
 - Moved “Preferences” from the “More” menu to the “File” menu.
 - Large documents open faster because MarkLeaf now processes syntax highlighting, equations, and Mermaid diagrams in batches.
-- Redesigned Web (Minimal) with a narrower text column, more space between lines and paragraphs, clearer heading levels, and simpler styling for block quotes, tables, and code blocks.
+- Redesigned the “Minimal” typography style with a narrower text column, more space between lines and paragraphs, clearer heading levels, and simpler styling for block quotes, tables, and code blocks.
 
 ### Fixed
 
