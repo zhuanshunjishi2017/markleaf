@@ -35,6 +35,7 @@
 - Improved previews of color themes and typography styles.
 - Moved “Preferences” from the “More” menu to the “File” menu.
 - Large documents open faster because MarkLeaf now processes syntax highlighting, equations, and Mermaid diagrams in batches.
+- Redesigned Web (Minimal) with a narrower text column, more space between lines and paragraphs, clearer heading levels, and simpler styling for block quotes, tables, and code blocks.
 
 ### Fixed
 
@@ -46,6 +47,7 @@
 - Fixed some paragraphs being laid out again and again after their layout had finished.
 - Fixed an issue where code blocks lost their language labels and syntax highlighting when exported to HTML, PDF, or images or when printed.
 - Fixed an issue where “Share” and “Copy File Contents” could be disabled after creating, opening or restoring a document.
+- Fixed an issue where switching between source and visual modes after navigating via the outline could change the scroll position and select the wrong heading.
 
 ## 1.7.9 — 2026-11-30
 

@@ -29,6 +29,7 @@ Updated: 2026-12-22
 - Turning off “Follow system color mode” now keeps the current color theme.
 - Standardized the names of the options in the “Copy As” submenu.
 - Large documents open faster because MarkLeaf now processes syntax highlighting, equations, and Mermaid diagrams in batches.
+- Redesigned Web (Minimal) with a narrower text column, more space between lines and paragraphs, clearer heading levels, and simpler styling for block quotes, tables, and code blocks.
 
 ### Fixed
 
@@ -39,6 +40,7 @@ Updated: 2026-12-22
 - Fixed an issue where the sidebar could open too narrow on high-DPI displays instead of restoring its saved width.
 - Fixed an issue where automatic updates could switch between installers with and without the bundled .NET runtime.
 - Fixed a missing warning when importing an invalid color theme file.
+- Fixed an issue where switching between source and visual modes after navigating via the outline could change the scroll position and select the wrong heading.
 
 ## Version: v1.7.9
 

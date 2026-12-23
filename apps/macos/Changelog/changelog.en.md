@@ -20,6 +20,7 @@
 - Improved the layout and typography previews in the “Theme Settings” window.
 - Turning off theme syncing with the operating system now keeps the current color theme.
 - Large documents open faster because MarkLeaf now processes syntax highlighting, equations, and Mermaid diagrams in batches.
+- Redesigned Web (Minimal) with a narrower text column, more space between lines and paragraphs, clearer heading levels, and simpler styling for block quotes, tables, and code blocks.
 
 ### Fixed
 
@@ -33,6 +34,9 @@
 - Fixed an issue where code blocks lost their language labels and syntax highlighting when exported to HTML, PDF, or images or when printed.
 - Fixed an issue that reversed the order of images when exporting a long document.
 - Fixed some table, image, and heading menu items that still appeared in Simplified Chinese in the Traditional Chinese, English, and Japanese interfaces.
+- Fixed an issue where Web (Serif) displayed body text in a sans-serif font.
+- Fixed an issue where clicking the selected outline heading again did not return to that heading.
+- Fixed an issue where switching between source and visual modes after navigating via the outline could change the scroll position and select the wrong heading.
 
 ## 1.7.9 — 2026-11-30
 

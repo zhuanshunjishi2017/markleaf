@@ -10,6 +10,8 @@ All notable changes to the MarkLeaf VS Code extension are documented here.
 - Preserve code block language labels and syntax highlighting in HTML, PDF, and image exports and when printing.
 - Customize the HTML page title or generate it automatically from YAML metadata, the first level-one heading, or the filename.
 - Split long images at block boundaries where possible to avoid cutting through text, code blocks, and tables. Add space on both sides of each break.
+- Redesign Web (Minimal) with a narrower text column, more space between lines and paragraphs, clearer heading levels, and simpler styling for block quotes, tables, and code blocks.
+- Keep the current heading in view when switching between the source and visual editors.
 
 ## [0.3.1] - 2026-11-30
 

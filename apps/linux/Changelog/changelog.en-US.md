@@ -10,3 +10,5 @@
 - You can now customize the page title when exporting HTML. By default, MarkLeaf uses the YAML `title`, the first level-one heading, or the filename, in that order. You can restore the automatic title with one click.
 - PDF exports now include the document title in the PDF properties.
 - Documents that exceed the maximum image height are now split into sequentially numbered images. MarkLeaf tries to keep paragraphs, code blocks, tables, images, and equations intact and adds space on both sides of each break.
+- Redesigned Web (Minimal) with a narrower text column, more space between lines and paragraphs, clearer heading levels, and simpler styling for block quotes, tables, and code blocks.
+- Fixed an issue where switching between source and visual modes after navigating via the outline could change the scroll position and select the wrong heading.
