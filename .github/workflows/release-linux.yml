@@ -2,6 +2,9 @@ name: Linux Release
 run-name: Linux Release
 
 on:
+  push:
+    tags:
+      - '[0-9]*'
   workflow_dispatch:
     inputs:
       publish:
@@ -26,13 +29,15 @@ jobs:
           node-version: "24"
 
       - name: Validate release ref
-        if: inputs.publish
+        if: github.event_name == 'push' || inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           version=$(node -p 'require("./package.json").version')
           [[ "$GITHUB_REF" == "refs/tags/$version" || "$GITHUB_REF" == "refs/tags/v$version" ]]
-          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName
+          fi
 
       - uses: pnpm/action-setup@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -100,7 +105,7 @@ jobs:
           if-no-files-found: error
 
   publish-linux:
-    if: inputs.publish
+    if: github.event_name == 'push' || inputs.publish
     needs: build-linux
     runs-on: ubuntu-24.04
     permissions:
@@ -116,5 +121,13 @@ jobs:
         run: |
           sha256sum -c SHA256SUMS-linux.txt
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)" = "$GITHUB_SHA"
-          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+          export GH_REPO="$GITHUB_REPOSITORY"
+          # Another platform may create the release between view and create.
+          if [[ "$GITHUB_EVENT_NAME" == push ]] && ! gh release view "$GITHUB_REF_NAME" --json tagName; then
+            flags=()
+            if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
+            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes "${flags[@]}" ||
+              gh release view "$GITHUB_REF_NAME" --json tagName
+          fi
+          gh release upload "$GITHUB_REF_NAME" --clobber \
             MarkLeaf-x86_64.AppImage com.markleaf.MarkLeaf.flatpak SHA256SUMS-linux.txt

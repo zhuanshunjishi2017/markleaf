@@ -151,7 +151,7 @@ jobs:
           printf 'version=%s\nbuild=%s\ncommit=%s\n' "$VERSION" "$build" "$(git rev-parse HEAD)" \
             > "release-assets/MarkLeaf-build-$build.txt"
           cat "release-assets/MarkLeaf-build-$build.txt"
-      - name: Collect Windows and Android releases and write checksums
+      - name: Collect Windows, Android and Linux releases and write checksums
         run: |
           set -euo pipefail
           build=$(git rev-list --count HEAD)
@@ -193,6 +193,13 @@ jobs:
           test -s "android-run/$name"
           gh release download "$VERSION" --pattern "$name" --output "release-assets/$name"
           cmp "android-run/$name" "release-assets/$name"
+          id=$(successful_run release-linux.yml)
+          gh run download "$id" --name MarkLeaf-Linux-x86_64 --dir linux-run
+          for name in MarkLeaf-x86_64.AppImage com.markleaf.MarkLeaf.flatpak; do
+            test -s "linux-run/$name"
+            gh release download "$VERSION" --pattern "$name" --output "release-assets/$name"
+            cmp "linux-run/$name" "release-assets/$name"
+          done
           # 清掉上一轮构建残留的标记文件，发布页只保留本次 build 的标记。
           markers=$(gh release view "$VERSION" --json assets 2>/dev/null \
             | jq -r '.assets[].name | select(test("^MarkLeaf-build-[0-9]+[.]txt$"))' 2>/dev/null || true)
