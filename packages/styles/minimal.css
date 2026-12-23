@@ -1,73 +1,75 @@
 /* @type: typography
    @name: 网页(极简) */
 .markleaf-style-minimal .markleaf-document {
-  font-family: "Segoe UI","Microsoft YaHei", sans-serif;
-  font-size: var(--ml-font-size);
-  line-height: calc(var(--ml-line-height) * 1.1);
-  letter-spacing: 0.01em;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  max-width: 39em;
+  line-height: calc(var(--ml-line-height) * 1.2);
+  letter-spacing: 0.018em;
 }
 
-.markleaf-style-minimal .markleaf-document h1,
-.markleaf-style-minimal .markleaf-document h2,
-.markleaf-style-minimal .markleaf-document h3,
-.markleaf-style-minimal .markleaf-document h4 {
-  font-family: "Segoe UI","Microsoft YaHei", sans-serif;
-  font-weight: bold;
-  letter-spacing: 0.03em;
+:root.markleaf-ignore-max-width .markleaf-style-minimal .markleaf-document,
+:root.markleaf-ignore-max-width.markleaf-style-minimal .markleaf-document {
+  max-width: none;
 }
 
-.markleaf-style-minimal .markleaf-alert::before {
-  font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+.markleaf-style-minimal .markleaf-document :is(h1, h2, h3, h4) {
+  border: none;
+  padding: 0;
+  line-height: 1.4;
 }
 
 .markleaf-style-minimal .markleaf-document h1 {
-  font-size: calc(var(--ml-font-size) * 2);
-  margin-bottom: 1em;
+  margin: 0 0 0.8em;
+  font-size: 1.92em;
+  font-weight: 500;
+  letter-spacing: 0.045em;
 }
 
 .markleaf-style-minimal .markleaf-document h2 {
-  font-size: calc(var(--ml-font-size) * 1.5);
+  margin: 1.8em 0 0.6em;
+  font-size: 1.34em;
+  font-weight: 500;
 }
 
 .markleaf-style-minimal .markleaf-document h3 {
-  font-size: calc(var(--ml-font-size) * 1.25);
+  margin: 1.5em 0 0.5em;
+  font-size: 1.1em;
+  font-weight: 500;
 }
 
-.markleaf-style-minimal .markleaf-document h1,
-.markleaf-style-minimal .markleaf-document h2 {
-  border-bottom: 0;
-  padding-bottom: 0;
+.markleaf-style-minimal .markleaf-document > p {
+  margin: 1.25em 0;
 }
 
 .markleaf-style-minimal .markleaf-document blockquote {
-  border-left: 0;
-  font-style: italic;
-  padding: 0 1.5em;
+  margin: 1.9em 0;
+  border: 0;
+  padding: 0 1.45em;
   color: var(--text-secondary);
+  font-style: normal;
+}
+
+.markleaf-style-minimal .markleaf-document pre {
+  border: none;
+  background: color-mix(in srgb, currentColor 4%, transparent);
+  padding: 1em 1.25em;
+}
+
+.markleaf-style-minimal .markleaf-document pre:has(.markleaf-code-block-controls) {
+  padding-top: max(28px, 1em);
+}
+
+.markleaf-style-minimal .markleaf-document :is(th, td) {
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--ml-separator, var(--bg-selected));
+  padding: 0.55em 1em 0.55em 0;
 }
 
 .markleaf-style-minimal .markleaf-document hr {
-  width: 4em;
-  margin: 2.5em auto;
-  height: 2px;
-  background: var(--text-primary);
-  opacity: 0.3;
-}
-
-.markleaf-style-minimal .markleaf-document table {
+  width: 3em;
+  height: 1px;
+  margin: 3em auto;
   border: 0;
-}
-
-.markleaf-style-minimal .markleaf-document th {
-  background: transparent;
-  border-bottom: 2px solid var(--ml-table-header-rule, var(--text-primary));
-}
-
-.markleaf-style-minimal .markleaf-document td {
-  border: 0;
-  border-bottom: 1px solid var(--ml-table-border, var(--ml-separator, var(--bg-selected)));
-}
-
-.markleaf-style-minimal .markleaf-document a {
-  text-decoration: none;
+  background: var(--ml-separator, var(--bg-selected));
 }
