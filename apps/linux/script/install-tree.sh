@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stage the shared AppImage and Flatpak payload under an empty installation prefix.
+# Stage the shared AppImage, RPM and Flatpak payload under an empty installation prefix.
 set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"

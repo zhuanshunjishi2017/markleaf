@@ -195,7 +195,7 @@ jobs:
           cmp "android-run/$name" "release-assets/$name"
           id=$(successful_run release-linux.yml)
           gh run download "$id" --name MarkLeaf-Linux-x86_64 --dir linux-run
-          for name in MarkLeaf-x86_64.AppImage com.markleaf.MarkLeaf.flatpak; do
+          for name in MarkLeaf-x86_64.AppImage MarkLeaf-x86_64.rpm com.markleaf.MarkLeaf.flatpak; do
             test -s "linux-run/$name"
             gh release download "$VERSION" --pattern "$name" --output "release-assets/$name"
             cmp "linux-run/$name" "release-assets/$name"

@@ -48,7 +48,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libgtk-4-dev libadwaita-1-dev libwebkitgtk-6.0-dev \
             build-essential pkg-config xvfb xauth flatpak dbus-x11 xdg-desktop-portal poppler-utils \
-            appstream appstream-compose desktop-file-utils elfutils librsvg2-common imagemagick squashfs-tools
+            appstream appstream-compose desktop-file-utils elfutils librsvg2-common imagemagick squashfs-tools rpm rpm2cpio cpio
 
       - name: Prepare the Flatpak runtime
         run: |
@@ -67,11 +67,23 @@ jobs:
         working-directory: apps/linux
         run: MARKLEAF_BUILD_NUMBER="$(git rev-list --count HEAD)" cargo build --locked --release --bin markleaf --bin smoke
 
-      - name: Build the AppImage and Flatpak bundle
+      - name: Build AppImage, RPM and Flatpak packages
         run: |
           binary=apps/linux/target/release/markleaf
           apps/linux/script/appimage/build.sh "$binary" artifacts
           apps/linux/script/flatpak/build.sh "$binary" artifacts
+          apps/linux/script/rpm/build.sh "$binary" artifacts
+
+      - name: Verify RPM installation and removal on Fedora
+        run: |
+          docker run --rm -v "$PWD/artifacts:/packages:ro" registry.fedoraproject.org/fedora:latest bash -euc '
+            dnf install -y /packages/MarkLeaf-x86_64.rpm
+            rpm -V markleaf
+            markleaf --version
+            rpm -e markleaf
+            test ! -e /usr/bin/markleaf
+            test ! -e /usr/share/markleaf
+          '
 
       - name: Verify the packaged editor and Flatpak runtime
         env:
@@ -95,7 +107,7 @@ jobs:
       - name: Generate SHA256SUMS
         working-directory: artifacts
         run: |
-          sha256sum MarkLeaf-x86_64.AppImage com.markleaf.MarkLeaf.flatpak > SHA256SUMS-linux.txt
+          sha256sum MarkLeaf-x86_64.AppImage MarkLeaf-x86_64.rpm com.markleaf.MarkLeaf.flatpak > SHA256SUMS-linux.txt
           sha256sum -c SHA256SUMS-linux.txt
 
       - uses: actions/upload-artifact@v4
@@ -130,4 +142,4 @@ jobs:
               gh release view "$GITHUB_REF_NAME" --json tagName
           fi
           gh release upload "$GITHUB_REF_NAME" --clobber \
-            MarkLeaf-x86_64.AppImage com.markleaf.MarkLeaf.flatpak SHA256SUMS-linux.txt
+            MarkLeaf-x86_64.AppImage MarkLeaf-x86_64.rpm com.markleaf.MarkLeaf.flatpak SHA256SUMS-linux.txt

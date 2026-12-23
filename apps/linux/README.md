@@ -110,18 +110,20 @@ cd apps/linux && cargo run --release --bin markleaf
 ## 分发
 
 - **Flatpak（x86_64）** 使用 GNOME 50 运行时。安装 `com.markleaf.MarkLeaf.flatpak` 后，可从应用菜单启动，也可在文件管理器用 MarkLeaf 打开多个 Markdown 文件。Flatpak 需要访问主目录以支持工作区，联网用于加载网络图片和安装可选字体。
+- **RPM（Fedora x86_64）** 在下载目录执行 `sudo dnf install ./MarkLeaf-x86_64.rpm` 安装或升级，执行 `sudo dnf remove markleaf` 卸载。
 - **AppImage（x86_64）** 使用宿主的 GTK 4.14、libadwaita 1.5 和 WebKitGTK 6.0 或更新版本。Ubuntu 24.04 可安装 `libgtk-4-1 libadwaita-1-0 libwebkitgtk-6.0-4 poppler-utils`。赋予文件执行权限后运行。FUSE 不可用时可设 `APPIMAGE_EXTRACT_AND_RUN=1`。桌面文件关联由系统的 AppImage 集成工具管理。
 - 开发构建可用 `MARKLEAF_DEV_DESKTOP=1 cargo run --bin markleaf` 注册独立的开发启动器。打包版本由安装环境提供桌面文件、应用图标和 Markdown 文件图标。
-- 推送与项目版本一致的数字标签（如 `1.7.10`）后，Linux Release 自动构建并验证 AppImage 和 Flatpak，再将两个安装包和 `SHA256SUMS-linux.txt` 上传至该版本的 GitHub Release。手动运行默认仅构建和验证。要补发安装包，请选择已有 Release 对应的版本标签并启用 `publish`。
+- 推送与项目版本一致的数字标签（如 `1.7.10`）后，Linux Release 自动构建并验证 AppImage、RPM 和 Flatpak，再将三个安装包和 `SHA256SUMS-linux.txt` 上传至该版本的 GitHub Release。手动运行默认仅构建和验证。要补发安装包，请选择已有 Release 对应的版本标签并启用 `publish`。
 
 在 Ubuntu 24.04 构建本地包时，先运行 `apps/linux/script/prepare_resources.sh` 并在 `apps/linux` 执行 `cargo build --locked --release --bin markleaf`。从仓库根目录运行：
 
 ```bash
 apps/linux/script/appimage/build.sh apps/linux/target/release/markleaf artifacts
 apps/linux/script/flatpak/build.sh apps/linux/target/release/markleaf artifacts
+apps/linux/script/rpm/build.sh apps/linux/target/release/markleaf artifacts
 ```
 
-中文界面和文档渲染使用系统字体。Ubuntu 可安装 `fonts-noto-cjk` 为两种包提供中文、日文和韩文字形。
+中文界面和文档渲染使用系统字体。Ubuntu 可安装 `fonts-noto-cjk` 为三种包提供中文、日文和韩文字形。
 
 打包工具依赖见 `.github/workflows/release-linux.yml`。Flatpak 直接打包已编译的安装树，无需下载 SDK。运行时需要 `org.gnome.Platform//50`。安装后可执行 `bash apps/linux/script/flatpak/check-export.sh` 验证沙箱内的 PDF 导出。
 
@@ -163,6 +165,6 @@ apps/linux/script/flatpak/build.sh apps/linux/target/release/markleaf artifacts
 - [ ] 打印对话框:浅色覆盖与背景色生效、分页正确
 - [ ] Flatpak 安装包:portal 文件对话框、工作区目录访问
 - [ ] Flatpak 应用菜单图标和 Markdown 文件图标正确。用文件管理器同时打开两个 Markdown 文件，确认分别打开
-- [ ] AppImage 在 Ubuntu 24.04 和已安装相应 GTK/WebKitGTK 依赖的其他发行版启动。校验两种包的 SHA-256
+- [ ] AppImage 在 Ubuntu 24.04 和已安装相应 GTK/WebKitGTK 依赖的其他发行版启动。校验三种包的 SHA-256
 - [ ] 大文档(≥1MB)打开/编辑流畅
 - [ ] 主题所需字体缺失时的回退提示
