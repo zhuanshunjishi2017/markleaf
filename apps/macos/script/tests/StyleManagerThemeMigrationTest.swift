@@ -41,6 +41,14 @@ guard let manager = StyleManager(directories: [styles, custom]) else {
     fputs("FAIL: style manager should discover built-in and custom resources\n", stderr)
     exit(1)
 }
+// 网页（衬线字体）依赖共享正文规则。平台层只应覆盖代码和源码字体。
+let editorCSS = manager.applyStylesPayload()["baseCss"] as? String ?? ""
+expect(editorCSS.hasPrefix(manager.baseCss), "editor should load the shared base stylesheet")
+let platformCSS = String(editorCSS.dropFirst(manager.baseCss.count))
+expect(platformCSS.range(of: #"\.markleaf-document\s*\{[^}]*font-family\s*:"#, options: .regularExpression) == nil,
+       "macOS should not replace the document font inherited by the serif style")
+expect(platformCSS.contains(".markleaf-document code"), "keep macOS code font adaptation")
+
 let ids = manager.colorThemes.map(\.id)
 expect(ids.filter { $0 == "colors-default-light" }.count == 1, "discovery should expose canonical default light exactly once")
 expect(ids.filter { $0 == "colors-memo" }.count == 1, "discovery should expose canonical memo exactly once")

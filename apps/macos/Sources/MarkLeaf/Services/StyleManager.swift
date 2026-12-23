@@ -28,9 +28,7 @@ final class StyleManager {
 
     private let macOSFontOverride = """
     /* ---- macOS 原生适配（MarkLeaf for macOS） ---- */
-    .markleaf-document {
-      font-family: -apple-system, "PingFang SC", "Hiragino Sans GB", "Songti SC", "Times New Roman", serif;
-    }
+    /* 正文字体由共享排版决定。网页（衬线字体）直接继承 base.css。 */
     .markleaf-document pre,
     .markleaf-document code {
       font-family: "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
