@@ -238,8 +238,9 @@ fn editor_page(
         commit(&owner_for_handle);
     }));
     let owner_for_inline = owner.clone();
-    document.add(&tr_switch(lang, "内联常见操作", settings.inline_common_actions, move |on| {
-        owner_for_inline.settings().borrow_mut().inline_common_actions = on;
+    // 与 macOS 一致：勾选表示收进菜单列表，存储值 true 则表示显示顶部快捷按钮。
+    document.add(&tr_switch(lang, "内联常见操作", !settings.inline_common_actions, move |on| {
+        owner_for_inline.settings().borrow_mut().inline_common_actions = !on;
         commit(&owner_for_inline);
     }));
     page.add(&document);
