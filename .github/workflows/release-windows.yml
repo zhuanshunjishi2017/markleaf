@@ -119,7 +119,7 @@ jobs:
         with:
           path: release-assets
           merge-multiple: true
-      - name: Create checksums
+      - name: Validate Windows packages and write build marker
         shell: pwsh
         run: |
           $build = (git rev-list --count HEAD).Trim()
@@ -132,10 +132,6 @@ jobs:
             }
           }
           "version=$env:GITHUB_REF_NAME`nbuild=$build`ncommit=$env:GITHUB_SHA" | Set-Content -Encoding utf8 "release-assets/MarkLeaf-build-$build.txt"
-          Get-ChildItem release-assets -File -Filter 'MarkLeaf-*' | Where-Object { $_.Extension -in '.exe', '.zip' } | Sort-Object Name | ForEach-Object {
-            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-            "$hash  $($_.Name)"
-          } | Set-Content -Encoding utf8 release-assets/SHA256SUMS-windows.txt
       - name: Check for an existing release
         id: release
         shell: pwsh

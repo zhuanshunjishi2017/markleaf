@@ -119,10 +119,12 @@ jobs:
           set -euo pipefail
           corepack pnpm install:vscode
           corepack pnpm package:vscode
+          version=$(node -p 'require("./apps/vscode/package.json").version')
+          mv "artifacts/markleaf-vscode-$version.vsix" "artifacts/MarkLeaf-$version-vscode.vsix"
       - uses: actions/upload-artifact@v4
         with:
           name: MarkLeaf-vscode
-          path: artifacts/markleaf-vscode-*.vsix
+          path: artifacts/MarkLeaf-*-vscode.vsix
           if-no-files-found: error
 
   release:
@@ -194,10 +196,10 @@ jobs:
           gh release download "$VERSION" --pattern "$name" --output "release-assets/$name"
           cmp "android-run/$name" "release-assets/$name"
           id=$(successful_run release-linux.yml)
-          for arch in x86_64 arm64; do
+          for arch in x64 arm64; do
             gh run download "$id" --name "MarkLeaf-Linux-$arch" --dir linux-run
           done
-          for name in "MarkLeaf-$VERSION-linux-"{x86_64,arm64}.{AppImage,deb,rpm,flatpak}; do
+          for name in "MarkLeaf-$VERSION-linux-"{x64,arm64}.{AppImage,deb,rpm,flatpak}; do
             test -s "linux-run/$name"
             gh release download "$VERSION" --pattern "$name" --output "release-assets/$name"
             cmp "linux-run/$name" "release-assets/$name"
@@ -221,6 +223,6 @@ jobs:
           fail_on_unmatched_files: true
           files: |
             release-assets/MarkLeaf-*-macos-arm64.*
-            release-assets/markleaf-vscode-*.vsix
+            release-assets/MarkLeaf-*-vscode.vsix
             release-assets/MarkLeaf-build-*.txt
             release-assets/SHA256SUMS.txt

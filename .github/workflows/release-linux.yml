@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - arch: x86_64
+          - arch: x64
             runner: ubuntu-24.04
           - arch: arm64
             runner: ubuntu-24.04-arm
@@ -157,7 +157,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cat SHA256SUMS-linux-{x86_64,arm64}.txt > SHA256SUMS-linux.txt
+          cat SHA256SUMS-linux-{x64,arm64}.txt > SHA256SUMS-linux.txt
           sha256sum -c SHA256SUMS-linux.txt
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)" = "$GITHUB_SHA"
           export GH_REPO="$GITHUB_REPOSITORY"
@@ -169,4 +169,4 @@ jobs:
               gh release view "$GITHUB_REF_NAME" --json tagName
           fi
           gh release upload "$GITHUB_REF_NAME" --clobber \
-            "MarkLeaf-${GITHUB_REF_NAME#v}-linux-"{x86_64,arm64}.{AppImage,deb,rpm,flatpak} SHA256SUMS-linux.txt
+            "MarkLeaf-${GITHUB_REF_NAME#v}-linux-"{x64,arm64}.{AppImage,deb,rpm,flatpak}

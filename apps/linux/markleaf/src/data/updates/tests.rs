@@ -154,14 +154,14 @@ fn retry_deadline_distinguishes_rate_limits_from_other_http_errors() {
 fn latest_assets_match_version_cpu_and_installed_format() {
     let digest = format!("sha256:{}", "1".repeat(64));
     let mut assets = vec![];
-    for cpu in ["arm64", "x86_64"] {
+    for cpu in ["arm64", "x64"] {
         for ext in ["flatpak", "rpm", "deb", "AppImage"] {
             let name = format!("MarkLeaf-1.7.10-linux-{cpu}.{ext}");
             assets.push(json!({"name": name, "size": 1, "digest": digest}));
         }
     }
     let latest = release("1.7.10", json!(assets));
-    for (arch, cpu) in [("aarch64", "arm64"), ("x86_64", "x86_64")] {
+    for (arch, cpu) in [("aarch64", "arm64"), ("x86_64", "x64")] {
         for ext in ["AppImage", "deb", "rpm"] {
             let asset = latest.package(arch, ext).unwrap();
             assert_eq!(asset.name, format!("MarkLeaf-1.7.10-linux-{cpu}.{ext}"));

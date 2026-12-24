@@ -188,7 +188,7 @@ impl Release {
 
     pub fn package(&self, arch: &str, format: &str) -> Option<UpdatePackage> {
         let cpu = match arch {
-            "x86_64" => "x86_64",
+            "x86_64" => "x64",
             "aarch64" => "arm64",
             _ => return None,
         };
@@ -197,8 +197,13 @@ impl Release {
         }
         let version = self.tag().trim_start_matches(['v', 'V']);
         let expected = format!("MarkLeaf-{version}-linux-{cpu}.{format}");
+        // Linux 1.7.10 used the native architecture spelling in release filenames.
+        let legacy = (cpu == "x64").then(|| format!("MarkLeaf-{version}-linux-x86_64.{format}"));
         self.assets.iter().find_map(|asset| {
-            if asset.name != expected || !(1..=MAX_PACKAGE_BYTES).contains(&asset.size) {
+            if asset.name != expected && Some(&asset.name) != legacy.as_ref() {
+                return None;
+            }
+            if !(1..=MAX_PACKAGE_BYTES).contains(&asset.size) {
                 return None;
             }
             let sha256 = asset.digest.as_deref()?.strip_prefix("sha256:")?;

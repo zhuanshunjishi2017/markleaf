@@ -109,14 +109,14 @@ cd apps/linux && cargo run --release --bin markleaf
 
 ## 分发
 
-支持 x86_64 和 ARM64。以下以 1.7.10 为例，请按设备架构将文件名中的 `x86_64` 替换为 `arm64`。
+支持 x64 和 ARM64。从下一版起，下载文件名统一使用 `x64` 和 `arm64`。以下以 1.7.10 为例，请按设备架构将文件名中的 `x86_64` 替换为 `arm64`。
 
 - **DEB（Ubuntu 24.04）** 执行 `sudo apt install ./MarkLeaf-1.7.10-linux-x86_64.deb` 安装或升级，执行 `sudo apt remove markleaf` 卸载。
 - **Flatpak** 使用 GNOME 50 运行时。安装 `MarkLeaf-1.7.10-linux-x86_64.flatpak` 后，可从应用菜单启动，也可在文件管理器用 MarkLeaf 打开多个 Markdown 文件。Flatpak 需要访问主目录以支持工作区，联网用于加载网络图片和安装可选字体。
 - **RPM（Fedora）** 在下载目录执行 `sudo dnf install ./MarkLeaf-1.7.10-linux-x86_64.rpm` 安装或升级，执行 `sudo dnf remove markleaf` 卸载。
 - **AppImage** 使用宿主的 GTK 4.14、libadwaita 1.5 和 WebKitGTK 6.0 或更新版本。Ubuntu 24.04 可安装 `libgtk-4-1 libadwaita-1-0 libwebkitgtk-6.0-4 poppler-utils`。赋予文件执行权限后运行。FUSE 不可用时可设 `APPIMAGE_EXTRACT_AND_RUN=1`。桌面文件关联由系统的 AppImage 集成工具管理。
 - 开发构建可用 `MARKLEAF_DEV_DESKTOP=1 cargo run --bin markleaf` 注册独立的开发启动器。打包版本由安装环境提供桌面文件、应用图标和 Markdown 文件图标。
-- 推送与项目版本一致的数字标签（如 `1.7.10`）后，Linux Release 自动构建并验证两种架构的 AppImage、DEB、RPM 和 Flatpak，再将八个安装包和 `SHA256SUMS-linux.txt` 上传至该版本的 GitHub Release。手动运行默认仅构建和验证。要补发安装包，请选择已有 Release 对应的版本标签并启用 `publish`。
+- 推送与项目版本一致的数字标签（如 `1.7.10`）后，Linux Release 自动构建并验证两种架构的 AppImage、DEB、RPM 和 Flatpak，再将八个安装包上传至该版本的 GitHub Release。所有平台共用一份 `SHA256SUMS.txt`。手动运行默认仅构建和验证。要补发安装包，请选择已有 Release 对应的版本标签并启用 `publish`。
 
 应用内检查更新时，AppImage、DEB、RPM 按当前架构与安装格式匹配 GitHub 最新稳定版，下载后校验大小和 SHA-256。DEB 和 RPM 需自行安装。Flatpak 不在后台检查，手动检查会打开发布页。
 
