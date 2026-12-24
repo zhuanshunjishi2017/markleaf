@@ -72,7 +72,7 @@ dotnet run --project apps/windows/MarkLeaf/MarkLeaf.csproj
 
 ### Linux
 
-[GTK4 · WebKitGTK · AppImage · RPM · Flatpak](./apps/linux/README.md)
+[GTK4 · WebKitGTK · AppImage · DEB · RPM · Flatpak](./apps/linux/README.md)
 
 ### Android
 

@@ -15,6 +15,7 @@ trap 'rm -rf -- "$stage"' EXIT
 version="$("$binary" --version)"
 "$scripts/check-install-tree.sh" "$stage/build/files" "${version#markleaf }"
 # The host build already produced the complete tree. No SDK compilation is needed.
+source "$scripts/package-name.sh"
 arch=$(flatpak --default-arch)
 cat >"$stage/build/metadata" <<EOF
 [Application]
@@ -27,4 +28,4 @@ flatpak build-finish --command=markleaf --filesystem=home --share=network \
   "$stage/build"
 flatpak build-export "$stage/repo" "$stage/build" stable
 flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
-  "$stage/repo" "$out/$id.flatpak" "$id" stable
+  "$stage/repo" "$out/$basename.flatpak" "$id" stable

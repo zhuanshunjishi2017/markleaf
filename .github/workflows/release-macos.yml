@@ -194,8 +194,10 @@ jobs:
           gh release download "$VERSION" --pattern "$name" --output "release-assets/$name"
           cmp "android-run/$name" "release-assets/$name"
           id=$(successful_run release-linux.yml)
-          gh run download "$id" --name MarkLeaf-Linux-x86_64 --dir linux-run
-          for name in MarkLeaf-x86_64.AppImage MarkLeaf-x86_64.rpm com.markleaf.MarkLeaf.flatpak; do
+          for arch in x86_64 arm64; do
+            gh run download "$id" --name "MarkLeaf-Linux-$arch" --dir linux-run
+          done
+          for name in "MarkLeaf-$VERSION-linux-"{x86_64,arm64}.{AppImage,deb,rpm,flatpak}; do
             test -s "linux-run/$name"
             gh release download "$VERSION" --pattern "$name" --output "release-assets/$name"
             cmp "linux-run/$name" "release-assets/$name"

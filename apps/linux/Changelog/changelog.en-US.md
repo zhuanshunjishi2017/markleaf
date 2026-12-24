@@ -12,4 +12,4 @@
 - Save automatically, restore your previous session, and recover unsaved documents. MarkLeaf detects UTF-8, UTF-16, and GBK encodings when opening files.
 - Export to HTML, PDF, or images with a live preview. Adjust PDF page breaks, automatically split long images at natural breaks, or print through the system print service.
 - The interface supports Simplified Chinese, Traditional Chinese, English, and Japanese. It follows the system language by default.
-- MarkLeaf is available as an AppImage, an RPM package for Fedora, or a Flatpak bundle.
+- MarkLeaf is available for x86_64 and ARM64 as an AppImage, DEB, RPM, or Flatpak bundle.

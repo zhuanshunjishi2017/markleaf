@@ -21,24 +21,29 @@ ln -s "usr/share/icons/hicolor/scalable/apps/$id.svg" "$appdir/$id.svg"
 ln -s "usr/share/icons/hicolor/256x256/apps/$id.png" "$appdir/.DirIcon"
 install -m755 "$scripts/appimage/AppRun" "$appdir/AppRun"
 
-case "$(uname -m)" in
-  x86_64) ;;
-  *) echo "This packager currently targets x86_64." >&2; exit 1 ;;
-esac
+source "$scripts/package-name.sh"
+arch=$(uname -m)
 tool="$stage/appimagetool"
-runtime="$stage/runtime-x86_64"
+runtime="$stage/runtime-$arch"
 curl --fail --silent --show-error --location --retry 3 \
-  https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage -o "$tool"
+  https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-$arch.AppImage -o "$tool"
 curl --fail --silent --show-error --location --retry 3 \
-  https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64 -o "$runtime"
+  https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-$arch -o "$runtime"
 (
   cd "$stage"
-  sha256sum -c <<'SUMS'
+  if [[ "$arch" == aarch64 ]]; then
+    sha256sum -c <<'SUMS'
+f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158  appimagetool
+00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444  runtime-aarch64
+SUMS
+  else
+    sha256sum -c <<'SUMS'
 ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  appimagetool
 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  runtime-x86_64
 SUMS
+  fi
 )
 chmod +x "$tool"
-ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$tool" --no-appstream --runtime-file "$runtime" \
-  "$appdir" "$out/MarkLeaf-x86_64.AppImage"
-APPIMAGE_EXTRACT_AND_RUN=1 "$out/MarkLeaf-x86_64.AppImage" --version
+ARCH=$arch APPIMAGE_EXTRACT_AND_RUN=1 "$tool" --no-appstream --runtime-file "$runtime" \
+  "$appdir" "$out/$basename.AppImage"
+APPIMAGE_EXTRACT_AND_RUN=1 "$out/$basename.AppImage" --version

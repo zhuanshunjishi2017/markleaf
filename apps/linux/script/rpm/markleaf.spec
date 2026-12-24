@@ -7,7 +7,7 @@ Release: %{ml_release}
 Summary: Visual Markdown editor
 License: MIT
 URL: https://github.com/zhuanshunjishi2017/markleaf
-ExclusiveArch: x86_64
+ExclusiveArch: x86_64 aarch64
 Requires: gtk4 >= 4.14
 Requires: libadwaita >= 1.5
 Requires: poppler-utils

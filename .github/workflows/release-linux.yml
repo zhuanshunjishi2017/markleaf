@@ -17,7 +17,15 @@ permissions:
 
 jobs:
   build-linux:
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -67,17 +75,32 @@ jobs:
         working-directory: apps/linux
         run: MARKLEAF_BUILD_NUMBER="$(git rev-list --count HEAD)" cargo build --locked --release --bin markleaf --bin smoke
 
-      - name: Build AppImage, RPM and Flatpak packages
+      - name: Build AppImage, DEB, RPM and Flatpak packages
         run: |
           binary=apps/linux/target/release/markleaf
+          echo "PREFIX=MarkLeaf-$(node -p 'require("./package.json").version')-linux-${{ matrix.arch }}" >> "$GITHUB_ENV"
+          apps/linux/script/deb/build.sh "$binary" artifacts
           apps/linux/script/appimage/build.sh "$binary" artifacts
           apps/linux/script/flatpak/build.sh "$binary" artifacts
           apps/linux/script/rpm/build.sh "$binary" artifacts
 
+      - name: Verify DEB installation and removal on Ubuntu
+        run: |
+          docker run --rm -v "$PWD/artifacts:/packages:ro" ubuntu:24.04 bash -euc '
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update
+            apt-get install --no-install-recommends -y /packages/*.deb
+            dpkg -V markleaf
+            markleaf --version
+            apt-get purge -y markleaf
+            test ! -e /usr/bin/markleaf
+            test ! -e /usr/share/markleaf
+          '
+
       - name: Verify RPM installation and removal on Fedora
         run: |
           docker run --rm -v "$PWD/artifacts:/packages:ro" registry.fedoraproject.org/fedora:latest bash -euc '
-            dnf install -y /packages/MarkLeaf-x86_64.rpm
+            dnf install -y /packages/*.rpm
             rpm -V markleaf
             markleaf --version
             rpm -e markleaf
@@ -94,11 +117,11 @@ jobs:
           WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: "1"
         run: |
           unpack="$(mktemp -d)"
-          image="$PWD/artifacts/MarkLeaf-x86_64.AppImage"
+          image="$PWD/artifacts/$PREFIX.AppImage"
           (cd "$unpack" && "$image" --appimage-extract >/dev/null)
           cp apps/linux/target/release/smoke "$unpack/squashfs-root/usr/bin/"
           timeout 90 xvfb-run -a "$unpack/squashfs-root/usr/bin/smoke"
-          flatpak --user install --noninteractive -y --bundle artifacts/com.markleaf.MarkLeaf.flatpak
+          flatpak --user install --noninteractive -y --bundle "artifacts/$PREFIX.flatpak"
           test "$(flatpak run com.markleaf.MarkLeaf --version)" = "$(apps/linux/target/release/markleaf --version)"
 
       - name: Verify Flatpak PDF export with WebKit sandboxing
@@ -107,12 +130,12 @@ jobs:
       - name: Generate SHA256SUMS
         working-directory: artifacts
         run: |
-          sha256sum MarkLeaf-x86_64.AppImage MarkLeaf-x86_64.rpm com.markleaf.MarkLeaf.flatpak > SHA256SUMS-linux.txt
-          sha256sum -c SHA256SUMS-linux.txt
+          sha256sum "$PREFIX".{AppImage,deb,rpm,flatpak} > SHA256SUMS-linux-${{ matrix.arch }}.txt
+          sha256sum -c SHA256SUMS-linux-${{ matrix.arch }}.txt
 
       - uses: actions/upload-artifact@v4
         with:
-          name: MarkLeaf-Linux-x86_64
+          name: MarkLeaf-Linux-${{ matrix.arch }}
           path: artifacts/
           if-no-files-found: error
 
@@ -125,12 +148,14 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: MarkLeaf-Linux-x86_64
+          pattern: MarkLeaf-Linux-*
+          merge-multiple: true
 
       - name: Attach verified assets
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          cat SHA256SUMS-linux-{x86_64,arm64}.txt > SHA256SUMS-linux.txt
           sha256sum -c SHA256SUMS-linux.txt
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)" = "$GITHUB_SHA"
           export GH_REPO="$GITHUB_REPOSITORY"
@@ -142,4 +167,4 @@ jobs:
               gh release view "$GITHUB_REF_NAME" --json tagName
           fi
           gh release upload "$GITHUB_REF_NAME" --clobber \
-            MarkLeaf-x86_64.AppImage MarkLeaf-x86_64.rpm com.markleaf.MarkLeaf.flatpak SHA256SUMS-linux.txt
+            "MarkLeaf-${GITHUB_REF_NAME#v}-linux-"{x86_64,arm64}.{AppImage,deb,rpm,flatpak} SHA256SUMS-linux.txt
