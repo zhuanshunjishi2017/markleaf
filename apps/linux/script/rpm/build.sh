@@ -12,6 +12,7 @@ release=${MARKLEAF_BUILD_NUMBER:-$(git rev-list --count HEAD)}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 apps/linux/script/install-tree.sh "$binary" "$work/tree/usr"
+echo rpm > "$work/tree/usr/share/markleaf/package-format"
 install -Dm644 LICENSE "$work/tree/usr/share/licenses/markleaf/LICENSE"
 install -Dm644 THIRD-PARTY-NOTICES.md "$work/tree/usr/share/licenses/markleaf/THIRD-PARTY-NOTICES.md"
 rpmbuild -bb --define "_topdir $work" --define "ml_version $version" \

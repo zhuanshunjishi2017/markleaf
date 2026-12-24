@@ -118,15 +118,18 @@ cd apps/linux && cargo run --release --bin markleaf
 - 开发构建可用 `MARKLEAF_DEV_DESKTOP=1 cargo run --bin markleaf` 注册独立的开发启动器。打包版本由安装环境提供桌面文件、应用图标和 Markdown 文件图标。
 - 推送与项目版本一致的数字标签（如 `1.7.10`）后，Linux Release 自动构建并验证两种架构的 AppImage、DEB、RPM 和 Flatpak，再将八个安装包和 `SHA256SUMS-linux.txt` 上传至该版本的 GitHub Release。手动运行默认仅构建和验证。要补发安装包，请选择已有 Release 对应的版本标签并启用 `publish`。
 
+应用内检查更新时，AppImage、DEB、RPM 按当前架构与安装格式匹配 GitHub 最新稳定版，下载后校验大小和 SHA-256。DEB 和 RPM 需自行安装。Flatpak 不在后台检查，手动检查会打开发布页。
+
 在 Ubuntu 24.04 构建本地包时，先运行 `apps/linux/script/prepare_resources.sh` 并在 `apps/linux` 执行 `cargo build --locked --release --bin markleaf`。从仓库根目录运行：
 
 ```bash
 apps/linux/script/appimage/build.sh apps/linux/target/release/markleaf artifacts
 apps/linux/script/flatpak/build.sh apps/linux/target/release/markleaf artifacts
+apps/linux/script/deb/build.sh apps/linux/target/release/markleaf artifacts
 apps/linux/script/rpm/build.sh apps/linux/target/release/markleaf artifacts
 ```
 
-中文界面和文档渲染使用系统字体。Ubuntu 可安装 `fonts-noto-cjk` 为三种包提供中文、日文和韩文字形。
+中文界面和文档渲染使用系统字体。Ubuntu 可安装 `fonts-noto-cjk` 为四种包提供中文、日文和韩文字形。
 
 打包工具依赖见 `.github/workflows/release-linux.yml`。Flatpak 直接打包已编译的安装树，无需下载 SDK。运行时需要 `org.gnome.Platform//50`。安装后可执行 `bash apps/linux/script/flatpak/check-export.sh` 验证沙箱内的 PDF 导出。
 
@@ -168,6 +171,6 @@ apps/linux/script/rpm/build.sh apps/linux/target/release/markleaf artifacts
 - [ ] 打印对话框:浅色覆盖与背景色生效、分页正确
 - [ ] Flatpak 安装包:portal 文件对话框、工作区目录访问
 - [ ] Flatpak 应用菜单图标和 Markdown 文件图标正确。用文件管理器同时打开两个 Markdown 文件，确认分别打开
-- [ ] AppImage 在 Ubuntu 24.04 和已安装相应 GTK/WebKitGTK 依赖的其他发行版启动。校验三种包的 SHA-256
+- [ ] AppImage 在 Ubuntu 24.04 和已安装相应 GTK/WebKitGTK 依赖的其他发行版启动。校验四种包的 SHA-256
 - [ ] 大文档(≥1MB)打开/编辑流畅
 - [ ] 主题所需字体缺失时的回退提示

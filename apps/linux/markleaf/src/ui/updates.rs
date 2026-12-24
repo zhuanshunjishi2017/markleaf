@@ -6,7 +6,7 @@ use std::time::Duration;
 use adw::prelude::*;
 use gtk::{gio, glib};
 
-use crate::data::updates::{self, AppImage, Availability, CheckError, DownloadError, Release};
+use crate::data::updates::{self, UpdatePackage, Availability, CheckError, DownloadError, Release};
 use crate::ui::window::AppWindow;
 
 struct Request {
@@ -187,7 +187,7 @@ fn present_release(owner: &Rc<AppWindow>, release: Release) {
         body.push_str(&notes);
     }
     let dialog = dialog(owner, &heading, &body);
-    let package = release.appimage(std::env::consts::ARCH);
+    let package = updates::installed_format().and_then(|format| release.package(std::env::consts::ARCH, format));
     let can_download = package.is_some() && !DOWNLOADING.with(Cell::get);
     if can_download {
         dialog.add_response("download", &owner.tr_text("下载更新"));
@@ -230,7 +230,7 @@ fn open_release_page(owner: &AppWindow, url: &str) {
     }
 }
 
-fn download(owner: &Rc<AppWindow>, package: AppImage) {
+fn download(owner: &Rc<AppWindow>, package: UpdatePackage) {
     if DOWNLOADING.with(|busy| busy.replace(true)) {
         return;
     }
@@ -270,9 +270,13 @@ fn download(owner: &Rc<AppWindow>, package: AppImage) {
 
 fn present_download(owner: &Rc<AppWindow>, path: PathBuf) {
     let prompt = dialog(owner, &owner.tr_text("更新已下载"), &path.to_string_lossy());
-    prompt.add_response("open", &owner.tr_text("退出并打开 AppImage"));
-    prompt.set_response_appearance("open", adw::ResponseAppearance::Suggested);
     prompt.add_response("folder", &owner.tr_text("打开下载目录"));
+    if path.extension().is_some_and(|ext| ext == "AppImage") {
+        prompt.add_response("open", &owner.tr_text("退出并打开 AppImage"));
+        prompt.set_response_appearance("open", adw::ResponseAppearance::Suggested);
+    } else {
+        prompt.set_response_appearance("folder", adw::ResponseAppearance::Suggested);
+    }
     prompt.add_response("close", &owner.tr_text("关闭"));
     prompt.set_close_response("close");
     let owner = Rc::downgrade(owner);

@@ -68,25 +68,25 @@ fn only_matching_verified_appimages_are_offered() {
         "1.8.0",
         json!([
             {"name":"MarkLeaf-windows-x64.exe","size":1000,"digest":sha},
-            {"name":"MarkLeaf-aarch64.AppImage","size":1000,"digest":sha},
+            {"name":"MarkLeaf-1.8.0-linux-arm64.AppImage","size":1000,"digest":sha},
             {"name":"MarkLeaf-x86_64.AppImage.sha256","size":34,"digest":sha},
             {"name":"MarkLeaf-../x86_64.AppImage","size":1000,"digest":sha},
             {"name":"MarkLeaf-unverified-x86_64.AppImage","size":1000},
-            {"name":"MarkLeaf-1.8.0-x86_64.AppImage","size":1000,"digest":sha,"browser_download_url":"https://example.invalid/file"},
+            {"name":"MarkLeaf-1.8.0-linux-x86_64.AppImage","size":1000,"digest":sha,"browser_download_url":"https://example.invalid/file"},
         ]),
     );
-    let amd64 = update.appimage("x86_64").unwrap();
-    assert_eq!(amd64.name, "MarkLeaf-1.8.0-x86_64.AppImage");
+    let amd64 = update.package("x86_64", "AppImage").unwrap();
+    assert_eq!(amd64.name, "MarkLeaf-1.8.0-linux-x86_64.AppImage");
     assert_eq!(
         amd64.url,
         format!("{RELEASES}/download/1.8.0/{}", amd64.name)
     );
     assert_eq!(
-        update.appimage("aarch64").unwrap().name,
-        "MarkLeaf-aarch64.AppImage"
+        update.package("aarch64", "AppImage").unwrap().name,
+        "MarkLeaf-1.8.0-linux-arm64.AppImage"
     );
-    assert!(update.appimage("riscv64").is_none());
-    assert!(release("1.8.0", json!([])).appimage("x86_64").is_none());
+    assert!(update.package("riscv64", "AppImage").is_none());
+    assert!(release("1.8.0", json!([])).package("x86_64", "AppImage").is_none());
 }
 
 #[test]
@@ -97,7 +97,7 @@ fn download_verifies_before_publishing_and_never_overwrites_an_existing_file() {
     ));
     fs::create_dir(&temp).unwrap();
     let bytes = b"fake AppImage contents";
-    let asset = AppImage {
+    let asset = UpdatePackage {
         name: "MarkLeaf-x86_64.AppImage".into(),
         url: String::new(),
         bytes: bytes.len() as u64,
@@ -148,4 +148,32 @@ fn retry_deadline_distinguishes_rate_limits_from_other_http_errors() {
         rate_limit_deadline(200, Some("0"), None, Some(600), 500),
         None
     );
+}
+
+#[test]
+fn latest_assets_match_version_cpu_and_installed_format() {
+    let digest = format!("sha256:{}", "1".repeat(64));
+    let mut assets = vec![];
+    for cpu in ["arm64", "x86_64"] {
+        for ext in ["flatpak", "rpm", "deb", "AppImage"] {
+            let name = format!("MarkLeaf-1.7.10-linux-{cpu}.{ext}");
+            assets.push(json!({"name": name, "size": 1, "digest": digest}));
+        }
+    }
+    let latest = release("1.7.10", json!(assets));
+    for (arch, cpu) in [("aarch64", "arm64"), ("x86_64", "x86_64")] {
+        for ext in ["AppImage", "deb", "rpm"] {
+            let asset = latest.package(arch, ext).unwrap();
+            assert_eq!(asset.name, format!("MarkLeaf-1.7.10-linux-{cpu}.{ext}"));
+            assert_eq!(asset.url, format!("{RELEASES}/download/1.7.10/{}", asset.name));
+        }
+        assert!(latest.package(arch, "flatpak").is_none());
+        assert!(release("1.7.11", json!(assets)).package(arch, "deb").is_none());
+    }
+    let incomplete = release("1.7.10", json!([
+        {"name":"MarkLeaf-1.7.10-linux-arm64.deb","size":123},
+        {"name":"MarkLeaf-1.7.10-linux-x86_64.deb","size":123,"digest":digest}
+    ]));
+    assert!(incomplete.package("aarch64", "deb").is_none());
+    assert!(incomplete.package("x86_64", "rpm").is_none());
 }

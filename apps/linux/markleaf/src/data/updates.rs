@@ -1,4 +1,4 @@
-// GitHub release metadata and the verified AppImage download shared by the GTK entry points.
+// GitHub release metadata and the verified package download shared by the GTK entry points.
 use std::cmp::Ordering;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -17,13 +17,25 @@ use soup::prelude::*;
 pub const RELEASES: &str = "https://github.com/zhuanshunjishi2017/markleaf/releases";
 const LATEST_API: &str = "https://api.github.com/repos/zhuanshunjishi2017/markleaf/releases/latest";
 const MAX_RELEASE_BYTES: u64 = 2 * 1024 * 1024;
-const MAX_APPIMAGE_BYTES: u64 = 1024 * 1024 * 1024;
+const MAX_PACKAGE_BYTES: u64 = 1024 * 1024 * 1024;
 static RETRY_AFTER: AtomicU64 = AtomicU64::new(0);
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub fn current_build() -> Option<u64> {
     option_env!("MARKLEAF_BUILD_NUMBER").and_then(|number| number.parse().ok())
+}
+
+pub fn installed_format() -> Option<&'static str> {
+    let exe = std::env::current_exe().ok()?;
+    if exe != Path::new("/usr/bin/markleaf") {
+        return Some("AppImage");
+    }
+    match fs::read_to_string("/usr/share/markleaf/package-format").ok()?.trim() {
+        "deb" => Some("deb"),
+        "rpm" => Some("rpm"),
+        _ => None,
+    }
 }
 
 pub fn is_flatpak() -> bool {
@@ -76,14 +88,14 @@ impl std::fmt::Display for DownloadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Network(error) => write!(f, "{error}"),
-            Self::Verification => f.write_str("AppImage size or SHA-256 mismatch"),
+            Self::Verification => f.write_str("Package size or SHA-256 mismatch"),
             Self::Io(error) => write!(f, "{error}"),
         }
     }
 }
 
 #[derive(Debug)]
-pub struct AppImage {
+pub struct UpdatePackage {
     name: String,
     url: String,
     bytes: u64,
@@ -174,32 +186,26 @@ impl Release {
         skipped_tag.and_then(numeric_version) == numeric_version(self.tag())
     }
 
-    pub fn appimage(&self, arch: &str) -> Option<AppImage> {
-        let architectures: &[&str] = match arch {
-            "x86_64" => &["x86_64", "x64", "amd64"],
-            "aarch64" => &["aarch64", "arm64"],
+    pub fn package(&self, arch: &str, format: &str) -> Option<UpdatePackage> {
+        let cpu = match arch {
+            "x86_64" => "x86_64",
+            "aarch64" => "arm64",
             _ => return None,
         };
+        if !matches!(format, "AppImage" | "deb" | "rpm") {
+            return None;
+        }
+        let version = self.tag().trim_start_matches(['v', 'V']);
+        let expected = format!("MarkLeaf-{version}-linux-{cpu}.{format}");
         self.assets.iter().find_map(|asset| {
-            let name = asset.name.to_ascii_lowercase();
-            let suffix = name.strip_prefix("markleaf-")?.strip_suffix(".appimage")?;
-            if asset.name.len() > 180
-                || !asset
-                    .name
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || b".-_".contains(&byte))
-                || !suffix
-                    .split(['-', '.'])
-                    .any(|part| architectures.contains(&part))
-                || !(1..=MAX_APPIMAGE_BYTES).contains(&asset.size)
-            {
+            if asset.name != expected || !(1..=MAX_PACKAGE_BYTES).contains(&asset.size) {
                 return None;
             }
             let sha256 = asset.digest.as_deref()?.strip_prefix("sha256:")?;
             if sha256.len() != 64 || !sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
                 return None;
             }
-            Some(AppImage {
+            Some(UpdatePackage {
                 name: asset.name.clone(),
                 url: format!("{RELEASES}/download/{}/{}", self.tag(), asset.name),
                 bytes: asset.size,
@@ -299,7 +305,7 @@ pub fn fetch_latest() -> Result<Release, CheckError> {
     Release::parse(&bytes)
 }
 
-impl AppImage {
+impl UpdatePackage {
     pub fn download(&self) -> Result<PathBuf, DownloadError> {
         let dir = glib::user_special_dir(glib::UserDirectory::Downloads)
             .unwrap_or_else(|| glib::home_dir().join("Downloads"));
@@ -352,18 +358,20 @@ impl AppImage {
         if total != self.bytes || format!("{:x}", hash.finalize()) != self.sha256 {
             return Err(DownloadError::Verification);
         }
-        file.set_permissions(fs::Permissions::from_mode(0o700))?;
+        if self.name.ends_with(".AppImage") {
+            file.set_permissions(fs::Permissions::from_mode(0o700))?;
+        }
         file.sync_all()?;
         Ok(())
     }
 
     fn publish(&self, temporary: &Path, dir: &Path) -> Result<PathBuf, DownloadError> {
-        let basename = &self.name[..self.name.len() - ".AppImage".len()];
+        let (basename, extension) = self.name.rsplit_once('.').ok_or(DownloadError::Verification)?;
         for index in 0..1000 {
             let target = if index == 0 {
                 dir.join(&self.name)
             } else {
-                dir.join(format!("{basename} ({index}).AppImage"))
+                dir.join(format!("{basename} ({index}).{extension}"))
             };
             match fs::hard_link(temporary, &target) {
                 Ok(()) => return Ok(target),
@@ -371,7 +379,7 @@ impl AppImage {
                 Err(error) => return Err(error.into()),
             }
         }
-        Err(io::Error::new(io::ErrorKind::AlreadyExists, "no unique AppImage file name").into())
+        Err(io::Error::new(io::ErrorKind::AlreadyExists, "no unique package file name").into())
     }
 }
 

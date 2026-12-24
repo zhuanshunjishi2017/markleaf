@@ -10,6 +10,7 @@ mkdir -p "$out"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 "$scripts/install-tree.sh" "$binary" "$work/tree/usr"
+echo deb > "$work/tree/usr/share/markleaf/package-format"
 install -Dm644 "$repo_root/LICENSE" "$work/tree/usr/share/doc/markleaf/copyright"
 install -Dm644 "$repo_root/THIRD-PARTY-NOTICES.md" "$work/tree/usr/share/doc/markleaf/THIRD-PARTY-NOTICES.md"
 mkdir -p "$work/tree/DEBIAN"

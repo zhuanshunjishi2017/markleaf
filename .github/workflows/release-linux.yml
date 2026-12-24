@@ -90,6 +90,7 @@ jobs:
             export DEBIAN_FRONTEND=noninteractive
             apt-get update
             apt-get install --no-install-recommends -y /packages/*.deb
+            test "$(cat /usr/share/markleaf/package-format)" = deb
             dpkg -V markleaf
             markleaf --version
             apt-get purge -y markleaf
@@ -101,6 +102,7 @@ jobs:
         run: |
           docker run --rm -v "$PWD/artifacts:/packages:ro" registry.fedoraproject.org/fedora:latest bash -euc '
             dnf install -y /packages/*.rpm
+            test "$(cat /usr/share/markleaf/package-format)" = rpm
             rpm -V markleaf
             markleaf --version
             rpm -e markleaf
